@@ -50,10 +50,10 @@ export class Instances {
 
   /**
    * Take in `attributes` as they are: an attribute assigned anew, edits marked by `needsUpdate` (within their update
-   * ranges), a new count. A storage instanceMatrix, which the app's GPU passes may write any time, counts as changed
-   * at every update. Throws unless they can be drawn.
+   * ranges), a new count; every edit, marked or not, while `whole`. A storage instanceMatrix, which the app's GPU passes
+   * may write any time, counts as changed at every update. Throws unless they can be drawn.
    */
-  refresh({ instanceMatrix, instanceColor, count }: InstanceAttributes): void {
+  refresh({ instanceMatrix, instanceColor, count }: InstanceAttributes, whole: boolean): void {
     check(instanceMatrix, instanceColor, count);
     let replaced = false;
     if (this.matrices?.source !== instanceMatrix) {
@@ -68,8 +68,8 @@ export class Instances {
       replaced = true;
     }
     const { mirror } = this.matrices;
-    const moved = mirror ? mirror.refresh() : true;
-    const recoloured = this.colors?.mirror?.refresh() ?? false;
+    const moved = mirror ? mirror.refresh(whole) : true;
+    const recoloured = this.colors?.mirror?.refresh(whole) ?? false;
     if (mirror && (moved || replaced || count !== this.count || !this.measured)) this.measured = measure(instanceMatrix, count, this.measured);
     if (replaced || moved || recoloured || count !== this.count) this.version++;
     this.count = count;

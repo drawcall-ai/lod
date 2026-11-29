@@ -227,6 +227,17 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
     material.dispose();
   });
 
+  it("takes in instances placed before its first render without needsUpdate, as an InstancedMesh does", async () => {
+    // Placed aside, where the instance's bounds, measured with the identity the Lod starts with, would cull it.
+    const lod = new Lod([{ object: box("source") }]);
+    lod.setMatrixAt(0, new Matrix4().makeTranslation(100, 0, -distanceAt(100)));
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
+    camera.position.x = 100;
+    await renderSorted(lod, camera);
+    expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(100))]]);
+    lod.dispose();
+  });
+
   it("takes in the instances an app moved in its CPU instanceMatrix once marked, getLevelAt read in between", async () => {
     const { lod, camera } = boxesAtHeights([100, 100]);
     await renderSorted(lod, camera);
