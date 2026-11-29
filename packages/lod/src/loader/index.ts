@@ -261,7 +261,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     const request = derived(ladder.levels, index);
     const load = (name: "low" | "interior") => {
       const asset = request.type === "baked" ? request[name] : undefined;
-      return asset === undefined ? undefined : this.loadAsset(sourceRelativeURL(asset, ladder.url));
+      if (asset === undefined) return undefined;
+      return typeof asset === "function" ? this.make(asset) : this.loadAsset(sourceRelativeURL(asset, ladder.url));
     };
     let low: Object3D | undefined, interior: Object3D | undefined, built: Object3D | undefined;
     try {
@@ -317,13 +318,14 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   }
 
   private source(ladder: Ladder): Promise<Object3D> {
-    return ladder.source ? this.makeSource(ladder.source) : this.loadAsset(ladder.url);
+    return ladder.source ? this.make(ladder.source) : this.loadAsset(ladder.url);
   }
 
-  protected async makeSource(make: LodSource): Promise<Object3D> {
-    const source = await make({ loader: this, manager: this.manager });
-    if (!isObject3D(source)) throw new TypeError("CachedLodLoader: source must return an Object3D");
-    return source;
+  /** The object an inline source, low shell or interior makes. */
+  protected async make(inline: LodSource): Promise<Object3D> {
+    const object = await inline({ loader: this, manager: this.manager });
+    if (!isObject3D(object)) throw new TypeError("CachedLodLoader: an inline source, low or interior must return an Object3D");
+    return object;
   }
 
   protected async loadAsset(url: string): Promise<Object3D> {
