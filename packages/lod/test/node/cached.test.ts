@@ -32,8 +32,8 @@ it("builds and saves every level with the packages and, as the cache plugin warm
   const warm = () => warming.run({ files: [], modules: () => [] }, () => new CachedLodLoader().loadAsync(request));
   await warm();
   const entries = await saved();
-  // The shape, the simplified level, and the impostor once per block format, each one entry file.
-  expect(entries).toHaveLength(4);
+  // The shape, then the simplified level and the impostor once per block format, each one entry file.
+  expect(entries).toHaveLength(5);
   for (const [name] of entries) {
     // An entry file starts with its header's length as a little-endian u32, then the header as JSON.
     const file = await readFile(join(directory, String(name)));

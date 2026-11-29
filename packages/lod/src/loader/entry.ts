@@ -9,12 +9,12 @@ import { derived, inferredImpostor, type Ladder } from "./request.js";
  * What builds and lays out a stored level, and so what identifies it beside its request: bump it with any change to
  * the bytes a level or shape entry holds.
  */
-const version = "lod-level@29";
+const version = "lod-level@30";
 
 /**
  * The entry of derived level `of` of `ladder` with its maps in `format`, or of its shape, keyed by the request alone. A
- * level with maps is stored once per block format; a simplified level, which has none, once. A shape holds the
- * `texelPixels` of the impostors without `maxPixels`, so their requests key it too.
+ * level is stored once per block format. A shape holds the `texelPixels` of the impostors without `maxPixels`, so their
+ * requests key it too.
  */
 export function entryOf(
   ladder: Ladder,

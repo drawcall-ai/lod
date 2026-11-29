@@ -20,7 +20,7 @@ import { pack, unpack } from "./container.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isInstancedMesh, isLOD, isMesh, isSkinnedMesh } from "../three.js";
 
-// The file format of a simplified level: a static hierarchy's geometry and material slots, drawn with its source's
+// The file format of a simplified level's mesh: a static hierarchy's geometry and material slots, drawn with its source's
 // materials.
 
 const arrays: Record<string, TypedArrayConstructor> = {

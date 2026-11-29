@@ -5,7 +5,7 @@ import { boundingBox } from "../source/detail.js";
 import { decodeImpostorAsync, encodeImpostorAsync } from "../impostor/codec.js";
 import { ImpostorMesh, type ImpostorMeshOptions } from "../impostor/mesh/index.js";
 import { isImpostorMesh, isMesh } from "../three.js";
-import { decodeMeshAsync, encodeMeshAsync } from "../codec/mesh.js";
+import { decodeSimplifiedAsync, encodeSimplifiedAsync } from "../simplify/codec.js";
 import type { LodLevelRequest } from "./request.js";
 
 // A cached level: the source's shape, what places the level, then its payload.
@@ -71,14 +71,14 @@ const MAGIC = 0x33444f4c;
 
 /**
  * `object`, a level of `kind` built from a source of `shape` drawn with `materials`, encoded with its maps as blocks of
- * `format`, which a level with maps needs, encoded on `renderer`'s device.
+ * `format`, encoded on `renderer`'s device.
  */
 export async function encodeLevel(
   object: Object3D,
   kind: Kind,
   shape: Shape,
   materials: readonly Material[],
-  format: BlockFormat | null,
+  format: BlockFormat,
   renderer: () => Promise<Renderer>,
 ): Promise<Uint8Array> {
   if (object.matrixAutoUpdate) object.updateMatrix();
@@ -117,11 +117,10 @@ async function encodePayload(
   object: Object3D,
   kind: Kind,
   materials: readonly Material[],
-  format: BlockFormat | null,
+  format: BlockFormat,
   renderer: () => Promise<Renderer>,
 ): Promise<Uint8Array> {
-  if (kind === "simplify") return encodeMeshAsync(object, materials);
-  if (!format) throw new Error(`CachedLodLoader: a ${kind} level's maps need a block format`);
+  if (kind === "simplify") return encodeSimplifiedAsync(object, materials, await renderer(), format);
   if (kind === "baked") {
     if (!isMesh(object)) throw new Error("CachedLodLoader: baked level is not a mesh");
     return encodeBakedMeshAsync(object, await renderer(), format);
@@ -130,7 +129,7 @@ async function encodePayload(
   return encodeImpostorAsync(object.impostor, await renderer(), format);
 }
 
-/** Decode a level placed as it was built; `materials` are the source's, which a simplified level draws with. */
+/** Decode a level placed as it was built; `materials` are the source's, which a simplified level draws with copies of. */
 export async function decodeLevel(
   kind: Kind,
   { level, payload }: Entry,
@@ -139,7 +138,7 @@ export async function decodeLevel(
 ): Promise<Object3D> {
   const object =
     kind === "simplify"
-      ? await decodeMeshAsync(payload, await materials())
+      ? await decodeSimplifiedAsync(payload, await materials())
       : kind === "baked"
         ? await decodeBakedMeshAsync(payload)
         : new ImpostorMesh(await decodeImpostorAsync(payload), 1, draw);
