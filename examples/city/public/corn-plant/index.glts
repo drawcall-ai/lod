@@ -181,10 +181,6 @@ async function fieldBlock(block: string): Promise<Lod> {
   const levels = block === "x" || block === "z" ? wallLevels(far, shell, near, own) : canopyLevels(far, shell, near, own);
   const lod = new Lod([{ object: new THREE.Object3D() }, ...levels], 1, { manager: loadingManager });
   lod.userData = data;
-  // drawn before the plants, which then skip the pixels it hides; the near levels' meshes are made as they arrive
-  const first = () => lod.traverse((node) => (node.renderOrder = -1));
-  first();
-  lod.addEventListener("levelschange", first);
   onDispose(() => {
     disposed = true;
     lod.dispose();
@@ -203,6 +199,12 @@ function bakedMesh(object: THREE.Object3D): THREE.Mesh<THREE.BufferGeometry, THR
   material.roughnessMap = null;
   material.roughness = 0.9;
   return object;
+}
+
+/** `mesh`, drawn before the plants, which then skip the pixels it hides. */
+function drawnFirst<T extends THREE.Mesh>(mesh: T): T {
+  mesh.renderOrder = -1;
+  return mesh;
 }
 
 /** What the near levels are made of, once loaded: the near bake, and its rising copy. */
@@ -239,19 +241,19 @@ function canopyLevels(far: THREE.Mesh, shell: THREE.Box3, near: Near, own: Own):
   };
   return [
     {
-      load: async () => shade(new THREE.Mesh(canopyGeometry, (await near()).rising)),
+      load: async () => drawnFirst(shade(new THREE.Mesh(canopyGeometry, (await near()).rising))),
       box: boxOf(canopyGeometry),
       maxPixels: Infinity,
     },
     {
       load: async () => {
         const { mesh } = await near();
-        return shade(new THREE.Mesh(mesh.geometry, mesh.material));
+        return drawnFirst(shade(new THREE.Mesh(mesh.geometry, mesh.material)));
       },
       box: shell.clone(),
       maxPixels: 1000,
     },
-    { object: shade(new THREE.Mesh(flatGeometry, far.material)), maxPixels: 60 },
+    { object: drawnFirst(shade(new THREE.Mesh(flatGeometry, far.material))), maxPixels: 60 },
   ];
 }
 
@@ -263,6 +265,7 @@ function wallLevels(far: THREE.Mesh, shell: THREE.Box3, near: Near, own: Own): L
   const sunk = shell.clone();
   if (sunk.min.y === 0) sunk.min.y = -SINK;
   far.castShadow = far.receiveShadow = true;
+  drawnFirst(far);
   return [
     {
       load: async () => {
@@ -272,7 +275,7 @@ function wallLevels(far: THREE.Mesh, shell: THREE.Box3, near: Near, own: Own): L
         for (let i = 0; i < position.count; i++) if (position.getY(i) === 0) position.setY(i, -SINK);
         const object = new THREE.Mesh(geometry, rising);
         object.castShadow = object.receiveShadow = true;
-        return object;
+        return drawnFirst(object);
       },
       box: sunk,
       maxPixels: Infinity,

@@ -78,12 +78,12 @@ export interface LodOptions {
  * renderer drawing it is its error. Sequential cameras are supported; a nested render with a camera that the outer
  * render also draws with replaces that camera's instance lists, so exclude the Lod from it with camera layers.
  *
- * Level templates are cloned, then their meshes are instanced, as children of the Lod on its layers; it sets each
- * one's `visible` per camera, so hide the Lod itself, never its level meshes. Skinned meshes, InstancedMeshes (except ImpostorMesh),
- * lines, points, sprites and LODs in levels are refused, as are ShaderMaterials; use static meshes with node materials
- * or supported built-in materials. Build a new Lod after adding or moving meshes within a level: geometry is measured
- * at construction or arrival. For external detail, leave level 0 empty and draw the instances that `getLevelAt`
- * reports there.
+ * Level templates are cloned, then their meshes are instanced, each keeping its template's renderOrder, castShadow and
+ * receiveShadow, as children of the Lod on its layers; it sets each one's `visible` per camera, so hide the Lod itself,
+ * never its level meshes. Skinned meshes, InstancedMeshes (except ImpostorMesh), lines, points, sprites and LODs in
+ * levels are refused, as are ShaderMaterials; use static meshes with node materials or supported built-in materials.
+ * Build a new Lod after adding or moving meshes within a level: geometry is measured at construction or arrival. For
+ * external detail, leave level 0 empty and draw the instances that `getLevelAt` reports there.
  */
 export class Lod extends Object3D<LodEventMap> {
   /** Multiplies every measured height: below 1, cheaper levels take over sooner. */

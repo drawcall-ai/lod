@@ -116,14 +116,17 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
     expect(distance(windowColor(fake), windowColor(fakeAside))).toBeGreaterThan(40);
   });
 
-  it("looks into the rooms of a moved source from a Lod turned whole and one turned by its instance", async () => {
+  it("looks into the rooms of a moved source placed in its levels, from a Lod turned whole and one turned by its instance", async () => {
     const rooms = interior();
     const source = house().add(rooms);
     source.position.set(0.3, 0, 0);
     const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: rooms });
     const turn = new Matrix4().makeRotationY(0.4);
-    const lod = new Lod([{ object: source.clone() }, { object: baked.clone() }]);
-    lod.quaternion.setFromRotationMatrix(turn);
+    // Turned in its levels' objects and turned back by the Lod, which turns it by `turn` in all.
+    const placed = (object: Object3D) => new Group().rotateY(0.5).add(object);
+    const lod = new Lod([{ object: placed(source.clone()) }, { object: placed(baked.clone()) }]);
+    lod.quaternion.setFromRotationMatrix(new Matrix4().makeRotationY(-0.5).premultiply(turn));
+    lod.updateMatrixWorld(true);
     const instanced = lodOf([{ object: source.clone() }, { object: baked.clone() }], [turn]);
     instanced.forceLevel = 1;
     const window = new Vector3(0.3, 0, 1).applyMatrix4(turn);

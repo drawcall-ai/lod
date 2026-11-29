@@ -138,8 +138,8 @@ export class Wind {
     invertible(root.matrixWorld);
     const inverse = root.matrixWorld.clone().invert();
     const placed = meshes.map((mesh) => {
-      // A Lod has already placed ordinary geometry in instance space; its
-      // impostors carry placement separately. Avoid roundoff defeating the fast path.
+      // The shader places a Lod's level meshes in their instance's space before the instance's matrix and the sway, so
+      // their placement in the root is the identity.
       const placement = mesh === root || isLod(root) ? identity.clone() : inverse.clone().multiply(mesh.matrixWorld);
       invertible(placement);
       return { mesh, placement };
