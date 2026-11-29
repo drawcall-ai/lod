@@ -5,10 +5,12 @@ import {
   DataTexture,
   Group,
   InstancedMesh,
+  LOD,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
+  PointLight,
   RGBAFormat,
   SphereGeometry,
   type Object3D,
@@ -18,7 +20,7 @@ import type { Impostor } from "../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { Lod } from "../../src/lod.js";
 import { simplify } from "../../src/simplify/index.js";
-import { isImpostorMesh, isInstancedMesh, isMesh } from "../../src/three.js";
+import { isImpostorMesh, isInstancedMesh, isLOD, isMesh } from "../../src/three.js";
 import { area } from "../../src/source/surface.js";
 import { must } from "../must.js";
 
@@ -42,7 +44,26 @@ describe("simplify", () => {
     await expect(simplify(source, { ratio: 0 })).rejects.toThrow(/ratio/);
   });
 
-  it("simplifies an InstancedMesh's geometry, leaves ImpostorMeshes as they are and refuses a Lod", async () => {
+  it("merges a shown InstancedMesh's simplified geometry into one mesh, and makes a hidden one and a light groups", async () => {
+    const count = 10_000;
+    const instanced = new InstancedMesh(new SphereGeometry(1, 16, 8), new MeshStandardMaterial(), count);
+    instanced.setMatrixAt(count - 1, new Matrix4().makeTranslation(3, 0, 0));
+    const hidden = new InstancedMesh(new SphereGeometry(), new MeshStandardMaterial(), count);
+    hidden.visible = false;
+    const [many, lamp, unseen] = (await simplify(new Group().add(instanced, new PointLight().add(sphere()), hidden), { ratio: 0.5 })).children;
+    if (!many || !isMesh(many) || isInstancedMesh(many)) throw new Error("expected one merged mesh");
+    const single = await simplify(new Mesh(instanced.geometry, instanced.material), { ratio: 0.5 });
+    if (!isMesh(single)) throw new Error("expected a mesh");
+    expect(triangles(many.geometry)).toBe(triangles(single.geometry) * count);
+    expect(many.geometry.boundingBox?.max.x).toBeCloseTo(must(single.geometry.boundingBox).max.x + 3);
+    const alone = await simplify(instanced, { ratio: 0.5 });
+    if (!isMesh(alone) || isInstancedMesh(alone)) throw new Error("expected one merged mesh");
+    expect(triangles(alone.geometry)).toBe(triangles(many.geometry));
+    expect([lamp?.type, unseen?.type]).toEqual(["Group", "Group"]);
+    expect(lamp?.children.map(isMesh)).toEqual([true]);
+  });
+
+  it("keeps ImpostorMeshes and three LODs as they are and refuses a Lod", async () => {
     const impostor: Impostor = {
       version: 4,
       layout: "full",
@@ -53,16 +74,12 @@ describe("simplify", () => {
       maps: ["base", "normalDepth", "orm"],
       layers: [0, 1, 2].map(() => ({ format: RGBAFormat, mipmaps: [16, 8, 4].map((size) => new Uint8Array(size * size * 4)) })),
     };
-    const instanced = new InstancedMesh(new SphereGeometry(1, 64, 32), new MeshStandardMaterial(), 2);
-    instanced.setMatrixAt(1, new Matrix4().makeTranslation(3, 0, 0));
     const card = new ImpostorMesh(impostor);
-    card.position.x = -3;
-    const copy = await simplify(new Group().add(instanced, card), { ratio: 0.1 });
-    const [many, same] = copy.children;
-    if (!many || !isInstancedMesh(many) || !same || !isImpostorMesh(same)) throw new Error("expected the instanced mesh and the impostor");
-    expect(triangles(many.geometry)).toBeLessThan(triangles(instanced.geometry) * 0.15);
-    expect(many.count).toBe(2);
+    const [same] = (await simplify(new Group().add(card), { ratio: 0.5 })).children;
+    if (!same || !isImpostorMesh(same)) throw new Error("expected the impostor");
     expect(same.impostor).toBe(impostor);
+    const [kept] = (await simplify(new Group().add(new LOD().addLevel(sphere())), { ratio: 0.5 })).children;
+    expect(kept && isLOD(kept)).toBe(true);
     const lod = new Lod([{ object: sphere() }]);
     const clone = vi.spyOn(lod, "clone");
     const source = new Group().add(sphere(), lod);

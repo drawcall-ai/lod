@@ -4,6 +4,7 @@ import {
   BufferGeometry,
   DataTexture,
   DoubleSide,
+  Float32BufferAttribute,
   InterleavedBuffer,
   InterleavedBufferAttribute,
   LinearFilter,
@@ -195,6 +196,13 @@ describe("mesh codec", () => {
     expect(restored.geometry.boundingBox?.min.toArray()).toEqual([1, 2, 3]);
     disposeRecursive(restored);
     geometry.dispose();
+  });
+
+  it("stores a mesh simplified to no vertices, which has no bounds", async () => {
+    const empty = new BufferGeometry().setAttribute("position", new Float32BufferAttribute([], 3)).setIndex([]);
+    const restored = await decodedMesh(await encodeMeshAsync(new Mesh(empty, new MeshStandardMaterial()), { renderer: bakeRenderer }));
+    expect(restored.geometry.getAttribute("position").count).toBe(0);
+    disposeRecursive(restored);
   });
 
   it("decodes floats within 2^-17 of their magnitude and indices exactly, and rejects a corrupt file", async () => {
