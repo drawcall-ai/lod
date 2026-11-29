@@ -6,7 +6,7 @@
 // (no instance) elsewhere.
 import * as t3 from "@typegpu/three";
 import seedrandom from "seedrandom";
-import { Fn, instanceIndex, storage, uint, vec4 } from "three/tsl";
+import { Fn, instanceIndex, storage, uint, uniform, vec4 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { d, std } from "typegpu";
 import { reach } from "./bounds.ts";
@@ -112,7 +112,9 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
     const turn = t3.uniform(0, d.u32);
     const x0 = t3.uniform(0, d.f32);
     const z0 = t3.uniform(0, d.f32);
-    const slot = t3.uniform(0, d.u32);
+    // The slot as TSL reads it too, where @types/three types t3.uniform's node as of no type.
+    const slotIndex = uniform(0, "uint");
+    const slot = t3.fromTSL(slotIndex, d.u32);
 
     const growsAt = (x: number, z: number): boolean => {
       "use gpu";
@@ -163,7 +165,7 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
       if (!color) return [plant];
       // in TSL, as `color` is: each instance coloured where the planting placed it
       const paint = Fn(() => {
-        const at = uint(start).add(slot.node.mul(count)).add(instanceIndex);
+        const at = uint(start).add(slotIndex.mul(count)).add(instanceIndex);
         // a mat4 is four vec4 columns, its fourth the translation
         const place = storage(matrices, "vec4", matrices.count * 4)
           .toReadOnly()
@@ -224,7 +226,7 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
         turn.node.value = Math.imul(key, 0x9e3779b1) >>> 0;
         x0.node.value = i * tile;
         z0.node.value = j * tile;
-        slot.node.value = at;
+        slotIndex.value = at;
         passes ??= planted.flatMap(({ planting, spots, range }) => pass(planting, spots, range));
         void renderer.compute(passes);
         const origins = originBox(i, j);
