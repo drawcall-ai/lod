@@ -165,7 +165,8 @@ it(
       await eventually(() => expect([...done]).toEqual([4]));
       release();
       await Promise.all(levels);
-      expect(builds.mock.calls.filter(([builder]) => alike.some((material) => material === builder.material))).toHaveLength(2);
+      // Each material builds once at most: three may also find the first's build for the second, alike one.
+      for (const material of alike) expect(builds.mock.calls.filter(([builder]) => builder.material === material).length).toBeLessThanOrEqual(1);
     } finally {
       release();
       vi.restoreAllMocks();

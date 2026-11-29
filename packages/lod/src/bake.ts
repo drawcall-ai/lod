@@ -202,9 +202,9 @@ export function inTurn<T>(renderer: Renderer, bake: () => Promise<T>): Promise<T
  */
 export async function readFloats(renderer: Renderer, target: RenderTarget, index: number): Promise<Float32Array> {
   const read = await renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height, index);
-  if (read instanceof Float32Array) return packed(read, target, (n) => new Float32Array(n));
+  if (read instanceof Float32Array) return bottomFirst(read, target, (n) => new Float32Array(n));
   // Half floats come back as their bits.
-  if (read instanceof Uint16Array) return fromHalves(packed(read, target, (n) => new Uint16Array(n)));
+  if (read instanceof Uint16Array) return fromHalves(bottomFirst(read, target, (n) => new Uint16Array(n)));
   throw new Error(`@drawcall/lod: read ${read.constructor.name} from a float render target`);
 }
 
@@ -212,7 +212,7 @@ export async function readFloats(renderer: Renderer, target: RenderTarget, index
 export async function readBytes(renderer: Renderer, target: RenderTarget, index: number): Promise<Uint8Array> {
   const read = await renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height, index);
   if (!(read instanceof Uint8Array)) throw new Error(`@drawcall/lod: read ${read.constructor.name} from an 8-bit render target`);
-  return packed(read, target, (n) => new Uint8Array(n));
+  return bottomFirst(read, target, (n) => new Uint8Array(n));
 }
 
 /** Every half float by its bits: an immutable table, made once. */
@@ -225,12 +225,12 @@ function fromHalves(bits: Uint16Array): Float32Array {
   return out;
 }
 
-/** `read`'s rows, each padded to 256 bytes and top first, packed and bottom first. */
-function packed<T extends Float32Array | Uint16Array | Uint8Array>(read: T, { width, height }: RenderTarget, make: (length: number) => T): T {
+/** `read`'s rows, packed and top first, as three reads a target back, reordered bottom first. */
+function bottomFirst<T extends Float32Array | Uint16Array | Uint8Array>(read: T, { width, height }: RenderTarget, make: (length: number) => T): T {
   const row = width * 4;
-  const stride = (Math.ceil((row * read.BYTES_PER_ELEMENT) / 256) * 256) / read.BYTES_PER_ELEMENT;
+  if (read.length !== row * height) throw new Error(`@drawcall/lod: read ${read.length} values from a ${width} × ${height} render target, not ${row * height}`);
   const out = make(row * height);
-  for (let y = 0; y < height; y++) out.set(read.subarray(y * stride, y * stride + row), (height - 1 - y) * row);
+  for (let y = 0; y < height; y++) out.set(read.subarray(y * row, (y + 1) * row), (height - 1 - y) * row);
   return out;
 }
 

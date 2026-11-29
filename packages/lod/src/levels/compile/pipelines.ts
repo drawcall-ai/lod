@@ -10,15 +10,15 @@ const isPipelines = (value: unknown): value is Pipelines =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "getForRender") === "function";
 
 /**
- * r186 caches a pipeline before it finishes, but a compile reusing it receives none of its promises. Share that
- * pipeline's readiness, not the readiness of every earlier level: wrap r186's `_pipelines.getForRender`, as no public
+ * r187 caches a pipeline before it finishes, but a compile reusing it receives none of its promises. Share that
+ * pipeline's readiness, not the readiness of every earlier level: wrap r187's `_pipelines.getForRender`, as no public
  * API tells when a cached pipeline is ready. Installed once per renderer, by its Compiler. The adapter
  * follows the renderer's pipeline cache lifetime; pending entries disappear on success or failure and otherwise hold no
  * completed pipelines.
  */
 export function sharePipelines(renderer: Renderer): void {
   const pipelines: unknown = Reflect.get(renderer, "_pipelines");
-  if (!isPipelines(pipelines)) throw new Error("Lod: three's renderer keeps no render pipelines (lod mirrors r186)");
+  if (!isPipelines(pipelines)) throw new Error("Lod: three's renderer keeps no render pipelines (lod mirrors three r187)");
   const get = pipelines.getForRender;
   const pending = new WeakMap<object, Promise<void>>();
   pipelines.getForRender = (object, promises) => {
@@ -40,7 +40,7 @@ export function sharePipelines(renderer: Renderer): void {
 
 /**
  * A cached pipeline may have been started by the host before the adapter was installed: wait until the backend's data
- * for it holds a pipeline or an error. r186's `_isDeviceLost` is read as no public API tells a lost device.
+ * for it holds a pipeline or an error. r187's `_isDeviceLost` is read as no public API tells a lost device.
  */
 async function pipelineReady(renderer: Renderer, pipeline: object, started: readonly Promise<unknown>[]): Promise<void> {
   await Promise.all(started);
@@ -63,17 +63,17 @@ export interface CompileTarget {
 }
 
 /**
- * What r186's renderObject gives an override material for one draw, and puts back once it has handed the draw on.
- * This and `DRAWN` mirror three 0.186.1's Renderer.renderObject; a three that sets other keys builds shadow shaders
- * in the frame again.
+ * What r187's renderObject gives an override material for one draw, and puts back once it has handed the draw on,
+ * but for its side, which the compile's draw keeps itself. This and `DRAWN` mirror three 0.187.0's
+ * Renderer.renderObject; a three that sets other keys builds shadow shaders in the frame again.
  */
-const DRAW_STATE = ["colorNode", "depthNode", "positionNode", "side", "displacementMap", "displacementScale", "displacementBias"];
+const DRAW_STATE = ["colorNode", "depthNode", "positionNode", "displacementMap", "displacementScale", "displacementBias"];
 /** The keys a draw adds to an override material that lacks them, in the order it adds them. */
 const DRAWN = ["alphaMap", "displacementMap", "displacementScale", "displacementBias"];
 
 /**
- * A copy of the shadow map's override material for compiling one draw. r186's compileAsync builds the draw only after
- * renderObject has put back the per-draw state it gave the override (the caster's shadow nodes and side), so with the
+ * A copy of the shadow map's override material for compiling one draw. r187's compileAsync builds the draw only after
+ * renderObject has put back the per-draw state it gave the override (the caster's shadow nodes), so with the
  * shared material it would prepare a pipeline the shadow map never draws with. The copy holds the state of the draw.
  * It is not disposed: that would release the pipeline before the shadow map draws with it.
  */
@@ -98,17 +98,30 @@ function keepingDrawState(material: Material): Material {
   return copy;
 }
 
+/** The renderer's state outside a compile: what each of its draws' builds puts back as it ends. */
+export interface Outside {
+  target: ReturnType<Renderer["getRenderTarget"]>;
+  cubeFace: number;
+  mipLevel: number;
+  mrt: Parameters<Renderer["setMRT"]>[0];
+}
+
+/**
+ * Start compiling `mesh`'s draws for `target`: set the renderer and scene up for the draw as it renders, start
+ * three's compileAsync and put everything back. compileAsync takes the target, MRT and render context its draws build
+ * for synchronously, as it starts.
+ */
 export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideMaterial }: CompileTarget): Promise<void> {
   const { camera, scene } = context;
-  const target = renderer.getRenderTarget();
-  const mrt = renderer.getMRT();
-  const cubeFace = renderer.getActiveCubeFace();
-  const mipLevel = renderer.getActiveMipmapLevel();
+  const outside: Outside = {
+    target: renderer.getRenderTarget(),
+    cubeFace: renderer.getActiveCubeFace(),
+    mipLevel: renderer.getActiveMipmapLevel(),
+    mrt: renderer.getMRT(),
+  };
   const culled = mesh.frustumCulled;
   const visible = mesh.visible;
   const children = mesh.children;
-  const background = scene.background;
-  const backgroundNode = scene.backgroundNode;
   const override = scene.overrideMaterial;
   try {
     renderer.setRenderTarget(context.target, context.cubeFace, context.mipLevel);
@@ -118,39 +131,36 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
     mesh.frustumCulled = false;
     mesh.visible = true;
     mesh.children = [];
-    // r186 compiles backgrounds first, which would postpone this mesh until after renderer state is restored.
-    scene.background = null;
-    scene.backgroundNode = null;
-    return atDepth(renderer, context.depth, () => renderer.compileAsync(mesh, camera, scene));
+    return startCompile(renderer, context.depth, outside, () => renderer.compileAsync(mesh, camera, scene));
   } finally {
-    scene.background = background;
-    scene.backgroundNode = backgroundNode;
     scene.overrideMaterial = override;
     mesh.children = children;
     mesh.frustumCulled = culled;
     mesh.visible = visible;
-    renderer.setRenderTarget(target, cubeFace, mipLevel);
-    renderer.setMRT(mrt);
+    renderer.setRenderTarget(outside.target, outside.cubeFace, outside.mipLevel);
+    renderer.setMRT(outside.mrt);
   }
 }
 
-/** three's render contexts, which a compile takes at depth 0. */
+/** three's render contexts, one per target, MRT, call depth and camera type. */
 interface RenderContexts {
-  get(target: unknown, mrt: unknown, depth?: number): unknown;
+  get(target: unknown, mrt: unknown, depth?: number, camera?: unknown): unknown;
 }
 
 const isRenderContexts = (value: unknown): value is RenderContexts =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "get") === "function";
 
 /**
- * Run `compile`, which starts a compileAsync, so that it prepares draws for renders `depth` deep. Mirrors three r186
- * (0.186.1): compileAsync takes its render context, as a render of its own, with the first `_renderContexts.get` of
- * its synchronous start. Only that call is given `depth`; renders the compile starts meanwhile take their own. A three
- * that no longer makes that call fails here rather than compiling for the wrong depth. No public API compiles for a
- * depth other than 0.
+ * Run `compile`, which starts a compileAsync with the renderer set up for the draws it compiles, so that it prepares
+ * them for renders `depth` deep and each of their builds puts `outside` back as it ends. Mirrors three r187 (0.187.0):
+ * compileAsync begins its precompilation state, `_precompilationState`, and takes its render context, as a render of
+ * its own at depth 0, with the first `_renderContexts.get` of its synchronous start. The draws it queues copy that
+ * state, and once built each puts back the target and MRT it names: those active as compileAsync started, the
+ * compile's own rather than the renderer's outside it. Only that call is given `depth` and its state `outside`;
+ * renders the compile starts meanwhile take their own. A compile that ends without that call, on a three that no longer makes it, fails rather than compiling
+ * for the wrong depth. No public API compiles for a depth other than 0 or a target other than the active one.
  */
-export function atDepth(renderer: Renderer, depth: number, compile: () => Promise<void>): Promise<void> {
-  if (depth === 0) return compile();
+export function startCompile(renderer: Renderer, depth: number, outside: Outside, compile: () => Promise<void>): Promise<void> {
   const contexts: unknown = Reflect.get(renderer, "_renderContexts");
   if (!isRenderContexts(contexts)) throw new Error("Lod: three's renderer keeps no render contexts");
   const own = Object.hasOwn(contexts, "get");
@@ -160,10 +170,13 @@ export function atDepth(renderer: Renderer, depth: number, compile: () => Promis
     if (own) contexts.get = get;
     else Reflect.deleteProperty(contexts, "get");
   };
-  contexts.get = (target, mrt) => {
+  contexts.get = (target, mrt, _depth, camera) => {
     taken = true;
     restore();
-    return get.call(contexts, target, mrt, depth);
+    const state: unknown = Reflect.get(renderer, "_precompilationState");
+    if (typeof state !== "object" || state === null) throw new Error("Lod: three's compileAsync began no precompilation state (lod mirrors three r187)");
+    Object.assign(state, { outputRenderTarget: outside.target, activeCubeFace: outside.cubeFace, activeMipmapLevel: outside.mipLevel, outputMRT: outside.mrt });
+    return get.call(contexts, target, mrt, depth, camera);
   };
   let result: Promise<void>;
   try {
@@ -171,9 +184,11 @@ export function atDepth(renderer: Renderer, depth: number, compile: () => Promis
   } finally {
     if (!taken) restore();
   }
-  // compileAsync returns at once on a lost device, which is no fault of three's version; r186's `_isDeviceLost` alone
-  // tells it.
-  if (taken || Reflect.get(renderer, "_isDeviceLost") === true) return result;
-  void result.catch(() => {});
-  throw new Error("Lod: three's compileAsync took no render context as it started (lod mirrors three r186)");
+  if (taken) return result;
+  // A compile that failed before it took one fails with its own error. compileAsync returns at once on a lost device,
+  // which is no fault of three's version; r187's `_isDeviceLost` alone tells it.
+  return result.then(() => {
+    if (Reflect.get(renderer, "_isDeviceLost") !== true)
+      throw new Error("Lod: three's compileAsync took no render context as it started (lod mirrors three r187)");
+  });
 }

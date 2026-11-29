@@ -174,7 +174,7 @@ class Translucent extends PhysicalLightingModel {
     const { directDiffuse } = reflectedLight;
     if (!isNodeOf(lightDirection, "vec3", builder) || !isNodeOf(directDiffuse, "vec3", builder))
       throw new Error("@drawcall/lod: three's direct light is not a direction and a sum");
-    // Converted, not asked its type: asked here, before its shadow is set up, three (0.186) answers a colour, keeps
+    // Converted, not asked its type: asked here, before its shadow is set up, three (0.187) answers a colour, keeps
     // that, and writes invalid WGSL for the shadow's vec4.
     const light = vec3(new ConvertNode<"vec3">(lightColor, "vec3"));
     directDiffuse.addAssign(this.term(lightDirection).mul(light).mul(TSL.diffuseContribution));

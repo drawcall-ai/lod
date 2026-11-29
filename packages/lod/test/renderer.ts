@@ -22,7 +22,7 @@ export function renderLod(lod: Lod, camera: Camera): void {
   if (root === lod) scene.remove(lod);
 }
 
-/** A renderer for bakes, as CachedLodLoader makes one: its canvas, unlike `renderer`'s, is no square a bake frame may match. */
+/** A renderer for bakes, as CachedLodLoader makes one. */
 export const bakeRenderer = await createBakeRenderer();
 
 /** Time for tests that bake or render: slow on a software adapter or a busy machine. */

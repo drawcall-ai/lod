@@ -67,9 +67,6 @@ export async function bakeAtlas(
   frameCameras: Matrix4[],
 ): Promise<BakedAtlas> {
   const side = cell * supersample;
-  const buffer = renderer.getDrawingBufferSize(new Vector2());
-  if (buffer.x === side && buffer.y === side)
-    throw new Error(`bakeImpostor: the renderer's canvas is ${side} px square, a frame's size: three would draw that frame over the whole sheet`);
   const per = Math.max(1, Math.min(frames, Math.floor(SHEET / side)));
   const width = per * side;
   // one output per map, then the second way to store the normals, then the specular
