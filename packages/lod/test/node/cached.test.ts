@@ -30,9 +30,9 @@ it("builds and saves every level with the packages and, as the cache plugin warm
     ],
   };
   // The plugin's global, as it warms a load: publicURL records the public files the load reads.
-  const warming = new AsyncLocalStorage<{ files: unknown[]; modules: () => unknown[] }>();
+  const warming = new AsyncLocalStorage<{ inputs: unknown[]; modules: () => unknown[] }>();
   vi.stubGlobal("drawcallCache", { root, publicDir: join(root, "public"), loaded: new Set(), warming });
-  const warm = () => warming.run({ files: [], modules: () => [] }, () => new CachedLodLoader().loadAsync(request));
+  const warm = () => warming.run({ inputs: [], modules: () => [] }, () => new CachedLodLoader().loadAsync(request));
   await warm();
   const entries = await saved();
   // The shape, the simplified level, and the impostor once per block format, each one entry file.

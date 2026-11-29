@@ -15,8 +15,8 @@ importers:
   examples/city:
     dependencies:
       '@drawcall/cache':
-        specifier: ^0.9.1
-        version: 0.9.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^0.10.1
+        version: 0.10.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
         specifier: ^7.1.0
         version: 7.1.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
@@ -98,8 +98,8 @@ importers:
         specifier: ^7.29.13
         version: 7.29.13
       '@drawcall/cache':
-        specifier: ^0.9.1
-        version: 0.9.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^0.10.1
+        version: 0.10.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
         specifier: ^7.1.0
         version: 7.1.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
@@ -287,8 +287,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@drawcall/cache@0.9.1':
-    resolution: {integrity: sha512-8+ISh66VOhb/9kk8tkj/w4lUfeOZHUzifagb4R2J4vupR7TOfzzLlgS58Kf4JUktRnDNpDQCCmQspE773baI/w==}
+  '@drawcall/cache@0.10.1':
+    resolution: {integrity: sha512-xCwVRkQu97NJTgEwDY9yJpzdNeaIrWcU3z1Y5Brg40Yb3pCG0YBivYeoDh8Q5dD8bWz93OVhrth9tK7u+k+pwQ==}
     engines: {node: '>=20.19.0'}
     peerDependencies:
       vite: '>=8.0.0'
@@ -1884,7 +1884,7 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/cache@0.9.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
+  '@drawcall/cache@0.10.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
     dependencies:
       '@drawcall/auth': 1.2.2
       '@drawcall/project': 0.2.0
