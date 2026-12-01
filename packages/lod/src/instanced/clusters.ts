@@ -13,7 +13,6 @@ import { isBox3, isStorageBuffer, isStorageInstanced } from "../three.js";
 import type { LocalCamera } from "./camera.js";
 import type { Cull } from "./cull.js";
 import type { Measured } from "./instances.js";
-import { MAX_SURVIVOR_SCALE } from "./measure.js";
 import { NO_LIVE_COUNT } from "./rows.js";
 import type { InstanceShape } from "./shape.js";
 
@@ -53,13 +52,13 @@ interface Area {
   start: number;
   size: number;
   box: Box3 | null;
+  /** What `box` holds while there is one: a copy, so that edits of the cluster wait for `clustersNeedUpdate`. */
+  readonly grown: Box3;
   low: number;
   high: number;
   liveCount: LodLiveCount | undefined;
 }
 
-const area: Area = { start: 0, size: 0, box: null, low: 0, high: 0, liveCount: undefined };
-const grownBox = new Box3();
 const measuredScratch = new Box3();
 const single = new Matrix4();
 const centre = new Vector3();
@@ -67,41 +66,104 @@ const centreBox = new Box3();
 const size3 = new Vector3();
 
 /**
- * Call `visit` with each cluster of `lod` that holds instances, in one reused Area: its box grown by how far survivors
- * of a cullDistance grow past it, by up to `grow`, about their origins.
+ * A Lod's clusters that hold instances, as the CPU tests them, which every camera's view reads (see ClusterView):
+ * taken in at an update, checked and bounded. Clusters are kept until what they are made from changes; the one area
+ * of a Lod without clusters is taken in at every update.
  */
-function forEachArea(lod: ClusterSource, measured: Measured | null, shape: InstanceShape, grow: number, visit: (area: Area) => void): void {
-  const { clusters, count } = lod;
-  const fallback = lod.boundingBox ?? (measured && measuredBox(measured, shape, measuredScratch));
-  const clusterOf = (start: number, size: number, box: Box3 | null, minScale?: number, maxScale?: number, liveCount?: LodLiveCount) => {
+export class Areas {
+  /** One per cluster that holds instances. */
+  readonly list: Area[] = [];
+  /** Whether nothing bounds the instances: a storage instanceMatrix with neither clusters nor a boundingBox. */
+  unbounded = false;
+  /** How far survivors of a cullDistance grow, which the areas' boxes are grown for. */
+  grow = 1;
+  /** Every Area made, those of `list` first. */
+  private readonly pool: Area[] = [];
+  /**
+   * The clusters last taken in, null without, and what else their areas read, besides `grow`: `take` takes them in
+   * again only once some of it changed.
+   */
+  private clusters: readonly LodCluster[] | null = null;
+  private count = 0;
+  private capacity = 0;
+  /** Whether a cluster lacks `minScale` or `maxScale`, so that its area reads the measured scales below. */
+  private readsMeasured = false;
+  private minScale: number | undefined = undefined;
+  private maxScale: number | undefined = undefined;
+  private originReach = 0;
+
+  /**
+   * Take in the clusters of `lod` as they are now, checked (see `checkClusters`), their boxes grown by how far
+   * survivors of a cullDistance grow past them, by up to `grow`, about their origins; and bound them all into
+   * `bounds`: what the level meshes are culled and boxed by, which three's Box3.setFromObject reads. Unbounded
+   * instances give an infinite sphere and an empty box. Clusters are taken in again only once `clusters` is assigned
+   * anew, `clustersNeedUpdate` is set, or a count, `grow`, the shape's reach or measured scales an area reads changed.
+   */
+  take(lod: ClusterSource, measured: Measured | null, shape: InstanceShape, grow: number, bounds: { sphere: Sphere; box: Box3 }): void {
+    const { clusters, count } = lod;
+    const capacity = lod.instanceMatrix.count;
+    const { originReach } = shape;
+    if (
+      clusters &&
+      !lod.clustersNeedUpdate &&
+      clusters === this.clusters &&
+      count === this.count &&
+      capacity === this.capacity &&
+      (!this.readsMeasured || (measured?.minScale === this.minScale && measured?.maxScale === this.maxScale)) &&
+      grow === this.grow &&
+      originReach === this.originReach
+    )
+      return;
+    if (clusters) checkClusters(clusters, capacity);
+    this.list.length = 0;
+    this.unbounded = false;
+    this.readsMeasured = false;
+    if (!clusters) {
+      const boundingBox = lod.boundingBox ?? (measured && measuredBox(measured, shape, measuredScratch));
+      this.add({ start: 0, count, boundingBox }, count, measured, shape, grow);
+    } else
+      for (const cluster of clusters) {
+        this.readsMeasured ||= cluster.minScale === undefined || cluster.maxScale === undefined;
+        this.add(cluster, count, measured, shape, grow);
+      }
+    this.clusters = clusters ?? null;
+    this.count = count;
+    this.capacity = capacity;
+    this.minScale = measured?.minScale;
+    this.maxScale = measured?.maxScale;
+    this.grow = grow;
+    this.originReach = originReach;
+    bounds.box.makeEmpty();
+    for (const { box } of this.list) {
+      if (box) bounds.box.union(box);
+      else this.unbounded = true;
+    }
+    if (this.unbounded) bounds.sphere.set(bounds.sphere.center.set(0, 0, 0), Infinity);
+    else if (bounds.box.isEmpty()) bounds.sphere.makeEmpty();
+    else bounds.box.getBoundingSphere(bounds.sphere);
+  }
+
+  /** Add the area of `cluster`, its box null for none, clipped to the first `count` instances, unless it holds none. */
+  private add(
+    cluster: Omit<LodCluster, "boundingBox"> & { boundingBox: Box3 | null },
+    count: number,
+    measured: Measured | null,
+    shape: InstanceShape,
+    grow: number,
+  ): void {
+    const { start, boundingBox: box, minScale, maxScale, liveCount } = cluster;
+    const size = Math.min(cluster.count, count - start);
     if (size <= 0 || box?.isEmpty()) return;
+    const area = this.pool[this.list.length] ?? { start: 0, size: 0, box: null, grown: new Box3(), low: 0, high: 0, liveCount: undefined };
+    this.pool[this.list.length] = area;
+    this.list.push(area);
     area.start = start;
     area.size = size;
     area.liveCount = liveCount;
     area.low = minScale ?? measured?.minScale ?? 0;
     area.high = maxScale ?? measured?.maxScale ?? (box && shape.extent > 0 ? box.getSize(size3).length() / shape.extent : Infinity);
-    area.box = box && grownBox.copy(box).expandByScalar(shape.originReach * area.high * (grow - 1));
-    visit(area);
-  };
-  if (!clusters) return clusterOf(0, count, fallback);
-  for (const { start, count: size, boundingBox, minScale, maxScale, liveCount } of clusters)
-    clusterOf(start, Math.min(size, count - start), boundingBox, minScale, maxScale, liveCount);
-}
-
-/**
- * Bound every cluster of `lod` into `bounds`, its survivors grown by up to `grow`: what the level meshes are culled and
- * boxed by, which three's Box3.setFromObject reads. Unbounded instances give an infinite sphere and an empty box.
- */
-export function boundClusters(lod: ClusterSource, measured: Measured | null, shape: InstanceShape, grow: number, bounds: { sphere: Sphere; box: Box3 }): void {
-  let unbounded = false;
-  bounds.box.makeEmpty();
-  forEachArea(lod, measured, shape, grow, ({ box }) => {
-    if (box) bounds.box.union(box);
-    else unbounded = true;
-  });
-  if (unbounded) bounds.sphere.set(bounds.sphere.center.set(0, 0, 0), Infinity);
-  else if (bounds.box.isEmpty()) bounds.sphere.makeEmpty();
-  else bounds.box.getBoundingSphere(bounds.sphere);
+    area.box = box && area.grown.copy(box).expandByScalar(shape.originReach * area.high * (grow - 1));
+  }
 }
 
 /** What a camera sees of a Lod's instances (see `ClusterView.see`). */
@@ -118,30 +180,28 @@ export class ClusterView {
   readonly heights: [number, number][] = [];
   /** The same, of the clusters seen: what draws. */
   readonly seen: [number, number][] = [];
-  /** Whether nothing bounds the instances: a storage instanceMatrix with neither clusters nor a boundingBox. */
-  unbounded = false;
-
-  /** See the instances of `lod` from `camera` through `frustum`, both in the Lod's space, thinned out by `cull`. */
-  see(lod: ClusterSource, measured: Measured | null, shape: InstanceShape, frustum: Frustum, camera: LocalCamera, cull: Cull | null): void {
+  /**
+   * See the instances of `lod`, as `areas` took them in, from `camera` through `frustum`, both in the Lod's space,
+   * thinned out by `cull`.
+   */
+  see(areas: Areas, lod: ClusterSource, measured: Measured | null, shape: InstanceShape, frustum: Frustum, camera: LocalCamera, cull: Cull | null): void {
     this.ranges.length = this.heights.length = this.seen.length = 0;
     this.instances = 0;
     this.liveCounts = null;
     this.inside = true;
-    this.unbounded = false;
-    const grow = cull?.survivors ? MAX_SURVIVOR_SCALE : 1;
-    forEachArea(lod, measured, shape, grow, ({ start, size, box, low, high, liveCount }) => {
-      if (!box) this.unbounded = true;
-      if (cull && box && box.distanceToPoint(cull.eye) >= cull.far) return;
+    const { grow } = areas;
+    for (const { start, size, box, low, high, liveCount } of areas.list) {
+      if (cull && box && box.distanceToPoint(cull.eye) >= cull.far) continue;
       const heights = heightsIn(box, low, high * grow, shape, camera);
       this.heights.push(heights);
-      if (box && !frustum.intersectsBox(box)) return;
+      if (box && !frustum.intersectsBox(box)) continue;
       // A one-instance range with a CPU matrix has a known height, however loose its cluster's box.
       this.seen.push(size === 1 && measured && grow === 1 ? instanceHeights(lod, start, shape, camera) : heights);
       this.ranges.push(start, size, liveCount?.index ?? NO_LIVE_COUNT);
       if (liveCount) this.liveCounts = liveCount.attribute;
       this.instances += size;
       this.inside &&= box !== null && inside(frustum, box);
-    });
+    }
   }
 }
 
@@ -151,6 +211,7 @@ export interface ClusterSource {
   readonly count: number;
   readonly boundingBox: Box3 | null;
   readonly clusters: readonly LodCluster[] | undefined;
+  readonly clustersNeedUpdate: boolean;
 }
 
 /** The box around `measured`'s instances at every level and its sway. */
@@ -204,11 +265,9 @@ function inside(frustum: Frustum, box: Box3): boolean {
 
 /**
  * Throws unless `clusters` are ranges of a Lod's `capacity` instances, disjoint, each with a box, its scales and its
- * liveCount as `LodCluster` says. Disjointness is checked again only once a range changed: `last` holds the ranges last
- * checked.
+ * liveCount as `LodCluster` says.
  */
-export function checkClusters(clusters: readonly LodCluster[], capacity: number, last: number[]): void {
-  let changed = last.length !== clusters.length * 2;
+export function checkClusters(clusters: readonly LodCluster[], capacity: number): void {
   let shared: LodLiveCount["attribute"] | null = null;
   clusters.forEach(({ start, count, boundingBox, minScale, maxScale, liveCount }, i) => {
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start + count > capacity)
@@ -219,11 +278,7 @@ export function checkClusters(clusters: readonly LodCluster[], capacity: number,
     if (maxScale !== undefined && !(maxScale >= (minScale ?? 0) && Number.isFinite(maxScale)))
       throw new RangeError(`Lod: cluster ${i}'s maxScale must be finite and >= its minScale, not ${maxScale}`);
     if (liveCount) shared = checkLiveCount(liveCount, i, shared);
-    if (last[2 * i] !== start || last[2 * i + 1] !== count) changed = true;
   });
-  if (!changed) return;
-  last.length = 0;
-  for (const { start, count } of clusters) last.push(start, count);
   const sorted = [...clusters.keys()].filter((i) => at(clusters, i).count > 0).sort((a, b) => at(clusters, a).start - at(clusters, b).start);
   for (let k = 1; k < sorted.length; k++) {
     const [before, after] = [at(sorted, k - 1), at(sorted, k)];

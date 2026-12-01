@@ -230,10 +230,8 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
         const origins = originBox(i, j);
         return planted.map(({ planting: { scale }, spots, range, reach }) => {
           const [minScale, maxScale] = scale;
-          const clusters = range.node.clusters;
-          if (!clusters) throw new Error(`${stand.name}: its Scatter has not sealed`);
           const boundingBox = origins.clone().expandByScalar(reach * maxScale);
-          return { clusters, cluster: { start: range.start + at * spots.length, count: spots.length, boundingBox, minScale, maxScale } };
+          return { lod: range.lod, cluster: { start: range.start + at * spots.length, count: spots.length, boundingBox, minScale, maxScale } };
         });
       },
       perFrame: PER_FRAME,

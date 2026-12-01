@@ -27,7 +27,7 @@ import { isRenderer, isStorageInstanced, sameClass } from "./three.js";
 import { WIND } from "./wind/hooks.js";
 import { copyWind } from "./wind/index.js";
 import { localCamera, shownBy, type LocalCamera } from "./instanced/camera.js";
-import { ClusterView, boundClusters, checkClusters, measuredBox, type LodCluster } from "./instanced/clusters.js";
+import { Areas, ClusterView, measuredBox, type LodCluster } from "./instanced/clusters.js";
 import { cullIn, emptyCull, type CullDistance } from "./instanced/cull.js";
 import { Instances, measure } from "./instanced/instances.js";
 import { MeshesByLevel, type Drawing } from "./instanced/levels.js";
@@ -112,6 +112,11 @@ export class Lod extends Object3D<LodEventMap> {
   boundingBox: Box3 | null = null;
   /** Disjoint ranges of instances, each inside its box, which cull and choose levels apart; clipped to `count`. */
   clusters: LodCluster[] | undefined = undefined;
+  /**
+   * Set after editing `clusters` in place, the array or a cluster, as three's `needsUpdate`: the next update takes
+   * them in and clears it. Assigning a new array needs no flag; a GPU pass writing a cluster's liveCount neither.
+   */
+  clustersNeedUpdate = false;
 
   /** The levels as they were given, which a copy is made from. */
   private inputs: readonly LodLevel[] = [];
@@ -123,9 +128,9 @@ export class Lod extends Object3D<LodEventMap> {
   private readonly drawn: DrawnInstances;
   /** Around every instance, survivors grown: what every level mesh is culled and boxed by. */
   private readonly bounds = { sphere: new Sphere(), box: new Box3() };
+  /** The clusters as the CPU tests them. */
+  private readonly areas = new Areas();
   private readonly view = new ClusterView();
-  /** The cluster ranges last checked to be disjoint. */
-  private readonly checked: number[] = [];
   /** What `cullIn` writes cullDistance into, in this Lod's space. */
   private readonly cull = emptyCull();
   /**
@@ -283,7 +288,6 @@ export class Lod extends Object3D<LodEventMap> {
   /** Take in the attributes, clusters and cullDistance as they are now, and bound the instances. */
   private refresh(): void {
     const { lists, meshes, shape } = this.built;
-    if (this.clusters) checkClusters(this.clusters, this.instanceMatrix.count, this.checked);
     this.instances.refresh(this);
     const survivors = this.cullDistance?.scaleSurvivors ?? false;
     const matrices = survivors ? lists.scaledMatrices(this.instanceMatrix.count) : this.instances.matrixStorage;
@@ -293,7 +297,8 @@ export class Lod extends Object3D<LodEventMap> {
       this.drawn.colors = colors;
       drawInstances(meshes.all(), this.drawn);
     }
-    boundClusters(this, this.instances.measured, shape, survivors ? MAX_SURVIVOR_SCALE : 1, this.bounds);
+    this.areas.take(this, this.instances.measured, shape, survivors ? MAX_SURVIVOR_SCALE : 1, this.bounds);
+    this.clustersNeedUpdate = false;
     this.placeSentinel();
   }
 
@@ -328,8 +333,8 @@ export class Lod extends Object3D<LodEventMap> {
     const cull = cullIn(this.cullDistance, this.matrixWorld, this.cull);
     const found = lists.of(camera);
     const { view } = this;
-    view.see(this, this.instances.measured, shape, frustumIn(found, camera, this.matrixWorld), local, cull);
-    if (view.unbounded && !this.warned) {
+    view.see(this.areas, this, this.instances.measured, shape, frustumIn(found, camera, this.matrixWorld), local, cull);
+    if (this.areas.unbounded && !this.warned) {
       this.warned = true;
       console.warn(
         `Lod ${this.uuid}: nothing bounds its storage instanceMatrix, so it loads levels for every screen size and the CPU culls nothing; set boundingBox or clusters`,

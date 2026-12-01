@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import type { LodCluster } from "@drawcall/lod";
+import type { Lod, LodCluster } from "@drawcall/lod";
 
 /** A tile near the camera, by id, and its distance from it. */
 export interface NearTile {
@@ -7,9 +7,9 @@ export interface NearTile {
   distance: number;
 }
 
-/** A cluster a tile adds to `clusters`, those of the instances it is written into. */
+/** A cluster a tile adds to the clusters of `lod`, which draws the instances it is written into. */
 export interface TileCluster {
-  clusters: LodCluster[];
+  lod: Pick<Lod, "clusters" | "clustersNeedUpdate">;
   cluster: LodCluster;
 }
 
@@ -82,7 +82,10 @@ export class NearTiles extends THREE.Group {
       const slot = this.free.pop();
       if (slot === undefined) throw new Error("NearTiles: a release freed no slot");
       const clusters = fill(tile, slot);
-      for (const { clusters: into, cluster } of clusters) into.push(cluster);
+      for (const { lod, cluster } of clusters) {
+        clustersOf(lod).push(cluster);
+        lod.clustersNeedUpdate = true;
+      }
       this.held.set(tile, { slot, clusters });
       filled++;
     }
@@ -93,12 +96,20 @@ export class NearTiles extends THREE.Group {
     if (!held) throw new Error(`NearTiles: tile ${tile} is not held`);
     this.held.delete(tile);
     this.free.push(held.slot);
-    for (const { clusters, cluster } of held.clusters) {
+    for (const { lod, cluster } of held.clusters) {
+      const clusters = clustersOf(lod);
       const index = clusters.indexOf(cluster);
       if (index < 0) throw new Error(`NearTiles: a cluster of tile ${tile} is gone`);
       clusters.splice(index, 1);
+      lod.clustersNeedUpdate = true;
     }
   }
+}
+
+/** The clusters of `lod`, which tiles add theirs to. */
+function clustersOf(lod: TileCluster["lod"]): LodCluster[] {
+  if (!lod.clusters) throw new Error("NearTiles: a tile's Lod has no clusters to add to");
+  return lod.clusters;
 }
 
 /** A square grid tile's id from its coordinates (each within ±32768), and back. */
