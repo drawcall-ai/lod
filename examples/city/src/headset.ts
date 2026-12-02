@@ -89,8 +89,8 @@ const REVERSE = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 1, 0, 
 
 /**
  * Turns `camera`'s projection, in WebGPU's clip depth, to the renderer's reversed depth, which three r186 applies to
- * every camera but the XR ones. Its flag has three sort opaque draws by the reversed depth and the Lods cull with it;
- * it is three r186's private `_reversedDepth`, as `reversedDepth` has only a getter.
+ * every camera but the XR ones. The camera's flag makes three sort opaque draws and cull by the reversed depth, and the
+ * Lods cull with it too. It is three r186's private `_reversedDepth`, since `reversedDepth` has only a getter.
  */
 function reverseDepth(camera: THREE.PerspectiveCamera): void {
   camera.projectionMatrix.premultiply(REVERSE);

@@ -59,6 +59,7 @@ export class Pipeline {
       // the samples of a headset's layer, which three takes from here; the canvas's frame target has its own
       antialias: true,
     });
+    // before init: three requests the GPU adapter compatible with WebXR then, as a headset's session needs it
     renderer.xr.enabled = true;
     await renderer.init();
     renderer.setOpaqueSort(opaqueSort);
