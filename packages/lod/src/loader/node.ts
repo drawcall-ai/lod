@@ -22,9 +22,9 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * the request's URL.
  *
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
- * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load their stored bytes as in browsers, and none holds the source: the source
- * level, and a simplified level, which draws with the source's materials, load the source again when a camera needs
- * them, as the glts CLI's renders of a .glts script that draws a Lod do.
+ * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
+ * their stored bytes as in browsers, and none holds the source: the source level loads it again when a camera needs it,
+ * as the glts CLI's renders of a .glts script that draws a Lod do.
  */
 export class CachedLodLoader extends BrowserCachedLodLoader {
   constructor(manager?: LoadingManager, options: CachedLodLoaderOptions = {}) {

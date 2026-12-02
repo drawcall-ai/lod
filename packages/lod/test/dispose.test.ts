@@ -2,10 +2,10 @@ import { GLTSLoader } from "@drawcall/glts";
 import { Box3, BoxGeometry, LoadingManager, Mesh, MeshBasicMaterial, Scene, Texture } from "three/webgpu";
 import { expect, it, vi } from "vitest";
 import { disposeRecursive } from "../src/dispose.js";
-import { decodeMeshAsync, encodeMeshAsync } from "../src/codec/mesh.js";
 import { Lod } from "../src/lod.js";
 import { isGLTSScene } from "../src/three.js";
 import { drawnMeshes } from "./instanced/fixture.js";
+import { simplify } from "../src/simplify/index.js";
 
 it("lets a GLTS source release its resources while preserving shared host textures", async () => {
   const texture = new Texture();
@@ -35,8 +35,8 @@ it("lets a GLTS source release its resources while preserving shared host textur
     const materialDisposed = vi.fn();
     mesh.geometry.addEventListener("dispose", geometryDisposed);
     mesh.material.addEventListener("dispose", materialDisposed);
-    // A coarse level decoded from it draws with its materials: only the source frees them.
-    const coarse = await decodeMeshAsync(await encodeMeshAsync(source, [mesh.material]), [mesh.material]);
+    // A simplified copy draws with its materials: only the source frees them.
+    const coarse = await simplify(source);
     disposeRecursive(coarse, { materials: false });
     expect(materialDisposed).not.toHaveBeenCalled();
     disposeRecursive(source);

@@ -8,7 +8,7 @@ import * as THREE from "three/webgpu";
 const FOLIAGE = { translucency: 0.6 };
 /** What its bark's colour is multiplied by. */
 const BARK = new THREE.Color(1.7, 1.85, 2.1);
-/** Levels share materials: each is painted once. */
+/** Meshes of a level share materials: each is painted once. */
 const painted = new WeakSet<THREE.Material>();
 const loader = new CachedLodLoader(loadingManager, {
   onLevel: (object) => {

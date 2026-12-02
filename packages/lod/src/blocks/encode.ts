@@ -2,7 +2,7 @@ import type { Encoder } from "gputex";
 import type { Renderer } from "three/webgpu";
 import type { BlockFormat } from "./index.js";
 
-// Encoding maps to blocks with gputex's compute shaders, on the device of the renderer that baked them.
+// Encoding maps to blocks with gputex's compute shaders, on the device of the renderer that baked or draws them.
 
 /** gputex's encoders per device, one per format, each made and compiled at its first encode. */
 const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
@@ -20,6 +20,13 @@ export async function encodeBlocks(renderer: Renderer, format: BlockFormat, leve
   });
   const { levels: encoded } = await inOrder(encoder, () => encoder.encodeMipChainToBytes(chain));
   return encoded.map(({ data }) => data);
+}
+
+/** Every mip level of `chain`, an RGBA8 texture on `device`, as blocks of `format`, in one compute pass. */
+export async function encodeTexture(device: GPUDevice, format: BlockFormat, chain: GPUTexture): Promise<Uint8Array[]> {
+  const encoder = await encoderOf(device, format);
+  const { levels } = await inOrder(encoder, () => encoder.encodeMipChainFromTexture(chain));
+  return levels.map(({ data }) => data);
 }
 
 /** Each encoder's encodes, run one at a time: an encoder reads back through staging buffers of its own. */
@@ -47,7 +54,7 @@ function encoderOf(device: GPUDevice, format: BlockFormat): Promise<Encoder> {
 }
 
 /** The GPUDevice a WebGPURenderer draws with, which three's backend types leave out. */
-function deviceOf(renderer: Renderer): GPUDevice {
+export function deviceOf(renderer: Renderer): GPUDevice {
   const device: unknown = Reflect.get(renderer.backend, "device");
   if (!isDevice(device)) throw new Error("@drawcall/lod: maps encode on a WebGPURenderer's device; initialise one with WebGPU");
   return device;

@@ -1,10 +1,10 @@
-import { Box3, Matrix4, type Material, type Object3D, type Renderer } from "three/webgpu";
+import { Box3, Matrix4, type Object3D, type Renderer } from "three/webgpu";
 import type { BlockFormat } from "../blocks/index.js";
-import { decodeBakedMeshAsync, encodeBakedMeshAsync } from "../baked/codec.js";
 import { boundingBox } from "../source/detail.js";
 import { decodeImpostorAsync, encodeImpostorAsync } from "../impostor/codec.js";
 import { ImpostorMesh, type ImpostorMeshOptions } from "../impostor/mesh/index.js";
-import { isImpostorMesh, isMesh } from "../three.js";
+import { isImpostorMesh } from "../three.js";
+import { mapsOf } from "../textures.js";
 import { decodeMeshAsync, encodeMeshAsync } from "../codec/mesh.js";
 import type { LodLevelRequest } from "./request.js";
 
@@ -70,17 +70,18 @@ export interface Entry {
 const MAGIC = 0x33444f4c;
 
 /**
- * `object`, a level of `kind` built from a source of `shape` drawn with `materials`, encoded with its maps as blocks of
- * `format`, which a level with maps needs, encoded on `renderer`'s device.
+ * `object`, the level `request` asks for, built from a source of `shape`, encoded with `renderer`, a bake renderer: an
+ * impostor's maps as blocks of `format`, which it needs, a mesh's as the images its `maxPixels` shows (see
+ * `encodeMeshAsync`).
  */
 export async function encodeLevel(
   object: Object3D,
-  kind: Kind,
+  request: Derived,
   shape: Shape,
-  materials: readonly Material[],
   format: BlockFormat | null,
   renderer: () => Promise<Renderer>,
 ): Promise<Uint8Array> {
+  const kind = request.type;
   if (object.matrixAutoUpdate) object.updateMatrix();
   const box = boundingBox(object).applyMatrix4(object.matrix);
   if (box.isEmpty()) throw new Error(`CachedLodLoader: the ${kind} level draws nothing`);
@@ -93,7 +94,7 @@ export async function encodeLevel(
       .containsBox(box)
   )
     throw new Error(`CachedLodLoader: the ${kind} level extends beyond the source's bounds; derived shapes, such as a low shell, must stay inside the source`);
-  const payload = await encodePayload(object, kind, materials, format, renderer);
+  const payload = await encodePayload(object, request, format, renderer);
   const header = new TextEncoder().encode(
     JSON.stringify({
       ...shapeFields(shape),
@@ -113,36 +114,22 @@ export async function encodeLevel(
   return bytes;
 }
 
-async function encodePayload(
-  object: Object3D,
-  kind: Kind,
-  materials: readonly Material[],
-  format: BlockFormat | null,
-  renderer: () => Promise<Renderer>,
-): Promise<Uint8Array> {
-  if (kind === "simplify") return encodeMeshAsync(object, materials);
-  if (!format) throw new Error(`CachedLodLoader: a ${kind} level's maps need a block format`);
-  if (kind === "baked") {
-    if (!isMesh(object)) throw new Error("CachedLodLoader: baked level is not a mesh");
-    return encodeBakedMeshAsync(object, await renderer(), format);
-  }
+async function encodePayload(object: Object3D, request: Derived, format: BlockFormat | null, renderer: () => Promise<Renderer>): Promise<Uint8Array> {
+  if (request.type !== "impostor")
+    return encodeMeshAsync(object, {
+      // Only maps need one: a renderer is a WebGPU device of its own.
+      renderer: mapsOf(object).size ? await renderer() : undefined,
+      maxPixels: request.maxPixels,
+      dropNodes: request.type === "simplify" && (request.dropNodes ?? false),
+    });
+  if (!format) throw new Error("CachedLodLoader: an impostor level's maps need a block format");
   if (!isImpostorMesh(object)) throw new Error("CachedLodLoader: impostor level is not an ImpostorMesh");
   return encodeImpostorAsync(object.impostor, await renderer(), format);
 }
 
-/** Decode a level placed as it was built; `materials` are the source's, which a simplified level draws with. */
-export async function decodeLevel(
-  kind: Kind,
-  { level, payload }: Entry,
-  materials: () => Promise<Material[]>,
-  draw: ImpostorMeshOptions | undefined,
-): Promise<Object3D> {
-  const object =
-    kind === "simplify"
-      ? await decodeMeshAsync(payload, await materials())
-      : kind === "baked"
-        ? await decodeBakedMeshAsync(payload)
-        : new ImpostorMesh(await decodeImpostorAsync(payload), 1, draw);
+/** Decode a level of `kind` placed as it was built. */
+export async function decodeLevel(kind: Kind, { level, payload }: Entry, draw: ImpostorMeshOptions | undefined): Promise<Object3D> {
+  const object = kind === "impostor" ? new ImpostorMesh(await decodeImpostorAsync(payload), 1, draw) : await decodeMeshAsync(payload);
   object.name = level.name;
   level.matrix.decompose(object.position, object.quaternion, object.scale);
   object.matrix.copy(level.matrix);

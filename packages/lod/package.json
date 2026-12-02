@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@drawcall/webgpu": "^0.2.1",
+    "@jsquash/webp": "^1.5.0",
     "fflate": "^0.8.2",
     "gputex": "^0.16.0",
     "import-meta-resolve": "^4.2.0",

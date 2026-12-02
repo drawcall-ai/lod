@@ -25,7 +25,7 @@ import {
 import { checkBakeRenderer, inTurn } from "../bake.js";
 import { boundingBox, forEachMesh } from "../source/detail.js";
 import { area, merge } from "../source/surface.js";
-import { mipmaps, type Mip } from "./mips.js";
+import { mipmaps, type Mip } from "../mips.js";
 import { isImpostorMesh, placeLike } from "../three.js";
 import { renderFaces } from "./interior/faces.js";
 import { InteriorMappingMaterial } from "./interior/material.js";

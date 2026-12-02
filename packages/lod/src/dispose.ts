@@ -19,7 +19,7 @@ export function disposeCopies(node: Object3D): void {
 
 /** What `disposeRecursive` frees beside geometry and draw state. */
 export interface DisposeOptions {
-  /** whether the tree's materials and their textures are its own; false for a tree drawn with its source's, as a simplified level is */
+  /** whether the tree's materials and their textures are its own; false for a tree drawn with its source's, as `simplify` makes it */
   materials: boolean;
 }
 
@@ -48,9 +48,9 @@ function disposeMaterials(mesh: Mesh): void {
 }
 
 /** Cleanup must not replace the failure that rejected a load or prevent the other levels from being released. */
-export function disposeRejected(node: Object3D, options?: DisposeOptions): void {
+export function disposeRejected(node: Object3D): void {
   try {
-    disposeRecursive(node, options);
+    disposeRecursive(node);
   } catch (error) {
     console.error("CachedLodLoader: failed to dispose a rejected load", error);
   }

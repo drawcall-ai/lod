@@ -14,14 +14,18 @@ import {
   Vector3,
   type InterleavedBufferAttribute,
   type Material,
+  type Renderer,
+  type Texture,
   type TypedArrayConstructor,
 } from "three/webgpu";
 import { pack, unpack } from "./container.js";
+import { boolean, fail, file, refuse, integer, list, number, record, string } from "./fields.js";
+import { readMaps, writeMaps } from "./maps.js";
+import { readMaterial, writeMaterial } from "./materials.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isInstancedMesh, isLOD, isMesh, isSkinnedMesh } from "../three.js";
 
-// The file format of a simplified level: a static hierarchy's geometry and material slots, drawn with its source's
-// materials.
+// The file format of a stored level: a static hierarchy's geometry, its materials and their maps.
 
 const arrays: Record<string, TypedArrayConstructor> = {
   Int8Array,
@@ -39,16 +43,30 @@ const containers: Record<string, new () => Object3D> = { Scene, Group, Object3D 
 /** The significant bits a float attribute holds, of its 24: each value moves by at most 2^-17 of its magnitude. */
 const BITS = 18;
 
+export interface EncodeMeshOptions {
+  /** A renderer made with `createBakeRenderer`, which reads the maps' texels: needed where the materials have maps. */
+  renderer?: Renderer;
+  /** The tallest the hierarchy draws, in pixels, as a Lod measures heights: its maps keep the texels it shows; default Infinity, all of them. */
+  maxPixels?: number;
+  /**
+   * Store node materials without their nodes, as plain materials of their class: for a source whose procedural look an
+   * app adds back to the decoded materials, such as in `onLevel`. Without it, a material with a node fails.
+   */
+  dropNodes?: boolean;
+}
+
 /**
- * Store a static hierarchy's geometry and material slots. Decode with the same ordered material list; materials and textures are never serialized.
- * Attributes and indices are meshopt-encoded, and float attributes hold `BITS` significant bits, as meshopt's exponential filter stores them.
+ * Store a static hierarchy: its geometry, and its materials (see `writeMaterial`) with their maps as WebP images, each
+ * from the finest mip level the hierarchy shows up to `maxPixels` tall. Attributes and indices are meshopt-encoded, and
+ * float attributes hold `BITS` significant bits, as meshopt's exponential filter stores them.
  */
-export async function encodeMeshAsync(object: Object3D, materials: readonly Material[]): Promise<Uint8Array> {
+export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = Infinity, dropNodes = false }: EncodeMeshOptions = {}): Promise<Uint8Array> {
   await MeshoptEncoder.ready;
   const files: Uint8Array[] = [];
   const geometries: BufferGeometry[] = [];
+  const materials: Material[] = [];
   function attribute(value: BufferAttribute | InterleavedBufferAttribute, index: boolean) {
-    if (value instanceof Float16BufferAttribute) fail("unsupported float16 attribute");
+    if (value instanceof Float16BufferAttribute) refuse("a float16 attribute");
     const packed = value instanceof BufferAttribute ? value.array : value.array.slice(0, value.count * value.itemSize);
     if (!(value instanceof BufferAttribute))
       for (let i = 0; i < value.count; i++) {
@@ -75,14 +93,13 @@ export async function encodeMeshAsync(object: Object3D, materials: readonly Mate
   }
   function node(value: Object3D): Record<string, unknown> {
     if (isLOD(value) || isSkinnedMesh(value) || isInstancedMesh(value) || !["Mesh", "Group", "Scene", "Object3D"].includes(value.type))
-      fail(`cannot persist ${value.type}; sources must contain static meshes and groups`);
+      refuse(`a ${value.type}; a stored level holds static meshes and groups`);
     if (value.matrixAutoUpdate) value.updateMatrix();
     const geometry = isMesh(value) ? value.geometry : undefined;
     if (geometry && !geometries.includes(geometry)) geometries.push(geometry);
     const slot = (material: Material) => {
-      const index = materials.indexOf(material);
-      if (index < 0) fail(`material "${material.name}" is not in the source`);
-      return index;
+      if (!materials.includes(material)) materials.push(material);
+      return materials.indexOf(material);
     };
     return {
       type: value.type,
@@ -104,7 +121,7 @@ export async function encodeMeshAsync(object: Object3D, materials: readonly Mate
   }
   const root = node(object);
   const geometry = geometries.map((value) => {
-    if (Object.keys(value.morphAttributes).length) fail("cannot persist morph targets");
+    if (Object.keys(value.morphAttributes).length) refuse("morph targets");
     return {
       bounds: bounds(value),
       name: value.name,
@@ -115,26 +132,35 @@ export async function encodeMeshAsync(object: Object3D, materials: readonly Mate
       index: value.index && attribute(value.index, true),
     };
   });
-  return pack({ version: 3, root, geometry }, files);
+  const maps: Texture[] = [];
+  const material = materials.map((value) => writeMaterial(value, maps, files, dropNodes));
+  const map = maps.length
+    ? await writeMaps(maps, object, maxPixels, renderer ?? refuse("maps without a renderer to read them; pass one made with createBakeRenderer"), files)
+    : [];
+  return pack({ version: 4, root, geometry, material, map }, files);
 }
 
-/** The hierarchy `encodeMeshAsync` stored, drawn with `materials`, which stay the caller's to free. */
-export async function decodeMeshAsync(input: Uint8Array, materials: readonly Material[]): Promise<Object3D> {
+/**
+ * The hierarchy `encodeMeshAsync` stored, with materials and maps of its own. Its maps hold their images' texels; a Lod
+ * drawing it replaces them with GPU blocks encoded on its renderer, which alone then draws them.
+ */
+export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
   const { header, files } = await unpack(input, fail);
   const meta = record(header);
-  if (meta.version !== 3) fail("unsupported version; encode it again");
+  if (meta.version !== 4) fail("unsupported version; encode it again");
   const decoder = meshoptDecoder();
   async function attribute(value: unknown): Promise<BufferAttribute> {
     const meta = record(value);
     const Type = arrays[string(meta.type)] ?? fail("unsupported attribute type");
-    const file = files[integer(meta.file)] ?? fail("missing attribute file");
+    const data = file(files, meta.file);
     const count = integer(meta.count);
     const size = integer(meta.size);
     const stride = Type.BYTES_PER_ELEMENT * size;
     const mode = meta.mode === null ? null : string(meta.mode);
     const filter = meta.filter === null ? undefined : string(meta.filter);
-    if (!size || (mode === null && file.length !== count * stride)) fail("invalid attribute length");
-    const { buffer, byteOffset } = mode === null ? file : await decoder.decodeGltfBufferAsync(count, stride, file, mode, filter);
+    if (!size || (mode === null && data.length !== count * stride)) fail("invalid attribute length");
+    // An attribute stored as it is gets a copy: a view would keep the whole file alive with the level.
+    const { buffer, byteOffset } = mode === null ? data.slice() : await decoder.decodeGltfBufferAsync(count, stride, data, mode, filter);
     if (!(buffer instanceof ArrayBuffer)) fail("shared attribute data");
     const array = new Type(buffer, byteOffset, count * size);
     const result = new BufferAttribute(array, size, boolean(meta.normalized));
@@ -167,7 +193,9 @@ export async function decodeMeshAsync(input: Uint8Array, materials: readonly Mat
       return geometry;
     }),
   );
-  const material = (value: unknown): Material => materials[integer(value)] ?? fail("missing source material");
+  const maps = await readMaps(meta.map, files);
+  const materials = list(meta.material).map((value) => readMaterial(value, maps, files));
+  const material = (value: unknown): Material => materials[integer(value)] ?? fail("missing material");
   function node(value: unknown): Object3D {
     const meta = record(value);
     const geometry = meta.type === "Mesh" ? (geometries[integer(meta.geometry)] ?? fail("missing geometry")) : undefined;
@@ -199,30 +227,6 @@ function bounds(geometry: BufferGeometry): number[] | null {
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   const { boundingBox: box, boundingSphere: sphere } = geometry;
-  if (!box || !sphere) fail("missing bounds");
+  if (!box || !sphere) refuse("a geometry without bounds");
   return [...box.min.toArray(), ...box.max.toArray(), ...sphere.center.toArray(), sphere.radius];
-}
-
-function fail(reason: string, cause?: unknown): never {
-  throw new Error(`Invalid mesh cache (${reason})`, { cause });
-}
-function record(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) fail("expected object");
-  return Object.fromEntries(Object.entries(value));
-}
-function list(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : fail("expected array");
-}
-function string(value: unknown): string {
-  return typeof value === "string" ? value : fail("expected string");
-}
-function boolean(value: unknown): boolean {
-  return typeof value === "boolean" ? value : fail("expected boolean");
-}
-function number(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fail("expected finite number");
-}
-function integer(value: unknown): number {
-  const result = number(value);
-  return Number.isSafeInteger(result) && result >= 0 ? result : fail("expected nonnegative integer");
 }

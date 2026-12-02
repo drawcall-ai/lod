@@ -18,7 +18,7 @@ import {
 import { bakeCopy, readBytes } from "../../bake.js";
 import { showDetail } from "../../source/detail.js";
 import { nextTask } from "../../task.js";
-import { linearToSrgb, srgbToLinear } from "../mips.js";
+import { linearToSrgb, srgbToLinear } from "../../mips.js";
 
 /**
  * The six faces of a room's cube, in layer order: the direction each looks and its up.
