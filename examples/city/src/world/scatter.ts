@@ -10,9 +10,10 @@ export interface Copy {
   color?: THREE.Color;
 }
 
-/** Instances of an asset that a part of the world writes itself: `count` of its node's, from `start`. */
+/** Instances of an asset that a part of the world writes itself: `count` of its node's, from `start`, drawn by `lod`. */
 export interface Range {
   node: GLTSInstances;
+  lod: Lod;
   start: number;
   count: number;
 }
@@ -70,15 +71,15 @@ export class Scatter extends THREE.Group {
     const asset = await this.open(url);
     if (asset.computed === !computed) throw new Error(`Scatter: ${url}'s instances would be written on both the CPU and the GPU`);
     asset.computed = computed;
-    const range = { node: asset.node, start: asset.size, count };
+    const range = { node: asset.node, lod: asset.lod, start: asset.size, count };
     asset.size += count;
     return range;
   }
 
   /**
    * Give every asset its instances: the copies placed, a cluster per region of them, and the ranges taken, which draw
-   * only in the clusters their writers add to the node's. Instances a compute pass writes live in storage attributes,
-   * where a colour takes 4 floats.
+   * only in the clusters their writers add to the Lod's (`Range.lod`), flagging its `clustersNeedUpdate`. Instances a
+   * compute pass writes live in storage attributes, where a colour takes 4 floats.
    */
   async seal(): Promise<void> {
     for (const asset of await Promise.all(this.assets.values())) {
@@ -101,7 +102,7 @@ export class Scatter extends THREE.Group {
       if (computed) node.instanceColor = new THREE.StorageInstancedBufferAttribute(colors, 4);
       else if (placed.some(({ copies }) => copies.some(([, { color }]) => color))) node.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
       node.count = size;
-      node.clusters = clusters;
+      node.clusters = lod.clusters = clusters;
     }
   }
 

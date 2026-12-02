@@ -47,6 +47,7 @@ test("a fully covered forest skips tile searches until the camera leaves its rea
 
 test("tiles near the camera fill a budget per update, nearest first, each in a slot, and leave once out of reach", () => {
   const clusters: LodCluster[] = [];
+  const lod = { clusters, clustersNeedUpdate: false };
   const radius = 2 * TILE;
   const capacity = 10;
   const perFrame = 4;
@@ -56,7 +57,7 @@ test("tiles near the camera fill a budget per update, nearest first, each in a s
     near: (eye) => tilesAround(eye, eye.y, { radius, tile: TILE, holds: (key) => key !== empty }),
     fill: (tile, slot) => {
       filled.push([tile, slot]);
-      return [{ clusters, cluster: { start: slot * capacity, count: capacity, boundingBox: new Box3() } }];
+      return [{ lod, cluster: { start: slot * capacity, count: capacity, boundingBox: new Box3() } }];
     },
     perFrame,
     room: 25,
@@ -71,6 +72,7 @@ test("tiles near the camera fill a budget per update, nearest first, each in a s
     [0, 10, 20, 30],
     "each tile in a slot of its own",
   );
+  assert.ok(lod.clustersNeedUpdate, "the Lod is told its clusters changed in place");
   for (let frame = 0; frame < 20; frame++) tiles.update(eye);
   // The tiles out to radius / TILE tiles away, less the block's corners (1.5 √2 tiles away) and the empty tile.
   const reach = radius / TILE;
@@ -87,11 +89,12 @@ test("tiles near the camera fill a budget per update, nearest first, each in a s
 
 test("a tile past the room stays until a nearer one takes its slot", () => {
   const clusters: LodCluster[] = [];
+  const lod = { clusters, clustersNeedUpdate: false };
   let nearby = [3, 4];
   const tiles = new NearTiles({
     near: () => nearby.map((tile) => ({ tile, distance: tile })),
     // tile n holds n instances
-    fill: (tile, slot) => [{ clusters, cluster: { start: slot * 10, count: tile, boundingBox: new Box3() } }],
+    fill: (tile, slot) => [{ lod, cluster: { start: slot * 10, count: tile, boundingBox: new Box3() } }],
     perFrame: 1,
     room: 2,
   });

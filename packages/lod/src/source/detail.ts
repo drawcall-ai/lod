@@ -134,7 +134,7 @@ export function* instancesOf(lod: Lod): Generator<number> {
   if (isStorageInstanced(lod.instanceMatrix)) throw new Error("@drawcall/lod: a Lod's storage instanceMatrix lives on the GPU: the CPU cannot visit its meshes");
   if (lod.clusters?.some(({ liveCount }) => liveCount))
     throw new Error("@drawcall/lod: a Lod's clusters' liveCount lives on the GPU: the CPU cannot visit its meshes");
-  if (lod.clusters) checkClusters(lod.clusters, lod.instanceMatrix.count, []);
+  if (lod.clusters) checkClusters(lod.clusters, lod.instanceMatrix.count);
   for (const { start, count } of lod.clusters ?? [{ start: 0, count: lod.count }])
     for (let index = start; index < Math.min(start + count, lod.count); index++) yield index;
 }

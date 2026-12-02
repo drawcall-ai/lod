@@ -448,6 +448,7 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
       expect(drawnMeshes(lod).map((mesh) => mesh.visible)).toEqual([true, true, false]);
       // Its box, not its instances, says where a cluster is: one behind the camera draws nothing.
       nearby.boundingBox = around(-near);
+      lod.clustersNeedUpdate = true;
       await renderSorted(lod, camera);
       expect(await distances(lod, camera)).toEqual([[], [Math.round(far)], []]);
       expect(drawnMeshes(lod).map((mesh) => mesh.visible)).toEqual([false, true, false]);
@@ -456,6 +457,46 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
       await renderSorted(lod, camera);
       expect(lod.error?.message).toMatch(/clusters 0 and 1 overlap/);
       logged.mockRestore();
+    } finally {
+      lod.dispose();
+    }
+  });
+
+  it("takes clusters in once for all its cameras, and again only once clustersNeedUpdate is set", async () => {
+    const { lod, camera } = boxesAtHeights([100, 100]);
+    const other = camera.clone();
+    let reads = 0;
+    let boundingBox = new Box3(new Vector3(-1, -1, -distanceAt(100) - 1), new Vector3(1, 1, -distanceAt(100) + 1));
+    const cluster = {
+      start: 0,
+      count: 2,
+      get boundingBox() {
+        reads++;
+        return boundingBox;
+      },
+    };
+    lod.clusters = [cluster];
+    const scene = new Scene().add(lod);
+    const frame = async (...cameras: PerspectiveCamera[]) => {
+      reads = 0;
+      for (const each of cameras) await render(scene, each, SIZE);
+      return reads;
+    };
+    try {
+      await renderSorted(lod, camera);
+      expect(await frame(camera, other)).toBe(0);
+      lod.clustersNeedUpdate = true;
+      const once = await frame(camera);
+      expect(once).toBeGreaterThan(0);
+      lod.clustersNeedUpdate = true;
+      expect(await frame(camera, other)).toBe(once);
+      // Behind the camera: drawn where it was until the flag is set.
+      boundingBox = boundingBox.clone().translate(new Vector3(0, 0, 2 * distanceAt(100)));
+      await frame(camera);
+      expect(drawnMeshes(lod).map((mesh) => mesh.visible)).toEqual([true, false, false]);
+      lod.clustersNeedUpdate = true;
+      await frame(camera);
+      expect(drawnMeshes(lod).map((mesh) => mesh.visible)).toEqual([false, false, false]);
     } finally {
       lod.dispose();
     }

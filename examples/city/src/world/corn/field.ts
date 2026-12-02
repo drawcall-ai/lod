@@ -163,9 +163,8 @@ export class FieldTiles {
       });
       node.instanceMatrix.addUpdateRange(start * 16, mine.length * 16);
       node.instanceMatrix.needsUpdate = true;
-      if (!node.clusters) throw new Error("Corn plants are drawn once their Scatter has sealed");
       const cluster = { start, count: mine.length, boundingBox: boundingBox.expandByScalar(reach), minScale: 1, maxScale: 1 };
-      return [{ clusters: node.clusters, cluster }];
+      return [{ lod: range.lod, cluster }];
     });
   }
 }
