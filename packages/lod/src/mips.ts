@@ -1,4 +1,4 @@
-// Mip chains of baked maps, and the sRGB transfer functions they average in.
+// Mip chains of RGBA8 images, and the sRGB transfer functions they average in.
 
 /** One mip of an RGBA8 image, row 0 first. */
 export interface Mip {

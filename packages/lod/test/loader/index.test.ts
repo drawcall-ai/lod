@@ -24,6 +24,8 @@ import { CachedLodLoader } from "../../src/loader/index.js";
 import { GPU_TIMEOUT, eventually, nextLevel, render, renderLod } from "../renderer.js";
 import type { LodLevelRequest, LodRequest } from "../../src/loader/request.js";
 import { drawnMeshes } from "../instanced/fixture.js";
+import { sizeOf } from "../../src/textures.js";
+import { must } from "../must.js";
 
 vi.mock("@drawcall/cache", async () => ({ CacheEntry: (await import("./fixture.js")).CacheEntry }));
 vi.mock("../../src/impostor/bake/index.js", async () => ({ bakeImpostor: (await import("./fixture.js")).bakeImpostor }));
@@ -117,7 +119,7 @@ describe("CachedLodLoader", () => {
     expect(load).toHaveBeenCalledTimes(4);
   }, 120_000);
 
-  it("builds a deferred level only on demand, from a source without onLevel effects, sharing the ladder source's textures", async () => {
+  it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
     const { manager, load } = sourceFixture(() => {
       const map = new DataTexture(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]), 2, 1);
       map.needsUpdate = true;
@@ -145,9 +147,9 @@ describe("CachedLodLoader", () => {
     const source = warm[0];
     const detail = warm[1];
     if (!source?.load || !detail?.load) throw new Error("Expected deferred mesh levels");
-    // The simplified level is built from a source without onLevel effects, then draws with the ladder source's materials.
+    // The simplified level is built from a source without onLevel effects, and loads without the source.
     const simplified = await detail.load();
-    expect(load).toHaveBeenCalledTimes(3);
+    expect(load).toHaveBeenCalledTimes(2);
     expect(cache.saved).toHaveLength(2);
     const original = await source.load();
     expect(load).toHaveBeenCalledTimes(3);
@@ -158,7 +160,9 @@ describe("CachedLodLoader", () => {
       if (!(sourceMesh instanceof Mesh) || !(detailMesh instanceof Mesh) || !(sourceMesh.material instanceof MeshStandardMaterial))
         throw new Error("Expected original and simplified meshes");
       sourceMesh.geometry.addEventListener("dispose", released);
-      expect(detailMesh.material).toBe(sourceMesh.material);
+      if (!(detailMesh.material instanceof MeshStandardMaterial)) throw new Error("Expected a stored standard material");
+      expect(detailMesh.material).not.toBe(sourceMesh.material);
+      expect([detailMesh.material.alphaTest, sizeOf(must(detailMesh.material.map))]).toEqual([0.5, { width: 2, height: 1 }]);
       if (!(sourceMesh.material.map instanceof DataTexture)) throw new Error("Expected original texture");
       expect(sourceMesh.material.map.image.data).toEqual(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]));
     }
@@ -168,7 +172,7 @@ describe("CachedLodLoader", () => {
     const rewarmed = (await loader.loadAsync(request))[1];
     if (!rewarmed?.load) throw new Error("Expected lazy simplified level");
     await rewarmed.load();
-    expect(load).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(3);
     expect(cache.saved).toHaveLength(2);
   });
 
@@ -177,7 +181,7 @@ describe("CachedLodLoader", () => {
     const levels = await new CachedLodLoader(manager).loadAsync({ url: "/models/shared.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] });
     const [first, second] = [new Lod(levels), new Lod(levels)];
     const clone = first.clone();
-    // Only the simplified level draws, which reads the source's materials: the source loads for them alone.
+    // Only the simplified level draws.
     for (const lod of [first, second, clone]) lod.forceLevel = 1;
     second.position.z = -4;
     const scene = new Scene().add(second);
@@ -194,7 +198,7 @@ describe("CachedLodLoader", () => {
       expect(freed).not.toHaveBeenCalled();
       expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
       second.dispose();
-      // Once its compiles have finished, the last holder frees the simplified level's geometry and the source's material.
+      // Once its compiles have finished, the last holder frees the simplified level's geometry and material.
       await eventually(() => expect(freed).toHaveBeenCalledTimes(2));
       // The freed levels are spent.
       expect(() => new Lod(levels)).toThrow("call loadAsync again");
@@ -255,16 +259,15 @@ describe("CachedLodLoader", () => {
     expect(disposed).toHaveBeenCalledOnce();
   });
 
-  it("loads the source level once when its load is called directly, the level reading its materials included", async () => {
+  it("loads the source level once however often its load is called", async () => {
     const { manager, load } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()));
     const loader = new CachedLodLoader(manager);
     const request: LodRequest = { url: "/direct.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] };
     await (await loader.loadAsync(request))[1]?.load?.();
     load.mockClear();
-    const [source, detail] = await loader.loadAsync(request);
-    if (!source?.load || !detail?.load) throw new Error("Expected deferred mesh levels");
+    const [source] = await loader.loadAsync(request);
+    if (!source?.load) throw new Error("Expected a deferred source level");
     const object = await source.load();
-    await detail.load();
     expect(await source.load()).toBe(object);
     expect(load).toHaveBeenCalledOnce();
   });
@@ -373,7 +376,8 @@ describe("CachedLodLoader", () => {
       const simplified = levels[1];
       if (!simplified?.load) throw new Error("Expected lazy simplified level");
       expect(await simplified.load()).toBeInstanceOf(Mesh);
-      expect(load).toHaveBeenCalledTimes(2);
+      // Built from the source measured for the shape, and drawn without it.
+      expect(load).toHaveBeenCalledOnce();
     } finally {
       save.mockRestore();
     }

@@ -12,11 +12,18 @@ import { loaderPathURL } from "./url.js";
  * Levels derived from the source, finest first. In browsers each derived level is built when it first loads; in Node
  * every level is built with the ladder. A level without `maxPixels` gets the default `LodLevel.maxPixels` describes;
  * an impostor's is `texelPixels` of its bake when Node described the ladder, which bakes it first, else `framePixels`
- * of its resolution. An impostor's `maxPixels` also sizes its bake. `maxPixels: Infinity` on the first level, unless it
- * is an impostor, draws it at any height in place of the source, so a cached level draws without fetching the source.
+ * of its resolution. An impostor's `maxPixels` also sizes its bake, and a simplified or baked level's the maps it stores
+ * with its own materials: those keep the texels it shows up to that height, without it all of them. `maxPixels: Infinity`
+ * on the first level, unless it is an impostor, draws it at any height in place of the source; no stored level fetches
+ * the source.
  */
 export type LodLevelRequest =
-  | ({ type: "simplify"; maxPixels?: number } & SimplifyOptions)
+  | ({
+      type: "simplify";
+      maxPixels?: number;
+      /** Store the source's node materials without their nodes, which `onLevel` adds back (see `EncodeMeshOptions`). */
+      dropNodes?: boolean;
+    } & SimplifyOptions)
   | ({
       type: "baked";
       maxPixels?: number;
@@ -43,8 +50,8 @@ export function inferredImpostor(level: LodLevelRequest): level is Extract<LodLe
 export type LodSource = (context: { loader: CachedLodLoader; manager: LoadingManager }) => Object3D | Promise<Object3D>;
 
 /**
- * A .glb, .gltf or .glts asset URL, or an inline function that builds the model, and the levels derived from it. Source
- * and simplified levels load or build the source on demand; with no levels, the source is the whole ladder.
+ * A .glb, .gltf or .glts asset URL, or an inline function that builds the model, and the levels derived from it. The
+ * source level loads or builds the source on demand; with no levels, the source is the whole ladder.
  */
 export type LodRequest = ({ url: string; source?: never } | { source: LodSource; url?: never }) & { levels: readonly LodLevelRequest[] };
 

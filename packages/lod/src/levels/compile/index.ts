@@ -1,5 +1,6 @@
 import type { Mesh, Object3D, Renderer, Texture } from "three/webgpu";
-import { isMesh, isNode, isTexture } from "../../three.js";
+import { isMesh, isTexture } from "../../three.js";
+import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
 import { compileMesh, frame, sharePipelines, type CompileTarget } from "./pipelines.js";
 
@@ -51,11 +52,13 @@ export class Compiler {
   async compileAsync(object: Object3D, context: RenderContext, { shadows, isDisposed }: CompileFor): Promise<void> {
     const { renderer } = this;
     const { memory } = renderer.info;
-    for (const texture of textures(object))
+    for (const texture of new Set(textureSlots(object).map(({ texture }) => texture)))
       await this.paced(() => {
         const known = memory.textures;
+        // Measured before it uploads: a texture may drop its bytes once uploaded (see encodeMaps).
+        const bytes = bytesOf(texture);
         renderer.initTexture(texture);
-        return memory.textures === known ? 0 : bytesOf(texture);
+        return memory.textures === known ? 0 : bytes;
       });
     const meshes: Mesh[] = [];
     object.traverse((node) => {
@@ -170,30 +173,4 @@ function bytesIn(image: unknown): number {
     return typeof value === "number" ? value : 1;
   };
   return dimension("width") * dimension("height") * dimension("depth") * 4;
-}
-
-/**
- * The textures `object`'s meshes draw: their materials', those their nodes sample, and those a material keeps in plain
- * objects and arrays for nodes it makes while it builds (an impostor's atlases, a baked mesh's rooms).
- */
-function textures(object: Object3D): Set<Texture> {
-  const found = new Set<Texture>();
-  const visited = new Set<unknown>();
-  const visit = (value: unknown) => {
-    if (typeof value !== "object" || value === null || visited.has(value)) return;
-    visited.add(value);
-    if (isTexture(value)) found.add(value);
-    else if (isNode(value)) {
-      visit(Reflect.get(value, "value"));
-      for (const child of value.getChildren()) visit(child);
-    } else if (Array.isArray(value)) for (const entry of value) visit(entry);
-    else if ([Object.prototype, null].includes(Object.getPrototypeOf(value)))
-      for (const [key, entry] of Object.entries(value)) if (key !== "userData") visit(entry);
-  };
-  object.traverse((node) => {
-    if (!isMesh(node)) return;
-    // userData is the application's, not what a material binds.
-    for (const material of [node.material].flat()) for (const [key, value] of Object.entries(material)) if (key !== "userData") visit(value);
-  });
-  return found;
 }

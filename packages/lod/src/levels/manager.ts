@@ -3,6 +3,7 @@ import type { d } from "typegpu";
 import { nextTask } from "../task.js";
 import { isObject3D, isScene, rootOf } from "../three.js";
 import { compilerOf, type CompileFor } from "./compile/index.js";
+import { encodeMaps } from "../blocks/swap.js";
 import { CameraRenders } from "./cameras.js";
 import type { RenderContext } from "./compile/contexts.js";
 import { has, type DrawLevels } from "./draw.js";
@@ -276,6 +277,8 @@ export class LodLevelLoadManager {
         const seen = [context, ...cameras.flatMap((camera) => this.seen.contextOf(camera) ?? [])];
         const contexts = new Set(seen.filter((other) => this.seen.holds(other)));
         for (const other of contexts) this.compiles.claim(other, 1 << level);
+        // Before its materials are copied: every copy then holds the blocks.
+        await encodeMaps(object, renderer);
         const prepared = this.prepare(level, object);
         try {
           const compileFor = this.compileFor(cameras);

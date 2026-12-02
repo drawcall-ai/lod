@@ -1,5 +1,5 @@
 import type { Object3D } from "three/webgpu";
-import { disposeRejected, disposeRecursive, type DisposeOptions } from "../dispose.js";
+import { disposeRejected, disposeRecursive } from "../dispose.js";
 
 /**
  * What one ladder's loads share: the source loaded to measure or build the ladder with, handed to the first level
@@ -12,8 +12,8 @@ export class LodLoadContext {
   /** Level bytes read or built while describing the ladder, by index: undefined where a read missed. */
   private readonly described = new Map<number, Promise<Uint8Array | undefined>>();
   private spare: Object3D | undefined;
-  /** Every level object loaded, and what freeing it frees: a simplified level draws with its source's materials. */
-  private readonly loaded = new Map<Object3D, DisposeOptions>();
+  /** Every level object loaded. */
+  private readonly loaded = new Set<Object3D>();
   /** How many Lods hold the levels, and whether the last has let go, which freed them. */
   private holders = 0;
   private spent = false;
@@ -50,15 +50,15 @@ export class LodLoadContext {
     return bytes;
   }
 
-  /** Apply onLevel to a level's arriving object, freeing it as `options` say if that fails. */
-  async arrive(object: Object3D, index: number, options: DisposeOptions): Promise<Object3D> {
+  /** Apply onLevel to a level's arriving object, freeing it if that fails. */
+  async arrive(object: Object3D, index: number): Promise<Object3D> {
     try {
-      this.loaded.set(object, options);
+      this.loaded.add(object);
       await this.onLevel?.(object, index);
       return object;
     } catch (error) {
       this.loaded.delete(object);
-      disposeRejected(object, options);
+      disposeRejected(object);
       throw error;
     }
   }
@@ -86,10 +86,10 @@ export class LodLoadContext {
   };
 
   /** Free the spare source and every level object loaded with `dispose`. */
-  private free(dispose: (object: Object3D, options: DisposeOptions) => void): void {
+  private free(dispose: (object: Object3D) => void): void {
     const taken = this.take();
-    if (taken) dispose(taken, { materials: true });
-    for (const [object, options] of this.loaded) dispose(object, options);
+    if (taken) dispose(taken);
+    for (const object of this.loaded) dispose(object);
     this.loaded.clear();
     this.described.clear();
     this.onFree();

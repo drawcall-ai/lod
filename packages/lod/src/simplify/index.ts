@@ -5,7 +5,7 @@ import { detailed } from "../source/detail.js";
 import { isImpostorMesh, isLod, isMesh, isSkinnedMesh } from "../three.js";
 import { cardMaterials, decimateCards } from "./cards.js";
 
-// The simplified level: a copy of a source with its geometry decimated, drawn with the source's materials.
+// A simplified copy of a source: its geometry decimated, drawn with the source's materials.
 
 /**
  * The error, relative to a mesh's size, to which the inside of the foliage cards that remain simplifies: about a pixel

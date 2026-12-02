@@ -1,20 +1,26 @@
 import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
 import { CachedLodLoader, Lod } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
+import { weather } from "./grime.ts";
 
 // A 2.4 m bay of picket fence at levels of detail: source.glts, simplified geometry, then an impostor, gone below 10
 // px. Every level casts with both sides of its faces.
 loadingManager.addHandler(/\.glts$/i, gltsLoader);
 const loader = new CachedLodLoader(loadingManager, {
-  onLevel: (object) =>
+  onLevel: (object, index) =>
     object.traverse((node) => {
-      if (node instanceof THREE.Mesh) for (const material of [node.material].flat()) material.shadowSide = THREE.DoubleSide;
+      if (!(node instanceof THREE.Mesh)) return;
+      for (const material of [node.material].flat()) {
+        material.shadowSide = THREE.DoubleSide;
+        // The simplified level stores its materials without their nodes (dropNodes): its grime is added again here.
+        if (index === 1 && material instanceof THREE.MeshStandardNodeMaterial && material.name === "paint") weather(material);
+      }
     }),
 });
 const levels = await loader.loadAsync({
   url: "./source.glts?length=2.4",
   levels: [
-    { type: "simplify", ratio: 0.3, maxPixels: 80 },
+    { type: "simplify", ratio: 0.3, maxPixels: 80, dropNodes: true },
     { type: "impostor", layout: "hemi", maxPixels: 40, resolution: 64 },
     { type: "empty", maxPixels: 10 },
   ],

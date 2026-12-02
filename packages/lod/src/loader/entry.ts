@@ -9,12 +9,12 @@ import { derived, inferredImpostor, type Ladder } from "./request.js";
  * What builds and lays out a stored level, and so what identifies it beside its request: bump it with any change to
  * the bytes a level or shape entry holds.
  */
-const version = "lod-level@29";
+const version = "lod-level@30";
 
 /**
- * The entry of derived level `of` of `ladder` with its maps in `format`, or of its shape, keyed by the request alone. A
- * level with maps is stored once per block format; a simplified level, which has none, once. A shape holds the
- * `texelPixels` of the impostors without `maxPixels`, so their requests key it too.
+ * The entry of derived level `of` of `ladder` with its maps in `format`, or of its shape, keyed by the request alone. An
+ * impostor is stored once per block format; a mesh level, whose maps are images, once. A shape holds the `texelPixels`
+ * of the impostors without `maxPixels`, so their requests key it too.
  */
 export function entryOf(
   ladder: Ladder,
@@ -29,17 +29,18 @@ export function entryOf(
 
 /**
  * What derives a level's content, by its role rather than its ladder position, so adding or removing another level
- * keeps this one's entry. Switch thresholds and impostor draw options apply at decode, so changing one reuses it,
- * except an impostor's `maxPixels`, which sizes its bake.
+ * keeps this one's entry. Impostor draw options apply at decode, so changing one reuses it; `maxPixels` sizes an
+ * impostor's bake and a mesh level's maps.
  */
 function parameters(level: Derived): Value {
   switch (level.type) {
     case "simplify":
-      return { type: level.type, ratio: level.ratio ?? null };
+      return { type: level.type, ratio: level.ratio ?? null, maxPixels: mapHeight(level.maxPixels), dropNodes: level.dropNodes ?? false };
     case "baked":
       return {
         type: level.type,
         ratio: level.ratio ?? null,
+        maxPixels: mapHeight(level.maxPixels),
         textureSize: level.textureSize ?? null,
         low: level.low ?? null,
         interior: level.interior ?? null,
@@ -57,3 +58,6 @@ function parameters(level: Derived): Value {
       };
   }
 }
+
+/** The height a mesh level's maps are stored for: null for any height, with or without `maxPixels: Infinity`. */
+const mapHeight = (maxPixels: number | undefined): number | null => (maxPixels !== undefined && Number.isFinite(maxPixels) ? maxPixels : null);

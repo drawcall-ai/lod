@@ -1,6 +1,6 @@
 export { CachedLodLoader, type CachedLodLoaderOptions } from "./loader/index.js";
 export { type LodLevelRequest, type LodRequest, type LodSource } from "./loader/request.js";
-export { encodeMeshAsync, decodeMeshAsync } from "./codec/mesh.js";
+export { type EncodeMeshOptions, encodeMeshAsync, decodeMeshAsync } from "./codec/mesh.js";
 export { Lod, type LodOptions } from "./lod.js";
 export { opaqueSort } from "./instanced/opaque-sort.js";
 export { Wind, type WindOptions, type SwayOptions } from "./wind/index.js";
@@ -9,7 +9,6 @@ export { type CullDistance } from "./instanced/cull.js";
 export { type LodLevel } from "./levels/index.js";
 export { type SimplifyOptions, simplify } from "./simplify/index.js";
 export { type BakeMeshOptions, bakeMesh } from "./baked/index.js";
-export { encodeBakedMeshAsync, decodeBakedMeshAsync } from "./baked/codec.js";
 export { type BakeImpostorOptions, bakeImpostor } from "./impostor/bake/index.js";
 export { createBakeRenderer } from "./bake.js";
 export { type ImpostorMeshOptions, ImpostorMesh } from "./impostor/mesh/index.js";

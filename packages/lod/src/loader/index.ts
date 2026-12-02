@@ -1,4 +1,4 @@
-import { Box3, Group, Loader, LoadingManager, type Material, type Object3D, type WebGPURenderer } from "three/webgpu";
+import { Box3, Group, Loader, LoadingManager, type Object3D, type WebGPURenderer } from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { CacheEntry, CacheEntryOptions, Input } from "@drawcall/cache";
 import { at } from "../at.js";
@@ -9,7 +9,7 @@ import { framePixels, texelPixels } from "../impostor/impostor.js";
 import { BLOCK_FORMATS, adapterFormat, type BlockFormat } from "../blocks/index.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
-import { isMesh, isObject3D, rejectSkinned } from "../three.js";
+import { isObject3D, rejectSkinned } from "../three.js";
 import { LodLoadContext } from "./context.js";
 import { entryOf } from "./entry.js";
 import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Shape } from "./level.js";
@@ -126,26 +126,18 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       });
       const thresholds = resolveThresholds([{}, ...defaults], "CachedLodLoader");
       const { hold } = context;
-      // Every load runs once however often it is asked for: every Lod made from the levels and the levels reading the
-      // source's materials share one object. The source's starts synchronously, so it takes the spare before a coarser
-      // level demanded in the same tick.
-      const loadSource = once(async () => context.arrive(context.take() ?? (await this.source(ladder)), 0, { materials: true }));
-      const materials = async (): Promise<Material[]> => {
-        const { object } = at(levels, 0);
-        return materialsOf(object ?? (await loadSource()));
-      };
+      // Every load runs once however often it is asked for: every Lod made from the levels shares one object. The
+      // source's starts synchronously, so it takes the spare before a coarser level demanded in the same tick.
+      const loadSource = once(async () => context.arrive(context.take() ?? (await this.source(ladder)), 0));
       const deferred: DeferredLevel[] = [
         { load: loadSource, maxPixels: Infinity, box, hold },
         ...requests.map((level, position): DeferredLevel => {
           const index = position + 1;
           const maxPixels = at(thresholds, index);
-          if (level.type === "empty")
-            return { load: once(async () => context.arrive(new Group(), index, { materials: true })), maxPixels, box: new Box3(), hold };
+          if (level.type === "empty") return { load: once(async () => context.arrive(new Group(), index)), maxPixels, box: new Box3(), hold };
           const load = once(async () => {
             const bytes = await this.levelBytes(ladder, index, context.take(), context.takeDescribed(index));
-            const object = await decodeLevel(level.type, readLevel(bytes), materials, level.type === "impostor" ? level.draw : undefined);
-            // A simplified level draws with the source level's materials, which that level frees.
-            return context.arrive(object, index, { materials: level.type !== "simplify" });
+            return context.arrive(await decodeLevel(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
           });
           return { load, maxPixels, box: box.clone(), hold };
         }),
@@ -184,9 +176,9 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     return shape;
   }
 
-  /** The block format of derived level `index`'s maps that this page draws: none for a simplified level, which has none. */
+  /** The block format of derived level `index`'s maps that this page draws: an impostor's; none for a mesh, whose maps are images. */
   private drawnFormat(ladder: Ladder, index: number): Promise<BlockFormat | null> {
-    return derived(ladder.levels, index).type === "simplify" ? Promise.resolve(null) : this.adapterFormat();
+    return derived(ladder.levels, index).type === "impostor" ? this.adapterFormat() : Promise.resolve(null);
   }
 
   /** The block format the GPU this loader's levels draw on samples. */
@@ -195,11 +187,11 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   }
 
   /**
-   * Store derived level `index` in every block format a page may draw, built from `source` unless each is stored: what
-   * Node does for every level, as it builds them for every page.
+   * Store derived level `index`, an impostor in every block format a page may draw, built from `source` unless each is
+   * stored: what Node does for every level, as it builds them for every page.
    */
   private async store(ladder: Ladder, index: number, source: () => Promise<Object3D>): Promise<Uint8Array> {
-    const formats = derived(ladder.levels, index).type === "simplify" ? [null] : BLOCK_FORMATS;
+    const formats = derived(ladder.levels, index).type === "impostor" ? BLOCK_FORMATS : [null];
     const entries = formats.map((format) => ({ format, entry: entryOf(ladder, index, this.cacheOptions(), format) }));
     const stored = await Promise.all(entries.map(({ entry }) => entry.load()));
     if (stored.every((bytes) => bytes !== undefined)) return at(stored, 0);
@@ -272,17 +264,16 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       const renderer = () => this.bakeRenderer();
       built = await buildLevel(source, request, { low, interior }, renderer);
       const shape = shapeOf(source);
-      const materials = materialsOf(source);
       const files: Uint8Array[] = [];
       for (const { format, entry } of entries) {
-        const bytes = await encodeLevel(built, request.type, shape, materials, format, renderer);
+        const bytes = await encodeLevel(built, request, shape, format, renderer);
         await entry.save(bytes, { dependencies: this.inputs() });
         files.push(bytes);
       }
       return files;
     } finally {
       for (const object of [interior, low]) if (object) disposeRecursive(object);
-      // A simplified level draws with the source's materials, which are freed with the source.
+      // A simplified build draws with the source's materials, which are freed with the source.
       if (built) disposeRecursive(built, { materials: request.type !== "simplify" });
     }
   }
@@ -349,14 +340,6 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
 function once<T>(load: () => Promise<T>): () => Promise<T> {
   let started: Promise<T> | undefined;
   return () => (started ??= load());
-}
-
-function materialsOf(object: Object3D): Material[] {
-  const materials: Material[] = [];
-  object.traverse((node) => {
-    if (isMesh(node)) for (const material of [node.material].flat()) materials.push(material);
-  });
-  return materials;
 }
 
 /** A level that loads on demand, as every level of a ladder starts. */
