@@ -94,12 +94,17 @@ it(
 it("frees the draw state of every level mesh once, of the source and of each copy", () => {
   const lod = new Lod([{ object: new Mesh(new BoxGeometry(), new MeshBasicMaterial()) }]);
   const copy = lod.clone();
-  const geometries = [lod, copy].flatMap(drawnMeshes).map((mesh) => mesh.geometry);
-  expect(new Set(geometries).size).toBe(2);
+  const meshes = [lod, copy].flatMap(drawnMeshes);
+  // Three frees a draw's render object, with its bindings, once its mesh is disposed; its geometry's buffers once that is.
   const freed = new Map<object, number>();
-  for (const geometry of geometries) geometry.addEventListener("dispose", () => freed.set(geometry, (freed.get(geometry) ?? 0) + 1));
+  const count = (target: object) => () => freed.set(target, (freed.get(target) ?? 0) + 1);
+  for (const mesh of meshes) {
+    mesh.addEventListener("dispose", count(mesh));
+    mesh.geometry.addEventListener("dispose", count(mesh.geometry));
+  }
+  expect(new Set(meshes.flatMap((mesh) => [mesh, mesh.geometry])).size).toBe(4);
   lod.dispose();
   copy.dispose();
   lod.dispose();
-  expect([...freed.values()]).toEqual([1, 1]);
+  expect([...freed.values()]).toEqual([1, 1, 1, 1]);
 });
