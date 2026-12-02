@@ -21,9 +21,9 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * or a .glts source that imports a module from a CDN, fails, since no stored level could be checked against it. `.glts`
  * sources load through a GLTSLoader of the load's own; bakes draw on a canvas of the process's document, as a glts host
  * has one, or else on a WebGPU device of @drawcall/webgpu, which every load running shares. In a process without a
- * document, the first load that needs WebGPU or the page APIs three's loaders use, to load a source, bake or pick an
- * impostor's block format, imports @drawcall/webgpu, which installs them for the rest of the process. The manager only
- * resolves the request's URL.
+ * document, the first load that needs WebGPU or the page APIs three's loaders use, to load a source, bake, pick an
+ * impostor's block format or decode a stored level, imports @drawcall/webgpu, which installs them for the rest of the
+ * process. The manager only resolves the request's URL.
  *
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
  * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
