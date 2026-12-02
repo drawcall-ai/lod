@@ -63,7 +63,7 @@ export class CachedLodLoader extends BrowserCachedLodLoader {
   }
 }
 
-/** One `loadAsync` of the Node loader: builds every level of `ladder`, with a GLTSLoader and bake renderer of its own. */
+/** One `loadAsync` of the Node loader: builds every level of `ladder` with a GLTSLoader of its own (bakes: see `newBakeRenderer`). */
 class SessionLoader extends BrowserCachedLodLoader {
   protected override readonly buildsAll = true;
   private readonly scripts: ScriptLoader;
