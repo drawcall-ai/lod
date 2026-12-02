@@ -80,8 +80,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    *
    * What the levels load is freed when the last Lod holding them is disposed (see `LodLevel.hold`), which spends them:
    * a Lod made from them later throws, so call loadAsync again. Levels no Lod ever holds are never freed: they are
-   * yours until a Lod holds them. Once every ladder it described is freed, the loader frees its bake renderer and the
-   * loaders it made, and stays usable: a later load or bake makes new ones.
+   * yours until a Lod holds them. Once every ladder it described is freed, the loader frees the renderer it baked with
+   * and stays usable: a later bake makes a new one.
    */
   override async loadAsync(request: LodRequest): Promise<LodLevel[]> {
     const ladder = normalize(request, this.path, (url) => this.publicPath(this.manager.resolveURL(url)));
@@ -188,8 +188,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   }
 
   /** Decode a level's stored bytes into its object. */
-  protected decode(...level: Parameters<typeof decodeLevel>): Promise<Object3D> {
-    return decodeLevel(...level);
+  protected decode(...args: Parameters<typeof decodeLevel>): Promise<Object3D> {
+    return decodeLevel(...args);
   }
 
   /**
@@ -303,7 +303,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    * Free the renderer this loader made for its bakes, resolving once freed; a bake under way fails. Levels it loaded
    * stay as they are, and a later bake makes a new renderer. Runs once what the last ladder it described loaded is
    * freed. In Node each `loadAsync` frees what it made to load and bake with, the scenes of its GLTSLoader included,
-   * before it resolves, and what its levels load later with them, so there this frees nothing.
+   * before it resolves, and frees what its levels load later once they are freed, so there this frees nothing.
    */
   async dispose(): Promise<void> {
     const renderer = this.renderer;

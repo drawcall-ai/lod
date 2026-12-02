@@ -133,9 +133,9 @@ class SessionLoader extends BrowserCachedLodLoader {
   }
 
   /** Decoding a stored level may need createImageBitmap (WebP maps). */
-  protected override async decode(...level: Parameters<typeof decodeLevel>): Promise<Object3D> {
+  protected override async decode(...args: Parameters<typeof decodeLevel>): Promise<Object3D> {
     await installPage();
-    return super.decode(...level);
+    return super.decode(...args);
   }
 
   protected override inputs(): Input[] {

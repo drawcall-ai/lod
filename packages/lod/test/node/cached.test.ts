@@ -66,9 +66,12 @@ it("runs loads on one loader concurrently, each with its own GLTSLoader, baking 
   const source = await level?.load?.();
   expect(source?.getObjectByProperty("isMesh", true)).toBeDefined();
   const dispose = vi.spyOn(GLTSLoader.prototype, "dispose");
-  release?.();
-  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
-  dispose.mockRestore();
+  try {
+    release?.();
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+  } finally {
+    dispose.mockRestore();
+  }
 });
 
 it("fails a load that fetches what it cannot record", { timeout: 120_000 }, async () => {
