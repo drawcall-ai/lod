@@ -2,7 +2,8 @@ import type { Mesh, Object3D, Renderer, Texture } from "three/webgpu";
 import { isMesh, isTexture } from "../../three.js";
 import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
-import { compileMesh, frame, sharePipelines, type CompileTarget } from "./pipelines.js";
+import { frame } from "./frame.js";
+import { compileMesh, sharePipelines, type CompileTarget } from "./pipelines.js";
 
 /** What a compile is for besides its context: shadow maps, and which targets were disposed. */
 export interface CompileFor {

@@ -80,7 +80,7 @@ scene.add(lod);
 onDispose(() => lod.dispose());
 ```
 
-A host that draws the asset many times calls `gltsLoader.loadInstancesAsync(url, count)`; glts hands that asset's `instanceMatrix`, `instanceColor`, `count`, `boundingBox` and `clusters` to the Lod, which then draws every copy. To read or edit a Lod's instances or clusters before the next render after replacing the node's, call `node.updateMatrixWorld()` first. glts forwards the array but not `clustersNeedUpdate`: after editing a node's clusters in place, set the flag on each Lod inside it.
+A host that draws the asset many times calls `gltsLoader.loadInstancesAsync(url, count)`; glts hands that asset's `instanceMatrix`, `instanceColor`, `count`, `boundingBox` and `clusters` to the Lod, which then draws every copy. To read or edit a Lod's instances or clusters before the next render after replacing the node's, call `node.updateMatrixWorld()` first. After editing a node's clusters in place, set `clustersNeedUpdate` on the instances scene.
 
 ## Cache every level
 

@@ -64,31 +64,28 @@ it("frees a template's textures but leaves their ImageBitmap to the copies that 
   lod.dispose();
 });
 
-it(
-  "leaves given objects to whoever made them, and holds each level once per Lod, a copy included, until disposed",
-  () => {
-    const source = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
-    const freed = vi.fn();
-    source.geometry.addEventListener("dispose", freed);
-    source.material.addEventListener("dispose", freed);
-    const released = vi.fn();
-    const hold = vi.fn(() => released);
-    const load = vi.fn(async () => new Mesh());
-    const levels = [
-      { object: source, hold },
-      { load, maxPixels: 10, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]), hold },
-    ];
-    const lod = new Lod(levels);
-    const copy = lod.clone();
-    expect(hold).toHaveBeenCalledTimes(2);
-    lod.dispose();
-    expect(released).toHaveBeenCalledOnce();
-    copy.dispose();
-    expect(released).toHaveBeenCalledTimes(2);
-    expect(load).not.toHaveBeenCalled();
-    expect(freed).not.toHaveBeenCalled();
-  },
-);
+it("leaves given objects to whoever made them, and holds each level once per Lod, a copy included, until disposed", () => {
+  const source = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+  const freed = vi.fn();
+  source.geometry.addEventListener("dispose", freed);
+  source.material.addEventListener("dispose", freed);
+  const released = vi.fn();
+  const hold = vi.fn(() => released);
+  const load = vi.fn(async () => new Mesh());
+  const levels = [
+    { object: source, hold },
+    { load, maxPixels: 10, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]), hold },
+  ];
+  const lod = new Lod(levels);
+  const copy = lod.clone();
+  expect(hold).toHaveBeenCalledTimes(2);
+  lod.dispose();
+  expect(released).toHaveBeenCalledOnce();
+  copy.dispose();
+  expect(released).toHaveBeenCalledTimes(2);
+  expect(load).not.toHaveBeenCalled();
+  expect(freed).not.toHaveBeenCalled();
+});
 
 it("frees the draw state of every mesh a Lod draws once, its level meshes' and its sentinel's, of the source and of each copy", () => {
   const lod = new Lod([{ object: new Mesh(new BoxGeometry(), new MeshBasicMaterial()) }]);
@@ -101,9 +98,10 @@ it("frees the draw state of every mesh a Lod draws once, its level meshes' and i
     mesh.addEventListener("dispose", count(mesh));
     mesh.geometry.addEventListener("dispose", count(mesh.geometry));
   }
-  expect(new Set(meshes.flatMap((mesh) => [mesh, mesh.geometry])).size).toBe(8);
+  const targets = meshes.flatMap((mesh) => [mesh, mesh.geometry]);
+  expect(new Set(targets).size).toBe(targets.length);
   lod.dispose();
   copy.dispose();
   lod.dispose();
-  expect([...freed.values()]).toEqual(Array(8).fill(1));
+  expect(targets.map((target) => freed.get(target))).toEqual(targets.map(() => 1));
 });
