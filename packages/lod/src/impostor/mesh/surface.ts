@@ -122,7 +122,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const inside = (uv: Node<"vec2">) => step(0, uv.x).mul(step(0, uv.y)).mul(step(uv.x, 1)).mul(step(uv.y, 1));
 
   // Of three values, one per frame, the first where `firstWins`, else the second where `secondWins`, else the third.
-  const choose = <T extends "float" | "vec2" | "vec4">(firstWins: Node<"bool">, secondWins: Node<"bool">, [x, y, z]: Each<Node<T>>) =>
+  const choose = <T extends "float" | "vec2">(firstWins: Node<"bool">, secondWins: Node<"bool">, [x, y, z]: Each<Node<T>>) =>
     select(firstWins, x, select(secondWins, y, z));
   // The plane of the frame `choose` gives.
   const planeOf = (firstWins: Node<"bool">, secondWins: Node<"bool">) => {
@@ -136,14 +136,14 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // The frame nearest the view direction. The parallax walk runs in it, its texels seed the
   // random pick below, and shadow maps take their depth from it.
   const aStrongest = a.weight.greaterThanEqual(max(b.weight, c.weight));
-  const bStrongest = b.weight.greaterThanEqual(c.weight);
+  const bOverC = b.weight.greaterThanEqual(c.weight);
 
   // With parallax, the distance along the view ray to where it meets the strongest
   // frame's surface, found by its depth walk. It is the depth of the last step's texel,
   // one step behind the point the maps are read at: reading the depth there would cost
   // another read, and at a depth edge the two can belong to different surfaces.
   const walk = () => {
-    const strongest = planeOf(aStrongest, bStrongest);
+    const strongest = planeOf(aStrongest, bOverC);
     let uv: Node<"vec2"> = strongest.uv;
     let offset: Node<"float"> = float(0);
     for (let k = 0; k < pass.parallax; k++) {
@@ -176,15 +176,15 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // The frames share [0, cover) in spans of their coverage, in the order of the views, and
   // the frame whose span holds the number wins.
   const block = exp2(ceil(max(log2(max(texels, 1e-4)), 0))).toVar();
-  const strongestAt = choose(aStrongest, bStrongest, ats).toVar();
+  const strongestAt = choose(aStrongest, bOverC, ats).toVar();
   const pick = hash12(floor(strongestAt.mul(frames).mul(cell).div(block)).mul(block))
     .mul(cover)
     .toVar();
   const inFirst = pick.lessThan(c0);
-  const inSecond = pick.lessThan(c0.add(c1));
-  const at = choose(inFirst, inSecond, ats).toVar();
+  const beforeThird = pick.lessThan(c0.add(c1));
+  const at = choose(inFirst, beforeThird, ats).toVar();
   // where the number lies in the winning span, again uniform in [0, 1) and independent of the pick
-  const within = () => pick.sub(choose(inFirst, inSecond, [float(0), c0, c0.add(c1)])).div(max(choose(inFirst, inSecond, covered), 1e-4));
+  const within = () => pick.sub(choose(inFirst, beforeThird, [float(0), c0, c0.add(c1)])).div(max(choose(inFirst, beforeThird, covered), 1e-4));
   let sampled: Node<"vec4"> | undefined;
   const sample = () => (sampled ??= read(maps.normalDepth, at).toVar());
   // The distance along the ray to the surface: the walked point, else a frame's depth. Shadow
@@ -192,7 +192,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // take the picked frame's, whose texel lighting reads anyway, rather than read another.
   const run = () => {
     if (walked) return walked;
-    const { t, along } = pass.lit ? planeOf(inFirst, inSecond) : planeOf(aStrongest, bStrongest);
+    const { t, along } = pass.lit ? planeOf(inFirst, beforeThird) : planeOf(aStrongest, bOverC);
     const texel = pass.lit ? sample() : read(maps.normalDepth, strongestAt);
     return t.add(texel.a.sub(0.5).mul(radius.mul(2)).div(along));
   };
