@@ -21,7 +21,7 @@ import { Sun } from "./render/sun/index.ts";
 import { loadSky } from "./render/sky.ts";
 import { diagnostics } from "./diagnostics.ts";
 import { Ui } from "./ui.ts";
-import { Headset } from "./xr.ts";
+import { Headset } from "./headset.ts";
 import { Corn } from "./world/corn/index.ts";
 import { groundCover } from "./world/ground-cover.ts";
 import { water } from "./world/creek.ts";

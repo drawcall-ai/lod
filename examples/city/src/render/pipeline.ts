@@ -42,6 +42,7 @@ export class Pipeline {
     timing: boolean,
   ) {
     this.output = new THREE.RenderPipeline(renderer, renderOutput(texture(this.target.texture), TONE_MAPPING, THREE.SRGBColorSpace));
+    this.output.outputColorTransform = false;
     this.timed = renderer.hasFeature("timestamp-query") && timing;
     // counted over the whole frame: three counts each render call on its own otherwise
     renderer.info.autoReset = false;

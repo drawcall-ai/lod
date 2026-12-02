@@ -26,7 +26,7 @@ import {
   normalLocal,
   positionLocal,
   transformNormal,
-  varyingProperty,
+  instanceColor,
   screenCoordinate,
   screenSize,
   renderGroup,
@@ -180,11 +180,11 @@ const colorIndex = uniform(0, "uint").onObjectUpdate(({ object }) => {
 });
 
 /**
- * Pass this draw's instance colour (white without colours) on through three's varying vInstanceColor, written in the
+ * Pass this draw's instance colour (white without colours) on through three's varying instanceColor, written in the
  * vertex stage: no varying of its own, of the 16 a vertex stage passes on every WebGPU device.
  */
 export function passInstanceColor(): void {
-  varyingProperty("vec3", "vInstanceColor").assign(colors.element(instance().mul(colorIndex)).xyz);
+  instanceColor.assign(colors.element(instance().mul(colorIndex)).xyz);
 }
 
 /** Apply the level's shared instance bindings before its own deformation, as Three does for InstancedMesh. */

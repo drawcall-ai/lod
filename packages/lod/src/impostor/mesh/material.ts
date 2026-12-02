@@ -12,7 +12,7 @@ import {
   type Object3D,
   type Texture,
 } from "three/webgpu";
-import { Fn, diffuseColor, float, materialColor, metalness, mix, specularColor, specularF90, uniform, varyingProperty, vec3, vec4 } from "three/tsl";
+import { Fn, diffuseColor, float, materialColor, metalness, mix, specularColor, specularF90, instanceColor, uniform, vec3, vec4 } from "three/tsl";
 import { castPosition, instanceMatrixOf, passInstanceColor, tint } from "../../levels/fade.js";
 import { isImpostorMesh, isShadowPass } from "../../three.js";
 import { buildKey, isNodeOf } from "../../tsl.js";
@@ -112,9 +112,9 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
       // A shadow pass reads only the coverage, and its material has no colour.
       if (isShadowPass(builder.material)) return color;
       const rgb = color.rgb.mul(materialColor.rgb).mul(tint);
-      // three multiplies by vInstanceColor itself where the object building the shader has instance colours; clones
-      // with and without them share the shader, and vInstanceColor holds white for those without.
-      return vec4(isImpostorMesh(builder.object) && builder.object.instanceColor ? rgb : rgb.mul(varyingProperty("vec3", "vInstanceColor")), color.a);
+      // three multiplies by instanceColor itself where the object building the shader has instance colours; clones
+      // with and without them share the shader, and instanceColor holds white for those without.
+      return vec4(isImpostorMesh(builder.object) && builder.object.instanceColor ? rgb : rgb.mul(instanceColor), color.a);
     })();
     this.maskNode = Fn((builder) => this.surface(builder).drawn)();
     this.maskShadowNode = this.maskNode;

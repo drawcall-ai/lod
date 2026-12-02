@@ -3,11 +3,12 @@
 // enters VR, waits for the view's levels to arrive and reports the frame rate and the GPU time of a frame as the
 // headset's compositor logs them, with a screenshot of the headset's view in .artifacts/<out>/.
 //
-//   pnpm --filter @drawcall/lod-example-city quest [--keys=1,5] [--seconds=8] [--query=quality=0.5] [--out=quest]
+//   pnpm --filter @drawcall/lod-example-city quest [--keys=1,5] [--seconds=8] [--out=quest]
 //
 // `fps` and `gpu` are the medians of VrApi's FPS= and App= over --seconds: three's timestamp queries miss most of a
-// headset's render passes. The proximity sensor is switched off so the headset presents without being worn, and the
-// guardian paused: a headset lying on a desk sits outside its boundary, which the system then draws on the same GPU.
+// headset's render passes. While it runs, the proximity sensor is off so the headset presents without being worn, and
+// the guardian paused: a headset lying on a desk sits outside its boundary, which the system then draws on the same
+// GPU. Both come back on at the end.
 // Allowing immersive sessions, which the browser asks the first time, takes Meta's `metavr` CLI (npm @meta-quest/hzdb).
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
@@ -46,11 +47,26 @@ adb("forward", `tcp:${DEVTOOLS}`, "localabstract:chrome_devtools_remote");
 metavr("device", "wake");
 adb("shell", "am broadcast -a com.oculus.vrpowermanager.prox_close");
 adb("shell", "setprop debug.oculus.guardian_pause 1");
-const page = await open(`http://localhost:${port}/`);
-page.on("console", (m) => console.error(`[page ${m.type()}]`, m.text()));
-page.on("pageerror", (error) => console.error("[page error]", error));
-
 try {
+  const page = await open(`http://localhost:${port}/`);
+  try {
+    await measure(page);
+  } finally {
+    await page.context().browser()?.close();
+  }
+  console.log(`screenshots in ${out}`);
+} finally {
+  adb("shell", "setprop debug.oculus.guardian_pause 0");
+  adb("shell", "am broadcast -a com.oculus.vrpowermanager.automation_disable");
+  adb("reverse", "--remove", `tcp:${port}`);
+  adb("forward", "--remove", `tcp:${DEVTOOLS}`);
+  await server.close();
+}
+
+/** Measures the city in `page` at each key of the tour asked for. */
+async function measure(page: Page): Promise<void> {
+  page.on("console", (m) => console.error(`[page ${m.type()}]`, m.text()));
+  page.on("pageerror", (error) => console.error("[page error]", error));
   // the dev server bakes the city's levels before it answers, the first time for minutes
   let status = "";
   await until(
@@ -70,7 +86,7 @@ try {
     await page.evaluate((t) => window.city.seek(t), key.time);
     // a trusted click: a session starts only from a user gesture
     await page.click("#vr", { force: true });
-    await until(allowImmersive, 30_000, "the page to enter VR");
+    await until(() => allowImmersive(page), 30_000, "the page to enter VR");
     // the levels the eyes' view wants that the canvas's did not then arrive
     await new Promise((r) => setTimeout(r, 6000));
     adb("logcat", "-c");
@@ -81,10 +97,6 @@ try {
     console.log(`${name.padEnd(24)} ${fps.toFixed(0).padStart(3)} fps  gpu ${gpu.toFixed(1)} ms`);
   }
   await page.evaluate(() => window.city.leave());
-  console.log(`screenshots in ${out}`);
-} finally {
-  await page.context().browser()?.close();
-  await server.close();
 }
 
 /** The medians of the browser's frame rate and GPU time per frame since the log was cleared, as VrApi logs them each second. */
@@ -120,7 +132,7 @@ async function open(address: string): Promise<Page> {
 }
 
 /** Whether the page presents in VR, answering the prompt to allow it, which the browser shows the first time. */
-async function allowImmersive(): Promise<boolean> {
+async function allowImmersive(page: Page): Promise<boolean> {
   if (await page.evaluate(() => window.city.presenting())) return true;
   if (/\) Allow$/m.test(metavr("ui", "actions"))) metavr("ui", "tap", "--text", "Allow", "--exact");
   return false;

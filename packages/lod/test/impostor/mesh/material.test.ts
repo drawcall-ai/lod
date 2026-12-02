@@ -381,7 +381,7 @@ it("draws a Lod's coloured impostor level for both eyes of a headset's camera, l
   const source = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
   const impostor = new ImpostorMesh(await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 16 }));
   // A fade between the levels and the instances' colours are the Lod's own varyings.
-  const lod = lodOf([{ object: source }, { object: impostor }], [at(0, 0)], { colors: [new Color("white")] });
+  const lod = lodOf([{ object: source }, { object: impostor }], [at(0, 0)], { colors: [new Color(1, 0.5, 0)] });
   lod.forceLevel = 1;
   lod.traverse((node) => (node.receiveShadow = true));
   const sun = new DirectionalLight(0xffffff, 3);
@@ -410,8 +410,13 @@ it("draws a Lod's coloured impostor level for both eyes of a headset's camera, l
     const varyings = must(vertexShader).match(/struct VaryingsStruct[^}]*/)?.[0].match(/@location/g) ?? [];
     expect(varyings.length).toBeLessThanOrEqual(15);
     expect(errors).not.toHaveBeenCalled();
-    // The middle of each eye's half, where the box stands.
-    for (const x of [16, 48]) expect(pixels[(32 * 64 + x) * 4 + 3]).toBeGreaterThan(200);
+    // The middle of each eye's half, where the white box stands: its colour applied once, green half as bright as red.
+    for (const x of [16, 48]) {
+      const [r = 0, g = 0, b = 0, a = 0] = pixels.slice((32 * 64 + x) * 4, (32 * 64 + x) * 4 + 4);
+      expect(a).toBeGreaterThan(200);
+      expect(b).toBeLessThan(10);
+      expect(g / r).toBeCloseTo(0.5, 1);
+    }
   } finally {
     vi.restoreAllMocks();
     renderer.shadowMap.enabled = false;

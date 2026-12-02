@@ -31,7 +31,7 @@ export function diagnostics(app: App) {
   for (const lod of lods) lod.addEventListener("levelschange", () => arrivals++);
 
   async function draw(count: number, before?: (index: number) => void) {
-    pipeline.renderer.setAnimationLoop(null);
+    stopLoop();
     await pipeline.timing();
     const frames: { cpu: number; gpu: number | null }[] = [];
     for (let i = 0; i < count; i++) {
@@ -44,6 +44,15 @@ export function diagnostics(app: App) {
       frames.push({ cpu, gpu: await pipeline.timing() });
     }
     return frames;
+  }
+
+  /**
+   * Stop the live loop, to draw frames one by one. Not while a headset presents: a loop set then replaces three's own
+   * frame callback, which gets the session's views, and leaves the headset waiting for every frame.
+   */
+  function stopLoop(): void {
+    if (pipeline.renderer.xr.isPresenting) throw new Error("Leave VR first: the city draws frames one by one only on its canvas");
+    pipeline.renderer.setAnimationLoop(null);
   }
 
   async function settle(): Promise<void> {
@@ -67,14 +76,14 @@ export function diagnostics(app: App) {
     loadMs: app.loadMs,
     loadStages: app.loadStages,
     keys: tour.keys.map(({ name, time }) => ({ name, time })),
-    /** Whether a headset presents the city (see xr.ts); `seek` and `measure` drive the canvas's loop, so not while it does. */
+    /** Whether a headset presents the city (see headset.ts). */
     presenting: () => pipeline.renderer.xr.isPresenting,
     /** Ends the headset's session, if one runs. */
     async leave() {
       await pipeline.renderer.xr.getSession()?.end();
     },
     async seek(time: number) {
-      pipeline.renderer.setAnimationLoop(null);
+      stopLoop();
       app.seek(time);
       await settle();
       resume();
