@@ -40,6 +40,7 @@ import {
 } from "three/tsl";
 import { isImpostorMesh, isInstancedMesh, isStorageInstanced } from "../three.js";
 import { column, isOrthographic, maxScale } from "../tsl.js";
+import { drawnTarget } from "./renderer.js";
 
 // The dithered fade between neighbouring levels of one object.
 //
@@ -178,7 +179,13 @@ const colorIndex = uniform(0, "uint").onObjectUpdate(({ object }) => {
   return Number(!!colors && colors !== white);
 });
 
-export const instanceColor = varying(colors.element(instance().mul(colorIndex)).xyz).setInterpolation("flat");
+/**
+ * Pass this draw's instance colour (white without colours) on through three's varying vInstanceColor, written in the
+ * vertex stage: no varying of its own, of the 16 a vertex stage passes on every WebGPU device.
+ */
+export function passInstanceColor(): void {
+  varyingProperty("vec3", "vInstanceColor").assign(colors.element(instance().mul(colorIndex)).xyz);
+}
 
 /** Apply the level's shared instance bindings before its own deformation, as Three does for InstancedMesh. */
 export function placeInstances(builder: NodeBuilder): void {
@@ -186,7 +193,7 @@ export function placeInstances(builder: NodeBuilder): void {
   const matrix = matrices.element(instance());
   positionLocal.assign(matrix.mul(positionLocal).xyz);
   if (builder.geometry.hasAttribute("normal")) normalLocal.assign(transformNormal(normalLocal, matrix));
-  varyingProperty("vec3", "vInstanceColor").assign(instanceColor);
+  passInstanceColor();
 }
 
 // A shared uniform keeps the viewport in the same shader layout across materials.
@@ -194,7 +201,7 @@ const viewport = uniform(new Vector4())
   .setGroup(renderGroup)
   .onRenderUpdate(({ renderer }, self) => {
     if (!renderer) throw new Error("Lod: a fade needs its renderer");
-    const target = renderer.getRenderTarget();
+    const target = drawnTarget(renderer);
     return target ? self.value.copy(target.viewport) : renderer.getViewport(self.value).multiplyScalar(renderer.getPixelRatio());
   });
 

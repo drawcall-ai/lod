@@ -67,6 +67,12 @@ export function diagnostics(app: App) {
     loadMs: app.loadMs,
     loadStages: app.loadStages,
     keys: tour.keys.map(({ name, time }) => ({ name, time })),
+    /** Whether a headset presents the city (see xr.ts); `seek` and `measure` drive the canvas's loop, so not while it does. */
+    presenting: () => pipeline.renderer.xr.isPresenting,
+    /** Ends the headset's session, if one runs. */
+    async leave() {
+      await pipeline.renderer.xr.getSession()?.end();
+    },
     async seek(time: number) {
       pipeline.renderer.setAnimationLoop(null);
       app.seek(time);

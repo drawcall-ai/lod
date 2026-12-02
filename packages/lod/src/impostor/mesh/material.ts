@@ -13,7 +13,7 @@ import {
   type Texture,
 } from "three/webgpu";
 import { Fn, diffuseColor, float, materialColor, metalness, mix, specularColor, specularF90, uniform, varyingProperty, vec3, vec4 } from "three/tsl";
-import { castPosition, instanceColor, instanceMatrixOf, tint } from "../../levels/fade.js";
+import { castPosition, instanceMatrixOf, passInstanceColor, tint } from "../../levels/fade.js";
 import { isImpostorMesh, isShadowPass } from "../../three.js";
 import { buildKey, isNodeOf } from "../../tsl.js";
 import { boundingRadius, boxCentre, boxExtent, type Impostor } from "../impostor.js";
@@ -26,11 +26,11 @@ const placement = uniform(new Matrix4()).onObjectUpdate(({ object }, self) =>
   object && isImpostorMesh(object) ? self.value.copy(object.placement) : self.value.identity(),
 );
 
-/** How `object`, an ImpostorMesh, places and colours its instances. */
-function instancesOf(object: Object3D): { matrix: Node<"mat4">; color: Node<"vec3"> } {
+/** How `object`, an ImpostorMesh, places its instances. */
+function instanceMatrix(object: Object3D): Node<"mat4"> {
   const matrix = instanceMatrixOf(object);
   if (!matrix || !isImpostorMesh(object)) throw new Error(`ImpostorMesh: "${object.name}" is drawn with an impostor's material but is no ImpostorMesh`);
-  return { matrix, color: instanceColor };
+  return matrix;
 }
 
 /**
@@ -112,8 +112,9 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
       // A shadow pass reads only the coverage, and its material has no colour.
       if (isShadowPass(builder.material)) return color;
       const rgb = color.rgb.mul(materialColor.rgb).mul(tint);
-      const instance = instancesOf(builder.object).color;
-      return vec4(rgb.mul(instance), color.a);
+      // three multiplies by vInstanceColor itself where the object building the shader has instance colours; clones
+      // with and without them share the shader, and vInstanceColor holds white for those without.
+      return vec4(isImpostorMesh(builder.object) && builder.object.instanceColor ? rgb : rgb.mul(varyingProperty("vec3", "vInstanceColor")), color.a);
     })();
     this.maskNode = Fn((builder) => this.surface(builder).drawn)();
     this.maskShadowNode = this.maskNode;
@@ -166,11 +167,8 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
 
   /** The card's vertex as `builder` draws it, in the vertex stage. */
   private card(builder: NodeBuilder): Node<"vec3"> {
-    // three multiplies the colour of any object with instance colours by its varying
-    // vInstanceColor, which only its InstancedMesh writes: white here, as the colour node
-    // applies them (the same way for every clone sharing this material).
-    if (isImpostorMesh(builder.object) && builder.object.instanceColor) varyingProperty("vec3", "vInstanceColor").assign(vec3(1, 1, 1));
-    return buildCard(this.inputs, instancesOf(builder.object).matrix, this.deformNode);
+    passInstanceColor();
+    return buildCard(this.inputs, instanceMatrix(builder.object), this.deformNode);
   }
 
   /**

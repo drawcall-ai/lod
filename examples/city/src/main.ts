@@ -21,6 +21,7 @@ import { Sun } from "./render/sun/index.ts";
 import { loadSky } from "./render/sky.ts";
 import { diagnostics } from "./diagnostics.ts";
 import { Ui } from "./ui.ts";
+import { Headset } from "./xr.ts";
 import { Corn } from "./world/corn/index.ts";
 import { groundCover } from "./world/ground-cover.ts";
 import { water } from "./world/creek.ts";
@@ -70,6 +71,7 @@ const scene = new THREE.Scene();
 const ratio = Number(params.get("ratio") ?? devicePixelRatio);
 if (!Number.isFinite(ratio) || ratio <= 0) throw new Error("ratio must be a positive finite number");
 const pipeline = await Pipeline.create(scene, camera, ratio, shot || params.has("timing"));
+const headset = await Headset.find(pipeline.renderer);
 loaded("renderer");
 // hidden until the world is built: an empty canvas would sit over the page meanwhile
 pipeline.canvas.style.visibility = "hidden";
@@ -198,8 +200,10 @@ function frame(dt: number): void {
   playback.playing &&= playback.time < tour.duration;
   focus = fly.touched ? fly.update(dt) : tour.pose(playback.time, camera);
   fitCamera(focus);
+  headset?.follow(camera);
   sun.update(camera, focus, clearance());
-  corn.update(camera, innerHeight);
+  // the height Lods choose levels at: a headset's eye's, drawn into its layer, else the canvas's
+  corn.update(camera, pipeline.renderer.getOutputRenderTarget()?.height ?? innerHeight);
   for (const tiles of planted) tiles.update(camera.position);
   pipeline.render();
 }
@@ -222,7 +226,7 @@ for (;;) {
 }
 const loadMs = performance.now() - started;
 loaded("first frame");
-ui.ready();
+ui.ready(headset && (() => headset.enter(resize)));
 pipeline.canvas.style.visibility = "visible";
 
 let last = performance.now();

@@ -1,13 +1,19 @@
 import { opaqueSort } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
-import { texture } from "three/tsl";
+import { context, renderOutput, texture } from "three/tsl";
 
 /**
  * The renderer and its frame: the scene is drawn into a half-float target
  * with a float depth buffer and reversed depth (near 1, far 0), which keeps depth
  * precise from half a millimetre to forty kilometres in one view: a ladybird's legs on
  * a leaf and a house at the horizon, no z-fighting at either end. Tone mapping and sRGB
- * come after, in the output pass to the canvas.
+ * come after, in the output pass to the canvas. A headset's frame is drawn straight into
+ * its layer instead, each material tone mapping its own output: a frame target and output
+ * pass would double the pixels a headset's GPU writes.
+ *
+ * The renderer's tone mapping and colour space stay none for every draw, the headset's
+ * included, as three keys a draw's shaders by them: changed around a render, they would
+ * leave the shaders compiled ahead (this one's and those of arriving Lod levels) unused.
  */
 export class Pipeline {
   /**
@@ -35,7 +41,7 @@ export class Pipeline {
     private readonly camera: THREE.Camera,
     timing: boolean,
   ) {
-    this.output = new THREE.RenderPipeline(renderer, texture(this.target.texture));
+    this.output = new THREE.RenderPipeline(renderer, renderOutput(texture(this.target.texture), TONE_MAPPING, THREE.SRGBColorSpace));
     this.timed = renderer.hasFeature("timestamp-query") && timing;
     // counted over the whole frame: three counts each render call on its own otherwise
     renderer.info.autoReset = false;
@@ -50,15 +56,25 @@ export class Pipeline {
       reversedDepthBuffer: true,
       powerPreference: "high-performance",
       trackTimestamp: timing,
+      // the samples of a headset's layer; the canvas's frame target has its own
+      antialias: true,
     });
+    renderer.xr.enabled = true;
     await renderer.init();
     renderer.setOpaqueSort(opaqueSort);
     renderer.setPixelRatio(pixelRatio);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    // Neutral (Khronos PBR Neutral) keeps hues closest to a photograph here; see viewer/main.ts
-    renderer.toneMapping = THREE.NeutralToneMapping;
+    // The output pass and a headset's draws tone map (see Pipeline); renderOutput reads the exposure from here.
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.toneMappingExposure = 0.8;
+    // A headset's draw, the one with both eyes' camera, tone maps its own output. The builder's camera is the draw's,
+    // which three's typings leave out.
+    renderer.contextNode = context({
+      getOutput: (output: THREE.Node, builder: THREE.NodeBuilder) =>
+        Reflect.get(builder, "camera") instanceof THREE.ArrayCamera ? renderOutput(output, TONE_MAPPING, THREE.SRGBColorSpace) : output,
+    });
     return new Pipeline(renderer, scene, camera, timing);
   }
 
@@ -107,14 +123,21 @@ export class Pipeline {
   render(): void {
     const { renderer } = this;
     renderer.info.reset();
+    if (renderer.xr.isPresenting) renderer.render(this.scene, this.camera);
+    else this.renderFrame();
+    this.drawn.calls = renderer.info.render.drawCalls;
+    this.drawn.triangles = renderer.info.render.triangles;
+  }
+
+  /** The scene into the frame target, then the output pass to the canvas. */
+  private renderFrame(): void {
+    const { renderer } = this;
     // A separate scene draw keeps compileAsync and rendering at the same call depth.
     // Nesting it inside PassNode gives Three different render-context cache keys.
     renderer.setRenderTarget(this.target);
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(null);
     this.output.render();
-    this.drawn.calls = renderer.info.render.drawCalls;
-    this.drawn.triangles = renderer.info.render.triangles;
   }
 
   /**
@@ -141,3 +164,6 @@ export class Pipeline {
     return this.reading;
   }
 }
+
+/** Neutral (Khronos PBR Neutral) keeps hues closest to a photograph here; see viewer/main.ts. */
+const TONE_MAPPING = THREE.NeutralToneMapping;

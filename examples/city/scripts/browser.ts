@@ -10,7 +10,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext } from "@playwright/test";
-import { createServer } from "vite";
+import { createServer, type ViteDevServer } from "vite";
 
 export const root = fileURLToPath(new URL("..", import.meta.url));
 export const args = process.argv.slice(2);
@@ -22,6 +22,18 @@ export interface Session {
   close(): Promise<void>;
 }
 
+/**
+ * Starts the city's Vite dev server on `port`, or the next free one, with @drawcall/lod's build bundled afresh under a
+ * new version, which a browser that cached an earlier one loads anew. Edits do not reload the page.
+ */
+export async function serve(port: number): Promise<{ server: ViteDevServer; url: string }> {
+  const server = await createServer({ root, logLevel: "error", server: { port, strictPort: false, hmr: false }, optimizeDeps: { force: true } });
+  await server.listen();
+  const url = server.resolvedUrls?.local[0];
+  if (!url) throw new Error("vite did not report a local URL");
+  return { server, url };
+}
+
 /** Starts Vite on `port` (or the next free one) and Chromium with WebGPU at `viewport` CSS pixels. */
 export async function open(port: number, viewport: { width: number; height: number }, deviceScaleFactor = 1): Promise<Session> {
   const profile = resolve(root, flag("browser-profile") ?? ".artifacts/browser");
@@ -30,10 +42,7 @@ export async function open(port: number, viewport: { width: number; height: numb
     await rm(resolve(root, "public/_cache"), { recursive: true, force: true });
     await mkdir(resolve(root, "public/_cache"));
   }
-  const server = await createServer({ root, logLevel: "error", server: { port, strictPort: false } });
-  await server.listen();
-  const url = server.resolvedUrls?.local[0];
-  if (!url) throw new Error("vite did not report a local URL");
+  const { server, url } = await serve(port);
   const browser = await chromium.launchPersistentContext(profile, {
     // new headless: the old headless shell loses every WebGPU device once a page asks for a
     // second adapter, as the package's bakes do
