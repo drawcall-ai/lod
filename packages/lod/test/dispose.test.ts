@@ -91,6 +91,8 @@ it("frees the draw state of every mesh a Lod draws once, its level meshes' and i
   const lod = new Lod([{ object: new Mesh(new BoxGeometry(), new MeshBasicMaterial()) }]);
   const copy = lod.clone();
   const meshes = [lod, copy].flatMap((drawn) => drawn.children.filter(isMesh));
+  // A level mesh and a sentinel each.
+  expect(meshes).toHaveLength(4);
   // Three frees a draw's render object, with its bindings, once its mesh is disposed; its geometry's buffers once that is.
   const freed = new Map<object, number>();
   const count = (target: object) => () => freed.set(target, (freed.get(target) ?? 0) + 1);
