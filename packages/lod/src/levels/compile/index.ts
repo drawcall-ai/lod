@@ -87,10 +87,10 @@ export class Compiler {
   /** Run `upload`, which answers the bytes it uploaded, after the next frame if those since the last one reached `FRAME_UPLOAD`. */
   private paced(upload: () => number): Promise<void> {
     const run = this.uploads.then(async () => {
-      if (this.uploaded >= FRAME_UPLOAD) await frame();
+      if (this.uploaded >= FRAME_UPLOAD) await frame(this.renderer);
       const bytes = upload();
       // The next frame empties the budget, whether or not an upload waits for it.
-      if (bytes > 0 && this.uploaded === 0) void frame().then(() => void (this.uploaded = 0));
+      if (bytes > 0 && this.uploaded === 0) void frame(this.renderer).then(() => void (this.uploaded = 0));
       this.uploaded += bytes;
     });
     this.uploads = run.catch(() => {});

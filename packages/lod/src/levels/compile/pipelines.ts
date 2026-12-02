@@ -5,8 +5,24 @@ interface Pipelines {
   getForRender(object: unknown, promises?: Promise<unknown>[] | null): unknown;
 }
 
-/** The next frame. */
-export const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+/**
+ * `renderer`'s next frame: its XR session's while one presents, else the window's. A Quest's browser runs no window
+ * frames while a session presents, so a wait follows the renderer onto a session that starts, and off one that ends.
+ */
+export function frame(renderer: Renderer): Promise<void> {
+  const { xr } = renderer;
+  return new Promise((resolve) => {
+    const done = () => {
+      xr.removeEventListener("sessionstart", wait);
+      xr.removeEventListener("sessionend", wait);
+      resolve();
+    };
+    const wait = () => void (xr.getSession() ?? globalThis).requestAnimationFrame(done);
+    xr.addEventListener("sessionstart", wait);
+    xr.addEventListener("sessionend", wait);
+    wait();
+  });
+}
 
 const isPipelines = (value: unknown): value is Pipelines =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "getForRender") === "function";
@@ -54,7 +70,7 @@ async function pipelineReady(renderer: Renderer, pipeline: object, started: read
     if (Reflect.get(data, "error") === true) throw new Error("Lod: render pipeline compilation failed");
     if (Reflect.get(renderer, "_isDeviceLost") === true) throw new Error("Lod: device lost while compiling a render pipeline");
     if (Reflect.get(data, "pipeline")) return;
-    await frame();
+    await frame(renderer);
   }
 }
 
