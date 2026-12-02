@@ -85,21 +85,13 @@ async function measure(page: Page): Promise<void> {
     await page.click("#vr", { force: true });
     await until(() => allowImmersive(page), 30_000, "the page to enter VR");
     // the levels the eyes' view wants that the canvas's did not then arrive
-    let quiet = Date.now();
-    await until(
-      async () => {
-        if (await page.evaluate(() => window.city.loading())) quiet = Date.now();
-        return Date.now() - quiet > 1000;
-      },
-      120_000,
-      "the eyes' levels to arrive",
-    );
+    const settled = await quiet(page, 60_000);
     adb("logcat", "-c");
     await new Promise((r) => setTimeout(r, seconds * 1000));
     const { fps, gpu } = compositor();
     const name = `${String(i + 1).padStart(2, "0")}-${key.name.replace(/\s+/g, "-")}`;
     metavr("capture", "screenshot", "-o", `${out}${name}.png`);
-    console.log(`${name.padEnd(24)} ${fps.toFixed(0).padStart(3)} fps  gpu ${gpu.toFixed(1)} ms`);
+    console.log(`${name.padEnd(24)} ${fps.toFixed(0).padStart(3)} fps  gpu ${gpu.toFixed(1)} ms${settled ? "" : "  (levels still loading)"}`);
   }
   await page.evaluate(() => window.city.leave());
 }
@@ -147,6 +139,16 @@ async function openTab(address: string): Promise<Page> {
   for (const other of browser.contexts().flatMap((context) => context.pages())) if (other !== page && /^https?:/.test(other.url())) await other.close();
   if (!page.url().startsWith(address)) await page.goto(address, { waitUntil: "commit" });
   return page;
+}
+
+/** Whether the city in `page` stops loading for a second within `ms`. */
+async function quiet(page: Page, ms: number): Promise<boolean> {
+  let since = Date.now();
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 500))) {
+    if (await page.evaluate(() => window.city.loading())) since = Date.now();
+    else if (Date.now() - since > 1000) return true;
+  }
+  return false;
 }
 
 /** Whether the page presents in VR, answering the prompt to allow it, which the browser shows the first time. */
