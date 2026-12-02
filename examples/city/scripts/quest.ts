@@ -8,8 +8,7 @@
 // `fps` and `gpu` are the medians of VrApi's FPS= and App= over --seconds: three's timestamp queries miss most of a
 // headset's render passes. While it runs, the proximity sensor is off so the headset presents without being worn, and
 // the guardian paused: a headset lying on a desk sits outside its boundary, which the system then draws on the same
-// GPU. Both come back on at the end.
-// Allowing immersive sessions, which the browser asks the first time, takes Meta's `metavr` CLI (npm @meta-quest/hzdb).
+// GPU. Both come back on at the end. Needs adb and Meta's `metavr` CLI (npm @meta-quest/hzdb).
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -40,12 +39,12 @@ await mkdir(out, { recursive: true });
 
 const { server, url } = await serve(5180);
 const port = new URL(url).port;
-adb("reverse", `tcp:${port}`, `tcp:${port}`);
-adb("forward", `tcp:${DEVTOOLS}`, "localabstract:chrome_devtools_remote");
-metavr("device", "wake");
-adb("shell", "am broadcast -a com.oculus.vrpowermanager.prox_close");
-adb("shell", "setprop debug.oculus.guardian_pause 1");
 try {
+  adb("reverse", `tcp:${port}`, `tcp:${port}`);
+  adb("forward", `tcp:${DEVTOOLS}`, "localabstract:chrome_devtools_remote");
+  metavr("device", "wake");
+  adb("shell", "am broadcast -a com.oculus.vrpowermanager.prox_close");
+  adb("shell", "setprop debug.oculus.guardian_pause 1");
   const page = await openTab(`http://localhost:${port}/`);
   try {
     await measure(page);
@@ -111,18 +110,19 @@ function compositor(): { fps: number; gpu: number } {
   const lines = adb("logcat", "-d", "-s", "VrApi")
     .split("\n")
     .filter((line) => pids.some((pid) => line.includes(` ${pid} `)));
-  if (lines.length === 0) throw new Error("VrApi logged no frames of the browser");
   const median = (pattern: RegExp) => {
     const values = lines.flatMap((line) => pattern.exec(line)?.[1] ?? []).map(Number);
-    return values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? NaN;
+    const value = values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    if (value === undefined) throw new Error(`VrApi logged no ${pattern.source} for the browser`);
+    return value;
   };
   return { fps: median(/FPS=(\d+)/), gpu: median(/App=([\d.]+)ms/) };
 }
 
 /**
  * Opens `address` in the Quest browser and returns its tab over DevTools: the tab the browser shows, which alone runs
- * animation frames. A tab the VIEW intent or DevTools opens may land in a panel the headset does not show, and the
- * browser restores the tabs of its last run.
+ * animation frames, the only one left open. A tab the VIEW intent or DevTools opens may land in a panel the headset does
+ * not show, and the browser restores the tabs of its last run, which would hold the headset's memory too.
  */
 async function openTab(address: string): Promise<Page> {
   adb("shell", `am force-stop ${BROWSER}`);
@@ -144,6 +144,7 @@ async function openTab(address: string): Promise<Page> {
     return null;
   };
   const page = await until(shown, 30_000, "a tab the browser shows");
+  for (const other of browser.contexts().flatMap((context) => context.pages())) if (other !== page && /^https?:/.test(other.url())) await other.close();
   if (!page.url().startsWith(address)) await page.goto(address, { waitUntil: "commit" });
   return page;
 }

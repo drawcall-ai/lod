@@ -9,7 +9,6 @@ import {
   Vector4,
   type Node,
   type NodeBuilder,
-  type Object3D,
   type Texture,
 } from "three/webgpu";
 import { Fn, diffuseColor, float, materialColor, metalness, mix, specularColor, specularF90, instanceColor, uniform, vec3, vec4 } from "three/tsl";
@@ -25,13 +24,6 @@ import { impostorTextures } from "./textures.js";
 const placement = uniform(new Matrix4()).onObjectUpdate(({ object }, self) =>
   object && isImpostorMesh(object) ? self.value.copy(object.placement) : self.value.identity(),
 );
-
-/** How `object`, an ImpostorMesh, places its instances. */
-function instanceMatrix(object: Object3D): Node<"mat4"> {
-  const matrix = instanceMatrixOf(object);
-  if (!matrix || !isImpostorMesh(object)) throw new Error(`ImpostorMesh: "${object.name}" is drawn with an impostor's material but is no ImpostorMesh`);
-  return matrix;
-}
 
 /**
  * Draws an impostor: the card (see card.ts) in the vertex stage and the surface (see
@@ -167,8 +159,11 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
 
   /** The card's vertex as `builder` draws it, in the vertex stage. */
   private card(builder: NodeBuilder): Node<"vec3"> {
+    const { object } = builder;
+    const matrix = instanceMatrixOf(object);
+    if (!matrix || !isImpostorMesh(object)) throw new Error(`ImpostorMesh: "${object.name}" is drawn with an impostor's material but is no ImpostorMesh`);
     passInstanceColor();
-    return buildCard(this.inputs, instanceMatrix(builder.object), this.deformNode);
+    return buildCard(this.inputs, matrix, this.deformNode);
   }
 
   /**
