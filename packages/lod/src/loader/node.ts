@@ -4,7 +4,7 @@ import { resolve as resolveImport } from "import-meta-resolve";
 import { Loader, LoadingManager, WebGPURenderer, type Object3D } from "three/webgpu";
 import { publicFile, publicURL, type Input } from "@drawcall/cache";
 import { createBakeRenderer, setUpBakeRenderer } from "../bake.js";
-import { adapterFormat, formatOf, type BlockFormat } from "../blocks/index.js";
+import type { BlockFormat } from "../blocks/index.js";
 import { deviceOf } from "../blocks/encode.js";
 import type { LodLevel } from "../levels/index.js";
 import { CachedLodLoader as BrowserCachedLodLoader, type CachedLodLoaderOptions } from "./index.js";
@@ -27,8 +27,8 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
  * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
  * their stored bytes as in browsers, and none holds the source: the source level loads it again when a camera needs it,
- * as the glts CLI's renders of a .glts script that draws a Lod do; a .glts source loaded so keeps its GLTSLoader for
- * the rest of the process. Workers a source starts, in any load, run until the source ends them.
+ * as the glts CLI's renders of a .glts script that draws a Lod do; a .glts source loaded so loads through a GLTSLoader
+ * that is never disposed. Workers a source starts, in any load, run until the source ends them.
  */
 export class CachedLodLoader extends BrowserCachedLodLoader {
   constructor(manager?: LoadingManager, options: CachedLodLoaderOptions = {}) {
@@ -127,12 +127,8 @@ class SessionLoader extends BrowserCachedLodLoader {
   }
 
   protected override async adapterFormat(): Promise<BlockFormat> {
-    // As for bakes: a process with a document has WebGPU of its own; else the adapter @drawcall/webgpu draws on.
-    if (typeof document !== "undefined") return adapterFormat();
-    const { requestAdapter } = await webgpu();
-    const adapter = await requestAdapter({ powerPreference: "high-performance" });
-    if (!adapter) throw new Error("CachedLodLoader: @drawcall/webgpu found no adapter");
-    return formatOf(adapter);
+    await installPage();
+    return super.adapterFormat();
   }
 
   protected override inputs(): Input[] {
@@ -211,7 +207,7 @@ let imported: Promise<typeof import("@drawcall/webgpu")> | undefined;
 const webgpu = () => (imported ??= import("@drawcall/webgpu"));
 
 /**
- * In a process without a document, install the page APIs three's loaders use, such as ProgressEvent and
+ * In a process without a document, install WebGPU and the page APIs three's loaders use, such as ProgressEvent and
  * createImageBitmap. A process with a document, such as a glts host's, has its own: a second WebGPU runtime beside the
  * host's would take over globals the host's images upload with.
  */
