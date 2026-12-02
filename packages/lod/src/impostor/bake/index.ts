@@ -1,4 +1,4 @@
-import { Matrix4, OrthographicCamera, RGBAFormat, Scene, Vector3, type Object3D, type Renderer } from "three/webgpu";
+import { Matrix4, OrthographicCamera, Scene, Vector3, type Object3D, type Renderer } from "three/webgpu";
 import { MAPS, PAD, boundingRadius, texelPixels, validateImpostor, type Impostor, type ImpostorLayout, type ImpostorMap } from "../impostor.js";
 import { frameBasis, frameDirection, type Vec3 } from "../octahedral.js";
 import { checkBakeRenderer, inTurn } from "../../bake.js";
@@ -159,15 +159,14 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   const sum = (way: "own" | "turned") => agreements.reduce((total, agreement) => total + agreement[way], 0);
   if (sum("turned") > sum("own")) for (const mip of mips) mip.useTurned();
 
-  const layers = maps.map((map, i) => ({
-    format: RGBAFormat,
-    mipmaps: mips.map((mip) => {
+  const layers = maps.map((map, i) =>
+    mips.map((mip) => {
       const layer = mip.layers[i];
       if (!layer) throw new Error(`bakeImpostor: no ${map} layer`);
       return layer;
     }),
-  }));
-  const impostor: Impostor = { version: 4, layout, frames, size: cell * frames, box, halfSize, maps, layers };
+  );
+  const impostor: Impostor = { version: 5, layout, frames, size: cell * frames, box, halfSize, maps, layers };
   const [top] = mips;
   if (!top) throw new Error("bakeImpostor: no mip levels");
   if (baked.specular) impostor.specular = meanSpecular(baked.specular, top);

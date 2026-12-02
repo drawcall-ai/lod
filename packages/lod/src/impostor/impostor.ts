@@ -1,6 +1,3 @@
-import { RGBAFormat } from "three/webgpu";
-import { blockBytes, type MapLevels } from "../blocks/index.js";
-
 /** Which part of the view sphere the atlas covers. */
 export type ImpostorLayout = "hemi" | "full";
 
@@ -19,14 +16,14 @@ export const MAPS = ["base", "normalDepth", "orm", "emissive"] as const;
 export type ImpostorMap = (typeof MAPS)[number];
 
 /**
- * One map's mip chain, `size >> level` square, from `size` down to one texel per frame (`frames` square): RGBA8 as
- * baked, or the blocks it was stored as once decoded. The levels below level 0 average its bake's samples exactly (see
- * `bakeImpostor`), not its stored 8-bit texels.
+ * One map's mip chain, `size >> level` square, from `size` down to one texel per frame (`frames` square): RGBA8 texels
+ * as baked, or images as decoded (see `decodeImpostorAsync`). The levels below level 0 average its bake's samples
+ * exactly (see `bakeImpostor`), not its 8-bit texels.
  */
-export type ImpostorLayer = MapLevels;
+export type ImpostorLayer = Uint8Array[] | ImageBitmap[];
 
 /**
- * A baked octahedral impostor: plain data, no GPU resources.
+ * A baked octahedral impostor: plain data, its atlases texels or decoded images, no GPU resources.
  *
  * The atlas is `frames x frames` cells of `size / frames` pixels each. Cell (col, row)
  * holds the view from `frameDirection(layout, frames, col, row)` and starts at pixel
@@ -37,7 +34,7 @@ export type ImpostorLayer = MapLevels;
  * toward the camera that baked the frame and 0 is away from it.
  */
 export interface Impostor {
-  version: 4;
+  version: 5;
   layout: ImpostorLayout;
   /** frames per atlas side */
   frames: number;
@@ -57,8 +54,9 @@ export interface Impostor {
    */
   specular?: [number, number, number, number];
   /**
-   * One per entry in `maps`. An ImpostorMesh's textures share these arrays, so they stay in memory while the impostor is
-   * referenced, ready for `encodeImpostorAsync` when they are RGBAFormat.
+   * One per entry in `maps`. An ImpostorMesh's textures share these texels and images, so they stay in memory while the
+   * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images are closed
+   * once a Lod encodes them (see `decodeImpostorAsync`).
    */
   layers: ImpostorLayer[];
 }
@@ -103,16 +101,46 @@ export function texelPixels(impostor: Pick<Impostor, "size" | "frames" | "box" |
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isBox = (v: unknown): v is Impostor["box"] => Array.isArray(v) && v.length === 6 && v.every(isNumber);
+// Node has no ImageBitmap.
+const isImage = (v: unknown): v is ImageBitmap => typeof ImageBitmap !== "undefined" && v instanceof ImageBitmap;
+
+/** Whether `layer`, of a valid impostor, holds texels as baked rather than decoded images. */
+export const isTexels = (layer: ImpostorLayer): layer is Uint8Array[] => layer[0] instanceof Uint8Array;
+
+/** How many mip levels each layer has: from `size` down to one texel per frame. */
+export const mipLevels = ({ size, frames }: Pick<Impostor, "size" | "frames">): number => Math.log2(size / frames) + 1;
+
+/** An impostor's fields but its layers. */
+export type ImpostorFields = Omit<Impostor, "layers">;
+
+function fail(why: string): never {
+  throw new Error(`Invalid impostor: ${why}`);
+}
 
 /** Throws unless `value` is a usable impostor. */
 export function validateImpostor(value: unknown): asserts value is Impostor {
-  function fail(why: string): never {
-    throw new Error(`Invalid impostor: ${why}`);
+  validateFields(value);
+  const { size, frames, maps } = value;
+  const layers = "layers" in value ? value.layers : undefined;
+  if (!Array.isArray(layers) || layers.length !== maps.length) fail("one layer per map");
+  const levels = mipLevels({ size, frames });
+  for (const layer of layers) {
+    if (!Array.isArray(layer) || layer.length !== levels) fail(`every layer must be a mip chain of ${levels} levels`);
+    const images = isImage(layer[0]);
+    layer.forEach((level: unknown, m: number) => {
+      const side = size >> m;
+      if (images ? !isImage(level) || level.width !== side || level.height !== side : !(level instanceof Uint8Array) || level.length !== side * side * 4)
+        fail(`mip level ${m} must be ${images ? `an open ${side}² ImageBitmap` : `a Uint8Array of ${side * side * 4} bytes`}`);
+    });
   }
+}
+
+/** Throws unless `value` holds an impostor's usable fields, its layers aside. */
+export function validateFields(value: unknown): asserts value is ImpostorFields {
   if (typeof value !== "object" || value === null) fail("not an object");
   const fields: Partial<Record<keyof Impostor, unknown>> = value;
-  const { version, layout, frames, size, box, halfSize, maps, specular, layers } = fields;
-  if (version !== 4) fail(`unsupported version ${String(version)}; bake it again`);
+  const { version, layout, frames, size, box, halfSize, maps, specular } = fields;
+  if (version !== 5) fail(`unsupported version ${String(version)}; bake it again`);
   if (layout !== "hemi" && layout !== "full") fail(`unknown layout "${String(layout)}"`);
   if (!isNumber(frames) || !Number.isInteger(frames) || frames < 2) fail("frames must be an integer >= 2");
   if (!isNumber(size) || !Number.isInteger(size) || size <= 0 || size % frames !== 0)
@@ -124,17 +152,6 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
     fail(`maps must be base, normalDepth, orm, optionally followed by emissive; got ${String(maps)}`);
   if (specular !== undefined && !(Array.isArray(specular) && specular.length === 4 && specular.every((v) => isNumber(v) && v >= 0 && v <= 1)))
     fail("specular must be 4 numbers in [0, 1]");
-  if (!Array.isArray(layers) || layers.length !== maps.length) fail("one layer per map");
   const cell = size / frames;
   if (!Number.isInteger(Math.log2(cell))) fail(`frame size ${cell} is not a power of two`);
-  const levels = Math.log2(cell) + 1;
-  for (const layer of layers) {
-    if (typeof layer !== "object" || layer === null || !Array.isArray(layer.mipmaps) || layer.mipmaps.length !== levels)
-      fail(`every layer must be a mip chain of ${levels} levels`);
-    const rgba = layer.format === RGBAFormat;
-    layer.mipmaps.forEach((level: unknown, m: number) => {
-      const bytes = rgba ? (size >> m) ** 2 * 4 : blockBytes(size >> m);
-      if (!(level instanceof Uint8Array) || level.length !== bytes) fail(`mip level ${m} must be a Uint8Array of ${bytes} bytes`);
-    });
-  }
 }

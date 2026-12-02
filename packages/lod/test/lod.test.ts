@@ -20,7 +20,6 @@ import {
   StorageBufferAttribute,
   StorageInstancedBufferAttribute,
   Vector3,
-  RGBAFormat,
   WebGPURenderer,
   type BufferAttribute,
   type Camera,
@@ -44,14 +43,14 @@ import { SIZE, distanceAt, distances, sortedLists, drawnMeshes, instancesOf, onA
 
 /** A made-up impostor, which the CPU can place without its textures. */
 const impostor = (): Impostor => ({
-  version: 4,
+  version: 5,
   layout: "full",
   frames: 4,
   size: 16,
   box: [-1, 0, -1, 1, 2, 1],
   halfSize: 1.5,
   maps: ["base", "normalDepth", "orm"],
-  layers: [0, 1, 2].map(() => ({ format: RGBAFormat, mipmaps: [16, 8, 4].map((size) => new Uint8Array(size * size * 4)) })),
+  layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
 });
 
 afterEach(() => {

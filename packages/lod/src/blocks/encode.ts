@@ -2,25 +2,10 @@ import type { Encoder } from "gputex";
 import type { Renderer } from "three/webgpu";
 import type { BlockFormat } from "./index.js";
 
-// Encoding maps to blocks with gputex's compute shaders, on the device of the renderer that baked or draws them.
+// Encoding maps to blocks with gputex's compute shaders, on the device of the renderer that draws them.
 
 /** gputex's encoders per device, one per format, each made and compiled at its first encode. */
 const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
-
-/**
- * RGBA8 mip levels `size >> level` square as blocks of `format`, every level in one compute pass on `renderer`'s device.
- * A level smaller than a block is padded as the GPU samples it, clamped to its edge.
- */
-export async function encodeBlocks(renderer: Renderer, format: BlockFormat, levels: readonly Uint8Array[], size: number): Promise<Uint8Array[]> {
-  const { padToBlockMultiple } = await import("gputex");
-  const encoder = await encoderOf(deviceOf(renderer), format);
-  const chain = levels.map((data, m) => {
-    const side = Math.max(1, size >> m);
-    return padToBlockMultiple({ data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: side, height: side });
-  });
-  const { levels: encoded } = await inOrder(encoder, () => encoder.encodeMipChainToBytes(chain));
-  return encoded.map(({ data }) => data);
-}
 
 /** Every mip level of `chain`, an RGBA8 texture on `device`, as blocks of `format`, in one compute pass. */
 export async function encodeTexture(device: GPUDevice, format: BlockFormat, chain: GPUTexture): Promise<Uint8Array[]> {

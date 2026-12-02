@@ -8,7 +8,6 @@ import {
   PerspectiveCamera,
   PlaneGeometry,
   RenderTarget,
-  RGBAFormat,
   Scene,
   TorusKnotGeometry,
   Vector3,
@@ -19,7 +18,7 @@ import {
 import { dot, normalView, saturate, vec3 } from "three/tsl";
 import { expect, it } from "vitest";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
-import type { Impostor } from "../../../src/impostor/impostor.js";
+import type { ImpostorFields } from "../../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../../src/impostor/mesh/index.js";
 import { cosine } from "../../../src/impostor/mesh/surface.js";
 import { readBytes } from "../../../src/bake.js";
@@ -27,29 +26,28 @@ import { GPU_TIMEOUT, bakeRenderer, render, renderer } from "../../renderer.js";
 import { lodOf } from "../../instances.js";
 import { must } from "../../must.js";
 
-function atlas(normalDepth = [128, 128, 255, 128]): Impostor {
+function atlas(normalDepth = [128, 128, 255, 128]): ImpostorFields & { layers: Uint8Array[][] } {
   return {
-    version: 4,
+    version: 5,
     layout: "full",
     frames: 4,
     size: 16,
     box: [-1, -1, -1, 1, 1, 1],
     halfSize: 1.5,
     maps: ["base", "normalDepth", "orm"],
-    layers: [[32, 200, 64, 255], normalDepth, [255, 191, 0, 255]].map((pixel) => ({
-      format: RGBAFormat,
-      mipmaps: [16, 8, 4].map((size) => {
+    layers: [[32, 200, 64, 255], normalDepth, [255, 191, 0, 255]].map((pixel) =>
+      [16, 8, 4].map((size) => {
         const data = new Uint8Array(size * size * 4);
         for (let index = 0; index < data.length; index += 4) data.set(pixel, index);
         return data;
       }),
-    })),
+    ),
   };
 }
 
 it("samples the selected frames when the requested mip exceeds the atlas chain", { timeout: GPU_TIMEOUT }, async () => {
   const data = atlas();
-  const last = must(must(data.layers[0]).mipmaps.at(-1));
+  const last = must(must(data.layers[0]).at(-1));
   // From +Z the full atlas blends the middle pair on the horizon. Surround them with red.
   for (let i = 0; i < 16; i++) last.set(i === 13 || i === 14 ? [0, 255, 0, 255] : [255, 0, 0, 255], i * 4);
   const mesh = new ImpostorMesh(data, 1, { mipBias: 16, parallax: 0 });

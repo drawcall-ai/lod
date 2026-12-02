@@ -1,11 +1,11 @@
-import { CompressedTexture, UnsignedByteType, type Object3D, type Renderer, type Texture } from "three/webgpu";
+import { CompressedTexture, Texture, UnsignedByteType, type Object3D, type Renderer } from "three/webgpu";
 import { sampleLike } from "../codec/sampling.js";
 import { textureSlots } from "../textures.js";
 import { deviceOf, encodeTexture } from "./encode.js";
 import { formatOf, threeFormat } from "./index.js";
 
-// The maps of a decoded mesh: images until a renderer draws them, then GPU blocks encoded on its device, a quarter of the
-// memory of their RGBA8 texels.
+// The maps of a decoded level, a mesh's or an impostor's: images until a renderer draws them, then GPU blocks encoded on
+// its device, a quarter of the memory of their RGBA8 texels.
 
 /**
  * Each decoded map, and the blocks made of one, with the renderer that encodes it and its blocks: the blocks drop their
@@ -13,9 +13,22 @@ import { formatOf, threeFormat } from "./index.js";
  */
 const swaps = new WeakMap<Texture, { renderer?: Renderer; blocks?: Promise<Texture> }>();
 
-/** Let `encodeMaps` replace `map`, an image texture with its mips as images, with blocks. */
-export function encodeLater(map: Texture): void {
+/** A map of `mips`, a decoded mip chain, each half its predecessor's size, that `encodeMaps` replaces with blocks. */
+export function decodedMap(mips: readonly ImageBitmap[]): Texture {
+  const [base] = mips;
+  if (!base) throw new Error("@drawcall/lod: a decoded map has no mips");
+  mips.forEach((mip, m) => {
+    if (mip.width !== Math.max(1, base.width >> m) || mip.height !== Math.max(1, base.height >> m))
+      throw new Error(`@drawcall/lod: mip ${m} of a decoded map is not half the size of the mip before it`);
+  });
+  const map = new Texture(base);
+  // three's types leave out mips as image bitmaps, which its WebGPU backend uploads as it does images.
+  Reflect.set(map, "mipmaps", [...mips]);
+  map.generateMipmaps = false;
+  map.flipY = false;
+  map.needsUpdate = true;
   swaps.set(map, {});
+  return map;
 }
 
 /**

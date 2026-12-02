@@ -59,7 +59,8 @@ const sphere = new Sphere();
  * source was baked), set with `setMatrixAt`, and instance colours with `setColorAt`.
  * Lighting, fog, shadows and colour go through three's MeshStandardNodeMaterial; a clone
  * shares its material, and with it its textures and its shader. Clone one mesh rather
- * than make another of the same impostor, which uploads the impostor's textures again.
+ * than make another of the same impostor, which uploads the impostor's textures again; a
+ * decoded impostor, once a Lod has drawn it, draws again only as such a clone.
  *
  * It draws nothing of an instance into a directional light's shadow map whose texels are
  * wider than the instance. Like an InstancedMesh, it is culled by `boundingSphere`,
@@ -84,7 +85,8 @@ export class ImpostorMesh extends Mesh<PlaneGeometry, ImpostorMaterial> {
   private disposed = false;
 
   constructor(impostor: Impostor, count = 1, options: ImpostorMeshOptions = {}, material?: ImpostorMaterial) {
-    validateImpostor(impostor);
+    // A material made from the impostor holds its atlases: the layers' decoded images, once a Lod encodes them, are spent.
+    if (!material) validateImpostor(impostor);
     if (material && material.impostor !== impostor) throw new Error("ImpostorMesh: the material draws another impostor");
     // The card is built in the shader; the geometry carries the source's bounds so
     // culling and raycasting see the real object.

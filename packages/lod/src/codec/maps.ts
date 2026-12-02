@@ -1,7 +1,7 @@
-import { Texture, UnsignedByteType, UVMapping, type Object3D, type Renderer } from "three/webgpu";
+import { UnsignedByteType, UVMapping, type Object3D, type Renderer, type Texture } from "three/webgpu";
 import { finestMips } from "./density.js";
-import { encodeLater } from "../blocks/swap.js";
-import { file, list, record, fail, refuse } from "./fields.js";
+import { decodedMap } from "../blocks/swap.js";
+import { file, list, record, refuse } from "./fields.js";
 import { applySampling, samplingOf } from "./sampling.js";
 import { readMips } from "./readback.js";
 import { decodeWebP, encodeWebP } from "./webp.js";
@@ -38,19 +38,8 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
     list(values).map(async (value) => {
       const meta = record(value);
       const mips = await Promise.all(list(meta.images).map((index) => decodeWebP(file(files, index))));
-      const [base] = mips;
-      if (!base) fail("map without images");
-      mips.forEach((mip, m) => {
-        if (mip.width !== Math.max(1, base.width >> m) || mip.height !== Math.max(1, base.height >> m)) fail("invalid mip size");
-      });
-      const map = new Texture(base);
-      // three's types leave out mips as image bitmaps, which its WebGPU backend uploads as it does images.
-      Reflect.set(map, "mipmaps", mips);
-      map.generateMipmaps = false;
-      map.flipY = false;
+      const map = decodedMap(mips);
       applySampling(map, meta);
-      map.needsUpdate = true;
-      encodeLater(map);
       return map;
     }),
   );

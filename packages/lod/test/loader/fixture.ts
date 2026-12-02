@@ -1,4 +1,4 @@
-import { Loader, LoadingManager, Mesh, RGBAFormat, Scene, type Object3D, type Renderer } from "three/webgpu";
+import { Loader, LoadingManager, Mesh, Scene, type Object3D, type Renderer } from "three/webgpu";
 import { beforeEach, vi } from "vitest";
 import type { CacheEntryOptions } from "@drawcall/cache";
 import { boundingBox } from "../../src/source/detail.js";
@@ -39,14 +39,14 @@ export class CacheEntry {
 export function impostorOf(source: Object3D): Impostor {
   const box = boundingBox(source);
   return {
-    version: 4,
+    version: 5,
     layout: "full",
     frames: 2,
     size: 8,
     box: [...box.min.toArray(), ...box.max.toArray()],
     halfSize: 2,
     maps: ["base", "normalDepth", "orm"],
-    layers: Array.from({ length: 3 }, () => ({ format: RGBAFormat, mipmaps: [8, 4, 2].map((size) => new Uint8Array(size * size * 4)) })),
+    layers: Array.from({ length: 3 }, () => [8, 4, 2].map((size) => new Uint8Array(size * size * 4))),
   };
 }
 

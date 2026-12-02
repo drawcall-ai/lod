@@ -135,16 +135,18 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
 
   it("refuses ImpostorMeshes, which have no surface to read", async () => {
     const impostor: Impostor = {
-      version: 4,
+      version: 5,
       layout: "full",
       frames: 4,
       size: 16,
       box: [-1, 0, -1, 1, 2, 1],
       halfSize: 1.5,
       maps: ["base", "normalDepth", "orm"],
-      layers: [0, 1, 2].map(() => ({ format: RGBAFormat, mipmaps: [16, 8, 4].map((size) => new Uint8Array(size * size * 4)) })),
+      layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
     };
-    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(/ImpostorMesh/);
+    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(
+      /ImpostorMesh/,
+    );
   });
 
   it("bakes normals that turn with an instance: a Lod turned by its instance looks like one turned whole", async () => {

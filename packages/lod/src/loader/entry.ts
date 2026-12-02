@@ -1,5 +1,4 @@
 import { CacheEntry, type CacheEntryOptions, type Value } from "@drawcall/cache";
-import type { BlockFormat } from "../blocks/index.js";
 import type { Derived } from "./level.js";
 import { derived, inferredImpostor, type Ladder } from "./request.js";
 
@@ -12,18 +11,12 @@ import { derived, inferredImpostor, type Ladder } from "./request.js";
 const version = "lod-level@31";
 
 /**
- * The entry of derived level `of` of `ladder` with its maps in `format`, or of its shape, keyed by the request alone. An
- * impostor is stored once per block format; a mesh level, whose maps are images, once. A shape holds the `texelPixels`
- * of the impostors without `maxPixels`, so their requests key it too.
+ * The entry of derived level `of` of `ladder`, or of its shape, keyed by the request alone. A shape holds the
+ * `texelPixels` of the impostors without `maxPixels`, so their requests key it too.
  */
-export function entryOf(
-  ladder: Ladder,
-  of: number | "shape",
-  { basePath, root }: Pick<CacheEntryOptions, "basePath" | "root">,
-  format: BlockFormat | null = null,
-): CacheEntry {
+export function entryOf(ladder: Ladder, of: number | "shape", { basePath, root }: Pick<CacheEntryOptions, "basePath" | "root">): CacheEntry {
   const level = of === "shape" ? { type: of, impostors: ladder.levels.filter(inferredImpostor).map(parameters) } : parameters(derived(ladder.levels, of));
-  const value = { url: ladder.key, ...(ladder.source && { source: ladder.source }), level, ...(format && { format }) };
+  const value = { url: ladder.key, ...(ladder.source && { source: ladder.source }), level };
   return new CacheEntry({ basePath, root, version, dependencies: { level: { value } } });
 }
 

@@ -11,7 +11,6 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   PointLight,
-  RGBAFormat,
   SphereGeometry,
   type Object3D,
 } from "three";
@@ -65,14 +64,14 @@ describe("simplify", () => {
 
   it("keeps ImpostorMeshes and three LODs as they are and refuses a Lod", async () => {
     const impostor: Impostor = {
-      version: 4,
+      version: 5,
       layout: "full",
       frames: 4,
       size: 16,
       box: [-1, 0, -1, 1, 2, 1],
       halfSize: 1.5,
       maps: ["base", "normalDepth", "orm"],
-      layers: [0, 1, 2].map(() => ({ format: RGBAFormat, mipmaps: [16, 8, 4].map((size) => new Uint8Array(size * size * 4)) })),
+      layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
     };
     const card = new ImpostorMesh(impostor);
     const [same] = (await simplify(new Group().add(card), { ratio: 0.5 })).children;

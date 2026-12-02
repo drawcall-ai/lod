@@ -4,9 +4,8 @@ import type { CacheEntry, CacheEntryOptions, Input } from "@drawcall/cache";
 import { at } from "../at.js";
 import { createBakeRenderer } from "../bake.js";
 import { disposeRecursive } from "../dispose.js";
-import { decodeImpostorAsync } from "../impostor/codec.js";
-import { framePixels, texelPixels } from "../impostor/impostor.js";
-import { BLOCK_FORMATS, adapterFormat, type BlockFormat } from "../blocks/index.js";
+import { storedTexelPixels } from "../impostor/codec.js";
+import { framePixels } from "../impostor/impostor.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isObject3D, rejectSkinned } from "../three.js";
@@ -110,8 +109,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
         // load reads again.
         context.setDescribed(
           last,
-          this.drawnFormat(ladder, last)
-            .then((format) => entryOf(ladder, last, this.cacheOptions(), format).load())
+          entryOf(ladder, last, this.cacheOptions())
+            .load()
             .catch(() => undefined),
         );
       const shape = await this.describe(ladder, () => context.source());
@@ -169,7 +168,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       for (const [position, level] of ladder.levels.entries()) {
         if (level.type === "empty") continue;
         const bytes = await this.store(ladder, position + 1, source);
-        if (!stored && inferredImpostor(level)) texels.push(texelPixels(await decodeImpostorAsync(readLevel(bytes).payload)));
+        if (!stored && inferredImpostor(level)) texels.push(await storedTexelPixels(readLevel(bytes).payload));
       }
     }
     if (stored) return readShape(stored);
@@ -180,31 +179,15 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     return shape;
   }
 
-  /** The block format of derived level `index`'s maps that this page draws: an impostor's; none for a mesh, whose maps are images. */
-  private drawnFormat(ladder: Ladder, index: number): Promise<BlockFormat | null> {
-    return derived(ladder.levels, index).type === "impostor" ? this.adapterFormat() : Promise.resolve(null);
-  }
-
-  /** The block format the GPU this loader's levels draw on samples. */
-  protected adapterFormat(): Promise<BlockFormat> {
-    return adapterFormat();
-  }
-
   /** Decode a level's stored bytes into its object. */
   protected decode(...args: Parameters<typeof decodeLevel>): Promise<Object3D> {
     return decodeLevel(...args);
   }
 
-  /**
-   * Store derived level `index`, an impostor in every block format a page may draw, built from `source` unless each is
-   * stored: what Node does for every level, as it builds them for every page.
-   */
+  /** Store derived level `index`, built from `source` unless stored: what Node does for every level. */
   private async store(ladder: Ladder, index: number, source: () => Promise<Object3D>): Promise<Uint8Array> {
-    const formats = derived(ladder.levels, index).type === "impostor" ? BLOCK_FORMATS : [null];
-    const entries = formats.map((format) => ({ format, entry: entryOf(ladder, index, this.cacheOptions(), format) }));
-    const stored = await Promise.all(entries.map(({ entry }) => entry.load()));
-    if (stored.every((bytes) => bytes !== undefined)) return at(stored, 0);
-    return at(await this.build(ladder, index, await source(), entries), 0);
+    const entry = entryOf(ladder, index, this.cacheOptions());
+    return (await entry.load()) ?? this.build(ladder, index, await source(), entry);
   }
 
   /**
@@ -227,8 +210,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   }
 
   /**
-   * A deferred level's bytes in the block format this page draws: those `described`, else stored, else built from
-   * `spare`, the ladder's source, or from a source of its own. Disposes `spare` either way.
+   * A deferred level's bytes: those `described`, else stored, else built from `spare`, the ladder's source, or from a
+   * source of its own. Disposes `spare` either way.
    */
   private async levelBytes(
     ladder: Ladder,
@@ -236,8 +219,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     spare: Object3D | undefined,
     described: Promise<Uint8Array | undefined> | undefined,
   ): Promise<Uint8Array> {
-    const format = await this.drawnFormat(ladder, index);
-    const entry = entryOf(ladder, index, this.cacheOptions(), format);
+    const entry = entryOf(ladder, index, this.cacheOptions());
     const bytes = (await described) ?? (await entry.load());
     if (bytes) {
       if (spare) disposeRecursive(spare);
@@ -245,19 +227,14 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     }
     const source = spare ?? (await this.source(ladder));
     try {
-      return at(await this.build(ladder, index, source, [{ format, entry }]), 0);
+      return await this.build(ladder, index, source, entry);
     } finally {
       disposeRecursive(source);
     }
   }
 
-  /** Build level `index` from `source`, and save it into each of `entries`, which were loaded, its maps in their format. */
-  private async build(
-    ladder: Ladder,
-    index: number,
-    source: Object3D,
-    entries: readonly { format: BlockFormat | null; entry: CacheEntry }[],
-  ): Promise<Uint8Array[]> {
+  /** Build level `index` from `source`, and save it into `entry`, which was loaded. */
+  private async build(ladder: Ladder, index: number, source: Object3D, entry: CacheEntry): Promise<Uint8Array> {
     const request = derived(ladder.levels, index);
     const load = (name: "low" | "interior") => {
       const asset = request.type === "baked" ? request[name] : undefined;
@@ -273,14 +250,9 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       const { buildLevel } = await import("./build.js");
       const renderer = () => this.bakeRenderer();
       built = await buildLevel(source, request, { low, interior }, renderer);
-      const shape = shapeOf(source);
-      const files: Uint8Array[] = [];
-      for (const { format, entry } of entries) {
-        const bytes = await encodeLevel(built, request, shape, format, renderer);
-        await entry.save(bytes, { dependencies: this.inputs() });
-        files.push(bytes);
-      }
-      return files;
+      const bytes = await encodeLevel(built, request, shapeOf(source), renderer);
+      await entry.save(bytes, { dependencies: this.inputs() });
+      return bytes;
     } finally {
       for (const object of [interior, low]) if (object) disposeRecursive(object);
       // A simplified build draws with the source's materials, which are freed with the source.

@@ -4,9 +4,13 @@ import type { Mip } from "../mips.js";
 // Maps as WebP: libwebp's encoder as WebAssembly, alike in Node and browsers, and the browser's decoder.
 
 /**
- * The quality maps are stored at: about 44 dB on colour maps and under 2° on normals, at a sixth of BC7's bytes. Its
- * chroma is subsampled, as WebP's lossy mode always is, so the channels of a packed map such as ORM blur into each
- * other at texel scale.
+ * The quality maps are stored at: about 44 dB on colour maps and under 2° on tangent-space normals, at a sixth of BC7's
+ * bytes. Its chroma is subsampled, as WebP's lossy mode always is, so the channels of a packed map such as ORM blur into
+ * each other at texel scale.
+ *
+ * An impostor's object-space normals on foliage turn by about 14° a texel, more than twice BC7's 6°, at four fifths of
+ * BC7's bytes. Lit and drawn from the blocks a Lod encodes, an impostor still renders within about 1 dB (2 dB at 49 dB)
+ * of one drawn from blocks of its exact atlases; lossless normals would cost more bytes than BC7.
  */
 const QUALITY = 90;
 
@@ -32,7 +36,8 @@ export async function encodeWebP({ data, width, height }: Mip): Promise<Uint8Arr
 }
 
 /** The texels `encodeWebP` stored, as they are: straight alpha, no colour conversion. */
-export function decodeWebP(bytes: Uint8Array): Promise<ImageBitmap> {
+export async function decodeWebP(bytes: Uint8Array): Promise<ImageBitmap> {
+  if (typeof createImageBitmap === "undefined") throw new Error("@drawcall/lod: decoding stored maps needs a browser's createImageBitmap");
   const own = bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.slice();
   return createImageBitmap(new Blob([own], { type: "image/webp" }), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
 }
