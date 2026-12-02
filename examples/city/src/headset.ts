@@ -36,10 +36,9 @@ export class Headset {
     return (await xr.isSessionSupported("immersive-vr")) ? new Headset(xr, renderer) : null;
   }
 
-  /** Starts a session; call it from a user gesture. `ended` is told when the wearer leaves it. */
-  async enter(ended: () => void): Promise<void> {
+  /** Starts a session; call it from a user gesture. */
+  async enter(): Promise<void> {
     const session = await this.xr.requestSession("immersive-vr", { requiredFeatures: ["webgpu"] });
-    session.addEventListener("end", ended);
     try {
       await this.renderer.xr.setSession(session);
     } catch (error) {

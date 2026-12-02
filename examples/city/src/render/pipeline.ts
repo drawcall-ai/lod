@@ -11,7 +11,7 @@ import { context, renderOutput, texture } from "three/tsl";
  * its layer instead, each material tone mapping its own output: a frame target and output
  * pass would double the pixels a headset's GPU writes.
  *
- * The renderer's tone mapping and colour space stay none for every draw, the headset's
+ * The renderer keeps no tone mapping and a linear output for every draw, the headset's
  * included, as three keys a draw's shaders by them: changed around a render, they would
  * leave the shaders compiled ahead (this one's and those of arriving Lod levels) unused.
  */

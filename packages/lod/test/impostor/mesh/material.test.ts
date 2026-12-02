@@ -409,10 +409,7 @@ it("draws a Lod's coloured impostor level for both eyes of a headset's camera, l
     const pixels = await render(scene, camera);
     // At most 15 of the 16 varyings a vertex stage passes on every WebGPU device: one stays the app's, for its fog or shading.
     const { vertexShader } = await renderer.debug.getShaderAsync(scene, camera, must(drawnMeshes(lod).find((mesh) => mesh instanceof ImpostorMesh)));
-    const varyings =
-      must(vertexShader)
-        .match(/struct VaryingsStruct[^}]*/)?.[0]
-        .match(/@location/g) ?? [];
+    const varyings = must(must(vertexShader).match(/struct VaryingsStruct[^}]*/)?.[0]).match(/@location/g) ?? [];
     expect(varyings.length).toBeLessThanOrEqual(15);
     expect(errors).not.toHaveBeenCalled();
     // The middle of each eye's half, where the white box stands: its colour applied once, green half as bright as red.

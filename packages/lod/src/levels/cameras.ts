@@ -11,15 +11,15 @@ const canvas = new Vector2();
 /**
  * The height `renderer` draws at now, which levels are chosen at: CSS pixels on the canvas, so that a high-density
  * screen picks the levels a standard one does and pays for its extra pixels only in fill; pixels in a render target,
- * the output target included (a headset's layer, one eye's height), except one the canvas's size, which stands in for
- * it (a post-processing target); in a shadow pass, the map's texels.
+ * except one the canvas's size, which stands in for it (a post-processing target); pixels in the output target, as a
+ * headset's layer (one eye's height) is; in a shadow pass, the map's texels.
  */
 export function drawingHeight(renderer: Renderer, shadow: boolean): number | null {
   const active = drawnTarget(renderer);
   if (shadow) return active ? active.height : null;
   if (!active) return renderer.getViewport(viewport).w;
-  const ratio = active.height === renderer.getDrawingBufferSize(canvas).y ? renderer.getPixelRatio() : 1;
-  return active.viewport.w / ratio;
+  const standsIn = active !== renderer.getOutputRenderTarget() && active.height === renderer.getDrawingBufferSize(canvas).y;
+  return active.viewport.w / (standsIn ? renderer.getPixelRatio() : 1);
 }
 
 /** What renders told of a camera: the height it last drew at, its render contexts, and the shadow maps it drew. */

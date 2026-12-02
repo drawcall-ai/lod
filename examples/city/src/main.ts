@@ -226,7 +226,7 @@ for (;;) {
 }
 const loadMs = performance.now() - started;
 loaded("first frame");
-ui.ready(headset && (() => headset.enter(resize)));
+ui.ready(headset && (() => headset.enter()));
 pipeline.canvas.style.visibility = "visible";
 
 let last = performance.now();
