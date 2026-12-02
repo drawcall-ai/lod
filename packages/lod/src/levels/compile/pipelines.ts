@@ -6,7 +6,7 @@ interface Pipelines {
 }
 
 /** What `frame` reads of a renderer's XRManager: its session, and when one starts or ends. */
-export interface FrameXR {
+interface FrameXR {
   getSession(): { requestAnimationFrame(callback: () => void): number } | null;
   addEventListener(type: "sessionstart" | "sessionend", listener: () => void): void;
   removeEventListener(type: "sessionstart" | "sessionend", listener: () => void): void;
