@@ -1,10 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { execFile } from "node:child_process";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 // The built package, as the cache plugin loads it.
 import { CachedLodLoader, type LodRequest } from "../../dist/node.js";
+import { GLTSLoader } from "@drawcall/glts";
 import { LoadingManager } from "three/webgpu";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -57,9 +60,15 @@ it("runs loads on one loader concurrently, each with its own GLTSLoader, baking 
     loader.loadAsync({ url: "/box.glts?size=4", levels: [{ type: "impostor", resolution: 32 }] }),
   ]);
   expect(ladders.map((levels) => levels.length)).toEqual([2, 2]);
-  // A level a camera needs once loadAsync has resolved loads the source again.
-  const source = await ladders[0]?.[0]?.load?.();
+  // A level a camera needs once loadAsync has resolved loads the source again, through a GLTSLoader freed with the levels.
+  const level = ladders[0]?.[0];
+  const release = level?.hold?.();
+  const source = await level?.load?.();
   expect(source?.getObjectByProperty("isMesh", true)).toBeDefined();
+  const dispose = vi.spyOn(GLTSLoader.prototype, "dispose");
+  release?.();
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+  dispose.mockRestore();
 });
 
 it("fails a load that fetches what it cannot record", { timeout: 120_000 }, async () => {
@@ -94,7 +103,22 @@ it("stores a load under its served path when the process has a document, as a he
   expect(await saved()).toEqual(entries);
 });
 
-it("builds the levels of a binary glTF source, its texture decoded, in a process without a document", { timeout: 120_000 }, async () => {
-  const levels = await new CachedLodLoader().loadAsync({ url: "/quad.glb", levels: [{ type: "impostor", resolution: 16 }] });
-  expect(levels).toHaveLength(2);
+it("builds the levels of a binary glTF source, its texture decoded, which a fresh process that built nothing loads", { timeout: 120_000 }, async () => {
+  const request: LodRequest = {
+    url: "/quad.glb",
+    levels: [
+      { type: "simplify", ratio: 1, maxPixels: 100 },
+      { type: "impostor", resolution: 16 },
+    ],
+  };
+  expect(await new CachedLodLoader().loadAsync(request)).toHaveLength(3);
+  // Reading only stored levels installs no page APIs, until a level's WebP maps need createImageBitmap.
+  const script = `
+    import { CachedLodLoader } from ${JSON.stringify(new URL("../../dist/node.js", import.meta.url).href)};
+    const levels = await new CachedLodLoader().loadAsync(${JSON.stringify(request)});
+    if ("createImageBitmap" in globalThis) throw new Error("installed page APIs to read stored levels");
+    const level = await levels[1].load();
+    if (!level.getObjectByProperty("isMesh", true)) throw new Error("no mesh");
+  `;
+  await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, timeout: 60_000 });
 });

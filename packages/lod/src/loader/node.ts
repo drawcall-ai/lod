@@ -7,6 +7,7 @@ import { createBakeRenderer, setUpBakeRenderer } from "../bake.js";
 import type { BlockFormat } from "../blocks/index.js";
 import { deviceOf } from "../blocks/encode.js";
 import type { LodLevel } from "../levels/index.js";
+import type { decodeLevel } from "./level.js";
 import { CachedLodLoader as BrowserCachedLodLoader, type CachedLodLoaderOptions } from "./index.js";
 import { normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { placeholderOrigin, publicPath } from "./url.js";
@@ -27,8 +28,8 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
  * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
  * their stored bytes as in browsers, and none holds the source: the source level loads it again when a camera needs it,
- * as the glts CLI's renders of a .glts script that draws a Lod do; a .glts source loaded so loads through a GLTSLoader
- * that is never disposed. Workers a source starts, in any load, run until the source ends them.
+ * as the glts CLI's renders of a .glts script that draws a Lod do, through a GLTSLoader freed with what the levels
+ * loaded (see `LodLevel.hold`). Workers a source starts, in any load, run until the source ends them.
  */
 export class CachedLodLoader extends BrowserCachedLodLoader {
   constructor(manager?: LoadingManager, options: CachedLodLoaderOptions = {}) {
@@ -129,6 +130,12 @@ class SessionLoader extends BrowserCachedLodLoader {
   protected override async adapterFormat(): Promise<BlockFormat> {
     await installPage();
     return super.adapterFormat();
+  }
+
+  /** A level whose maps are WebP decodes them with createImageBitmap. */
+  protected override async decode(...level: Parameters<typeof decodeLevel>): Promise<Object3D> {
+    await installPage();
+    return super.decode(...level);
   }
 
   protected override inputs(): Input[] {
