@@ -450,6 +450,8 @@ export class Lod extends Object3D<LodEventMap> {
     super.dispose();
     this.sentinel.removeFromParent();
     this.sentinel.geometry.dispose();
+    // Its render objects listen to the shared sentinel material: only its own dispose event frees them.
+    this.sentinel.dispose();
     this.built.loads.dispose(() => {
       this.built.meshes.dispose();
       this.built.lists.dispose();

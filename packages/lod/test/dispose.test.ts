@@ -3,8 +3,7 @@ import { Box3, BoxGeometry, LoadingManager, Mesh, MeshBasicMaterial, Scene, Text
 import { expect, it, vi } from "vitest";
 import { disposeRecursive } from "../src/dispose.js";
 import { Lod } from "../src/lod.js";
-import { isGLTSScene } from "../src/three.js";
-import { drawnMeshes } from "./instanced/fixture.js";
+import { isGLTSScene, isMesh } from "../src/three.js";
 import { simplify } from "../src/simplify/index.js";
 
 it("lets a GLTS source release its resources while preserving shared host textures", async () => {
@@ -91,10 +90,10 @@ it(
   },
 );
 
-it("frees the draw state of every level mesh once, of the source and of each copy", () => {
+it("frees the draw state of every mesh a Lod draws once, its level meshes' and its sentinel's, of the source and of each copy", () => {
   const lod = new Lod([{ object: new Mesh(new BoxGeometry(), new MeshBasicMaterial()) }]);
   const copy = lod.clone();
-  const meshes = [lod, copy].flatMap(drawnMeshes);
+  const meshes = [lod, copy].flatMap((drawn) => drawn.children.filter(isMesh));
   // Three frees a draw's render object, with its bindings, once its mesh is disposed; its geometry's buffers once that is.
   const freed = new Map<object, number>();
   const count = (target: object) => () => freed.set(target, (freed.get(target) ?? 0) + 1);
@@ -102,9 +101,9 @@ it("frees the draw state of every level mesh once, of the source and of each cop
     mesh.addEventListener("dispose", count(mesh));
     mesh.geometry.addEventListener("dispose", count(mesh.geometry));
   }
-  expect(new Set(meshes.flatMap((mesh) => [mesh, mesh.geometry])).size).toBe(4);
+  expect(new Set(meshes.flatMap((mesh) => [mesh, mesh.geometry])).size).toBe(8);
   lod.dispose();
   copy.dispose();
   lod.dispose();
-  expect([...freed.values()]).toEqual([1, 1, 1, 1]);
+  expect([...freed.values()]).toEqual(Array(8).fill(1));
 });
