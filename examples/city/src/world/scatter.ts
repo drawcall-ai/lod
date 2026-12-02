@@ -102,7 +102,9 @@ export class Scatter extends THREE.Group {
       if (computed) node.instanceColor = new THREE.StorageInstancedBufferAttribute(colors, 4);
       else if (placed.some(({ copies }) => copies.some(([, { color }]) => color))) node.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
       node.count = size;
-      node.clusters = lod.clusters = clusters;
+      node.clusters = clusters;
+      // Forwarded to the Lod now rather than at the first render: a Lod reads them as `lods()` callers tune it.
+      node.updateMatrixWorld();
     }
   }
 
