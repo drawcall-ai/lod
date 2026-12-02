@@ -74,7 +74,7 @@ describe("impostor codec", () => {
     files[1] = new Uint8Array(16);
     const close = vi.spyOn(ImageBitmap.prototype, "close");
     try {
-      await expect(decodeImpostorAsync(await pack(header, files))).rejects.toThrow();
+      await expect(decodeImpostorAsync(await pack(header, files))).rejects.toThrow(/Invalid impostor file: an image does not decode/);
       expect(close).toHaveBeenCalledTimes(files.length - 1);
     } finally {
       close.mockRestore();

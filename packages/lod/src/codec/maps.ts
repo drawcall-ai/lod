@@ -37,16 +37,19 @@ export async function writeMaps(maps: readonly Texture[], object: Object3D, maxP
 export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise<Texture[]> {
   const metas = list(values).map(record);
   const chains = metas.map((meta) => list(meta.images).map((index) => file(files, index)));
-  return withDecodedWebPs(chains, (images) =>
-    metas.map((meta, i) => {
-      let map: Texture;
-      try {
-        map = decodedMap(at(images, i));
-      } catch (error) {
-        fail("invalid mip chain", error);
-      }
-      applySampling(map, meta);
-      return map;
-    }),
+  return withDecodedWebPs(
+    chains,
+    (images) =>
+      metas.map((meta, i) => {
+        let map: Texture;
+        try {
+          map = decodedMap(at(images, i));
+        } catch (error) {
+          fail("invalid mip chain", error);
+        }
+        applySampling(map, meta);
+        return map;
+      }),
+    fail,
   );
 }

@@ -23,7 +23,7 @@ const owned = new WeakSet<ImageBitmap>();
 export function decodedMap(mips: readonly ImageBitmap[]): Texture {
   const [base] = mips;
   if (!base) throw new Error("@drawcall/lod: a decoded map has no mips");
-  if (mips.some((mip) => owned.has(mip))) throw new Error("@drawcall/lod: another map holds these decoded images; draw clones of its mesh");
+  if (mips.some((mip) => owned.has(mip))) throw new Error("@drawcall/lod: another map holds these decoded images; clone its mesh, or decode the file again");
   mips.forEach((mip, m) => {
     if (mip.width !== Math.max(1, base.width >> m) || mip.height !== Math.max(1, base.height >> m))
       throw new Error(`@drawcall/lod: mip ${m} of a decoded map is not half the size of the mip before it`);

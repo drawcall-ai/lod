@@ -24,11 +24,15 @@ export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Arra
  */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
   const { meta, layers } = await read(bytes);
-  return withDecodedWebPs(layers, (images) => {
-    const impostor: unknown = { ...meta, layers: images };
-    validateImpostor(impostor);
-    return impostor;
-  });
+  return withDecodedWebPs(
+    layers,
+    (images) => {
+      const impostor: unknown = { ...meta, layers: images };
+      validateImpostor(impostor);
+      return impostor;
+    },
+    fail,
+  );
 }
 
 /** `texelPixels` of the impostor `bytes` holds, read without decoding its maps, which Node may have no decoder for. */
