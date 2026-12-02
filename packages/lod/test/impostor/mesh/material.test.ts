@@ -383,6 +383,7 @@ it("draws a Lod's coloured impostor level for both eyes of a headset's camera, l
   // A fade between the levels and the instances' colours are the Lod's own varyings.
   const lod = lodOf([{ object: source }, { object: impostor }], [at(0, 0)], { colors: [new Color(1, 0.5, 0)] });
   lod.forceLevel = 1;
+  // a draw that receives shadows passes its world position on too, as the city's impostors do
   lod.traverse((node) => (node.receiveShadow = true));
   const sun = new DirectionalLight(0xffffff, 3);
   sun.position.set(2, 6, 4);
@@ -392,7 +393,8 @@ it("draws a Lod's coloured impostor level for both eyes of a headset's camera, l
     const eye = new PerspectiveCamera(40, 1, 0.1, 50);
     eye.position.set(0, 0, 8);
     eye.updateMatrixWorld();
-    return Object.assign(eye, { viewport: new Vector4(x, 0, 32, 64) });
+    eye.viewport = new Vector4(x, 0, 32, 64);
+    return eye;
   });
   const camera = new ArrayCamera(eyes);
   camera.position.set(0, 0, 8);

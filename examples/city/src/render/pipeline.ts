@@ -57,7 +57,7 @@ export class Pipeline {
       reversedDepthBuffer: true,
       powerPreference: "high-performance",
       trackTimestamp: timing,
-      // the samples of a headset's layer; the canvas's frame target has its own
+      // the samples of a headset's layer, which three takes from here; the canvas's output pass draws with them too
       antialias: true,
     });
     renderer.xr.enabled = true;

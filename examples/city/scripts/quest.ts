@@ -48,7 +48,7 @@ metavr("device", "wake");
 adb("shell", "am broadcast -a com.oculus.vrpowermanager.prox_close");
 adb("shell", "setprop debug.oculus.guardian_pause 1");
 try {
-  const page = await open(`http://localhost:${port}/`);
+  const page = await openTab(`http://localhost:${port}/`);
   try {
     await measure(page);
   } finally {
@@ -88,7 +88,15 @@ async function measure(page: Page): Promise<void> {
     await page.click("#vr", { force: true });
     await until(() => allowImmersive(page), 30_000, "the page to enter VR");
     // the levels the eyes' view wants that the canvas's did not then arrive
-    await new Promise((r) => setTimeout(r, 6000));
+    let quiet = Date.now();
+    await until(
+      async () => {
+        if (await page.evaluate(() => window.city.loading())) quiet = Date.now();
+        return Date.now() - quiet > 1000;
+      },
+      120_000,
+      "the eyes' levels to arrive",
+    );
     adb("logcat", "-c");
     await new Promise((r) => setTimeout(r, seconds * 1000));
     const { fps, gpu } = compositor();
@@ -117,7 +125,7 @@ function compositor(): { fps: number; gpu: number } {
  * animation frames. A tab the VIEW intent or DevTools opens may land in a panel the headset does not show, and the
  * browser restores the tabs of its last run.
  */
-async function open(address: string): Promise<Page> {
+async function openTab(address: string): Promise<Page> {
   adb("shell", `am force-stop ${BROWSER}`);
   adb("shell", `am start -a android.intent.action.VIEW -d ${address} ${BROWSER}`);
   // the browser opens its DevTools socket once it has started

@@ -46,6 +46,9 @@ export function diagnostics(app: App) {
     return frames;
   }
 
+  /** Whether levels are on their way, or near tiles planting, for the view drawn now. */
+  const loading = () => lods.some((lod) => lod.pending) || nearTiles.some((tiles) => !tiles.settled);
+
   /**
    * Stop the live loop, to draw frames one by one. Not while a headset presents: a loop set then replaces three's own
    * frame callback, which gets the session's views, and leaves the headset waiting for every frame.
@@ -63,7 +66,7 @@ export function diagnostics(app: App) {
       await draw(1);
       const failed = lods.find((lod) => lod.error !== undefined);
       if (failed) throw failed.error;
-      if (arrivals !== changed || lods.some((lod) => lod.pending) || nearTiles.some((tiles) => !tiles.settled)) {
+      if (arrivals !== changed || loading()) {
         changed = arrivals;
         quiet = performance.now();
       }
@@ -76,6 +79,7 @@ export function diagnostics(app: App) {
     loadMs: app.loadMs,
     loadStages: app.loadStages,
     keys: tour.keys.map(({ name, time }) => ({ name, time })),
+    loading,
     /** Whether a headset presents the city (see headset.ts). */
     presenting: () => pipeline.renderer.xr.isPresenting,
     /** Ends the headset's session, if one runs. */

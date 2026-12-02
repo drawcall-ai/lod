@@ -1,11 +1,11 @@
 import * as THREE from "three/webgpu";
 
 /**
- * The near plane of the session's depth range: the nearest the camera's comes (see fitCamera in main.ts). It stays fixed
- * while the camera's follows the view, as three hands a change to the session, which applies it a frame late; the
- * reversed float depth buffer keeps depth precise from it to the horizon (see Pipeline).
+ * The nearest the camera's near plane comes, and the near plane of a session's depth range. That stays fixed while the
+ * camera's follows the view, as three hands a change to the session, which applies it a frame late; the reversed float
+ * depth buffer keeps depth precise from it to the horizon (see Pipeline).
  */
-const NEAR = 0.0002;
+export const NEAREST = 0.0002;
 
 /**
  * Immersive VR in a browser whose WebXR renders with WebGPU (XRGPUBinding), as a Meta Quest's does. The headset looks
@@ -40,7 +40,12 @@ export class Headset {
   async enter(ended: () => void): Promise<void> {
     const session = await this.xr.requestSession("immersive-vr", { requiredFeatures: ["webgpu"] });
     session.addEventListener("end", ended);
-    await this.renderer.xr.setSession(session);
+    try {
+      await this.renderer.xr.setSession(session);
+    } catch (error) {
+      await session.end();
+      throw error;
+    }
     // The layer's fixed foveation at its most: the edges of each eye's view, which the lenses blur anyway, shade at a
     // fraction of the rate.
     this.renderer.xr.setFoveation(1);
@@ -60,11 +65,12 @@ export class Headset {
     rig.position.copy(camera.position);
     rig.quaternion.setFromEuler(this.heading);
     rig.updateMatrixWorld();
-    head.near = NEAR;
+    head.near = NEAREST;
     head.far = camera.far;
     renderer.xr.updateCamera(head);
     const stereo = renderer.xr.getCamera();
-    // three builds the projection of both eyes together in WebGL's clip depth, from -1 to 1 (setProjectionFromUnion)
+    // three builds the projection of both eyes together in WebGL's clip depth, from -1 to 1, for a finite far plane as
+    // the camera's (setProjectionFromUnion)
     stereo.projectionMatrix.premultiply(WEBGL_TO_WEBGPU);
     for (const eye of [stereo, ...stereo.cameras]) reverseDepth(eye);
     stereo.matrixWorld.decompose(camera.position, camera.quaternion, camera.scale);
@@ -81,9 +87,9 @@ const WEBGL_TO_WEBGPU = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.
 const REVERSE = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 1, 0, 0, 0, 1);
 
 /**
- * Turns `camera`'s projection, in WebGPU's clip depth, to the renderer's reversed depth, which three applies to every
- * camera but the XR ones. Its flag, three's own field with only a getter, has three sort opaque draws by the reversed
- * depth and the Lods cull with it.
+ * Turns `camera`'s projection, in WebGPU's clip depth, to the renderer's reversed depth, which three r186 applies to
+ * every camera but the XR ones. Its flag has three sort opaque draws by the reversed depth and the Lods cull with it;
+ * it is three r186's private `_reversedDepth`, as `reversedDepth` has only a getter.
  */
 function reverseDepth(camera: THREE.PerspectiveCamera): void {
   camera.projectionMatrix.premultiply(REVERSE);

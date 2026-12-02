@@ -21,7 +21,7 @@ import { Sun } from "./render/sun/index.ts";
 import { loadSky } from "./render/sky.ts";
 import { diagnostics } from "./diagnostics.ts";
 import { Ui } from "./ui.ts";
-import { Headset } from "./headset.ts";
+import { Headset, NEAREST } from "./headset.ts";
 import { Corn } from "./world/corn/index.ts";
 import { groundCover } from "./world/ground-cover.ts";
 import { water } from "./world/creek.ts";
@@ -179,7 +179,7 @@ resize();
 
 let focus = tour.pose(playback.time, camera);
 function fitCamera(value: number): void {
-  camera.near = THREE.MathUtils.clamp(value * 0.02, 0.0002, 2);
+  camera.near = THREE.MathUtils.clamp(value * 0.02, NEAREST, 2);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
 }
