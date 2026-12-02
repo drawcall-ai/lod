@@ -24,6 +24,7 @@ import {
   sqrt,
   step,
   texture,
+  Var,
   vec4,
 } from "three/tsl";
 import { dither, keepsPixel } from "../../levels/fade.js";
@@ -91,17 +92,19 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // The bake frame is orthonormal, so every view has the same ray length. Keep the
   // intersection in units of the original ray for both perspective and orthographic depth.
   const rayLength = length(a.ray.xyz).toVar();
-  const plane = (origin: Node<"vec4">, ray: Node<"vec4">) => {
+  // Where the ray meets a view's frame: its atlas cell, the uv there and per unit of depth, and the distance along the ray.
+  const plane = ({ origin, ray, frame }: View) => {
     const along = min(ray.z, rayLength.mul(-1e-3)).toVar();
     const t = origin.z.negate().div(along).toVar();
     const uv = origin.xy.add(ray.xy.mul(t)).div(halfSize.mul(2)).add(0.5).toVar();
     const slope = ray.xy.div(along.mul(halfSize.mul(2)));
-    return { uv, slope, t, along };
+    return { frame, uv, slope, t, along };
   };
+  type Plane = ReturnType<typeof plane>;
   /** One value per frame, in the order of the views. */
   type Each<T> = [T, T, T];
   const each = <T>(of: (view: View, i: 0 | 1 | 2) => T): Each<T> => [of(a, 0), of(b, 1), of(c, 2)];
-  const planes = each((view) => plane(view.origin, view.ray));
+  const planes = each(plane);
   const [first] = planes;
 
   // All maps use the same isotropic mip from the flat projection. Parallax shifts UVs
@@ -121,34 +124,14 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // Of three values, one per frame, the first where `firstWins`, else the second where `secondWins`, else the third.
   const choose = <T extends "float" | "vec2" | "vec4">(firstWins: Node<"bool">, secondWins: Node<"bool">, [x, y, z]: Each<Node<T>>) =>
     select(firstWins, x, select(secondWins, y, z));
-  // The atlas cell and plane of the frame `choose` gives.
-  const frameOf = (firstWins: Node<"bool">, secondWins: Node<"bool">) => ({
-    frame: choose(
-      firstWins,
-      secondWins,
-      each((view) => view.frame),
-    ).toVar(),
-    uv: choose(
-      firstWins,
-      secondWins,
-      each((_, i) => planes[i].uv),
-    ).toVar(),
-    slope: choose(
-      firstWins,
-      secondWins,
-      each((_, i) => planes[i].slope),
-    ).toVar(),
-    t: choose(
-      firstWins,
-      secondWins,
-      each((_, i) => planes[i].t),
-    ).toVar(),
-    along: choose(
-      firstWins,
-      secondWins,
-      each((_, i) => planes[i].along),
-    ).toVar(),
-  });
+  // The plane of the frame `choose` gives.
+  const planeOf = (firstWins: Node<"bool">, secondWins: Node<"bool">) => {
+    const field = <T extends "float" | "vec2">(of: (plane: Plane) => Node<T>) => {
+      const values = each((_, i) => of(planes[i]));
+      return Var<T, Node<T>>(choose(firstWins, secondWins, values));
+    };
+    return { frame: field((p) => p.frame), uv: field((p) => p.uv), slope: field((p) => p.slope), t: field((p) => p.t), along: field((p) => p.along) };
+  };
 
   // The frame nearest the view direction. The parallax walk runs in it, its texels seed the
   // random pick below, and shadow maps take their depth from it.
@@ -158,7 +141,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // With parallax, the distance along the view ray to where it meets the strongest
   // frame's surface, found by its depth walk.
   const walk = () => {
-    const strongest = frameOf(aStrongest, bStrongest);
+    const strongest = planeOf(aStrongest, bStrongest);
     let uv: Node<"vec2"> = strongest.uv;
     let offset: Node<"float"> = float(0);
     for (let k = 0; k < pass.parallax; k++) {
@@ -207,7 +190,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   // take the picked frame's, whose texel lighting reads anyway, rather than read another.
   const run = () => {
     if (walked) return walked;
-    const { t, along } = pass.lit ? frameOf(inFirst, inSecond) : frameOf(aStrongest, bStrongest);
+    const { t, along } = pass.lit ? planeOf(inFirst, inSecond) : planeOf(aStrongest, bStrongest);
     const texel = pass.lit ? sample() : read(maps.normalDepth, strongestAt);
     return t.add(texel.a.sub(0.5).mul(radius.mul(2)).div(along));
   };

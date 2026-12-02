@@ -22,7 +22,10 @@ export interface ImpostorMeshOptions {
   alphaTest?: number;
   /** Camera depth for covered samples. Defaults to the reconstructed surface. Shadow maps use the reconstructed surface in either mode. */
   depth?: "reconstructed" | "card";
-  /** depth-parallax refinements (0 = off); default 2 */
+  /**
+   * Steps of the depth-parallax walk, each one normal-depth read in the frame nearest the
+   * view direction; the other frames read the point it reaches. 0 = off. Default 2.
+   */
   parallax?: number;
   /**
    * Mip bias for atlas reads. Negative keeps thin features crisp at a distance; the

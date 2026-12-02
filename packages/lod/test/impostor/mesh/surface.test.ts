@@ -81,7 +81,8 @@ it.each([0, 2])(
     camera.position.z = 6;
     try {
       const { fragmentShader } = await renderer.debug.getShaderAsync(scene, camera, mesh);
-      // three base reads, one normal-depth and one orm read, and the parallax walk's normal-depth reads
+      // Three base reads, one normal-depth and one orm read, and the parallax walk's normal-depth reads.
+      // This counts every texture read of the fragment shader: the scene must have no other textured inputs.
       expect(must(fragmentShader).match(/textureSampleLevel\s*\(/g)).toHaveLength(5 + parallax);
     } finally {
       mesh.dispose();
