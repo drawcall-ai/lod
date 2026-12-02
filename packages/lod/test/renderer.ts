@@ -1,4 +1,4 @@
-import { RenderTarget, Scene, WebGPURenderer, type Camera, type Object3D } from "three/webgpu";
+import { LinearSRGBColorSpace, RenderTarget, Scene, WebGPURenderer, type Camera, type Object3D } from "three/webgpu";
 import { vi } from "vitest";
 import type { Lod } from "../src/lod.js";
 import { createBakeRenderer, readBytes } from "../src/bake.js";
@@ -43,6 +43,21 @@ export async function render(scene: Scene, camera: Camera, size = 64): Promise<U
   const pixels = await readBytes(renderer, target, 0);
   target.dispose();
   return pixels;
+}
+
+/** `scene` from `camera` into a `size` px square output target, through no output pass: no render target is set. */
+export function drawOutput(scene: Scene, camera: Camera, size: number): void {
+  const target = new RenderTarget(size, size);
+  const colorSpace = renderer.outputColorSpace;
+  renderer.setOutputRenderTarget(target);
+  renderer.outputColorSpace = LinearSRGBColorSpace;
+  try {
+    renderer.render(scene, camera);
+  } finally {
+    renderer.outputColorSpace = colorSpace;
+    renderer.setOutputRenderTarget(null);
+    target.dispose();
+  }
 }
 
 /** Render the scene holding this lod each frame until the lod reports the actual installation. */

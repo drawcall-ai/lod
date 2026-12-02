@@ -1,4 +1,4 @@
-import type { Object3D, Renderer } from "three/webgpu";
+import type { Object3D, Renderer, RenderTarget } from "three/webgpu";
 import { isScene, isShadowPass } from "../three.js";
 
 // What a Lod learns of the renderer drawing it, and when. three r186 shows much of it through no public API: each
@@ -21,6 +21,12 @@ export function callDepth(renderer: Renderer): number {
  * shows.
  */
 export const busy = (renderer: Renderer): boolean => callDepth(renderer) >= 0 || Reflect.get(renderer, "_compilationPromises") != null;
+
+/**
+ * The target `renderer` draws into now: its render target, else its output target, as a headset's layer is while a
+ * WebXR session presents; null for the canvas.
+ */
+export const drawnTarget = (renderer: Renderer): RenderTarget | null => renderer.getRenderTarget() ?? renderer.getOutputRenderTarget();
 
 /**
  * Throws unless `renderer` can draw a Lod, `who`: three's WebGPU backend, whose device has indirect-first-instance, as

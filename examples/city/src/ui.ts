@@ -49,9 +49,14 @@ export class Ui {
     this.bar.style.width = `${Math.round(done * 100)}%`;
   }
 
-  ready(): void {
+  /** Shows the controls, with a button that calls `enterVr` where there is a headset. */
+  ready(enterVr: (() => Promise<void>) | null): void {
     this.loading.hidden = true;
     this.controls.hidden = false;
+    if (!enterVr) return;
+    const vr = element("#vr", HTMLButtonElement);
+    vr.hidden = false;
+    vr.addEventListener("click", () => void enterVr());
   }
 
   /** Shows where the tour is, unless the user is dragging the slider. */

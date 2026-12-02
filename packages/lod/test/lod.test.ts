@@ -22,6 +22,7 @@ import {
   RGBAFormat,
   WebGPURenderer,
   type BufferAttribute,
+  type Camera,
   type Object3D,
 } from "three/webgpu";
 import { Fn, float, instanceIndex, mat4, storage, uniform } from "three/tsl";
@@ -33,7 +34,7 @@ import { Wind } from "../src/wind/index.js";
 import { opaqueSort } from "../src/index.js";
 import { ImpostorMesh } from "../src/impostor/mesh/index.js";
 import type { Impostor } from "../src/impostor/impostor.js";
-import { GPU_TIMEOUT, eventually, render, renderer, nextLevel, renderLod } from "./renderer.js";
+import { GPU_TIMEOUT, drawOutput, eventually, render, renderer, nextLevel, renderLod } from "./renderer.js";
 import { drawnSlots, lodOf } from "./instances.js";
 import { must } from "./must.js";
 import { box } from "./box.js";
@@ -82,7 +83,12 @@ function sunlit(objects: Object3D[], { z = 0, height, texels, extent }: { z?: nu
 }
 
 describe("Lod", { timeout: GPU_TIMEOUT }, () => {
-  it("chooses its levels at the height of the target it draws into, in the render that draws it", async () => {
+  it.each([
+    { into: "a render target", draw: (scene: Scene, camera: Camera) => render(scene, camera, SIZE * 4) },
+    // as a headset's layer is: three draws into the output target with no render target set, and with a linear output
+    // through no output pass, whose target would stand in for it
+    { into: "the output target", draw: (scene: Scene, camera: Camera) => drawOutput(scene, camera, SIZE * 4) },
+  ])("chooses its levels at the height of $into it draws into, in the render that draws it", async ({ draw }) => {
     const lod = lodOf([{ object: box("source") }, { object: new Group() }], onAxis([distanceAt(5)]));
     must(lod.levels[1]).maxPixels = 10;
     const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
@@ -90,7 +96,7 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
       // 5 px tall: the empty level, which draws nothing; 20 px on a target four times as tall: the source.
       await renderSorted(lod, camera);
       expect(await distances(lod, camera)).toEqual([[]]);
-      await render(new Scene().add(lod), camera, SIZE * 4);
+      await draw(new Scene().add(lod), camera);
       expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(5))]]);
     } finally {
       lod.dispose();

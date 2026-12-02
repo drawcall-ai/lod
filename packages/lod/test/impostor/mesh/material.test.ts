@@ -1,5 +1,6 @@
 import {
   AmbientLight,
+  ArrayCamera,
   Box3,
   BoxGeometry,
   Color,
@@ -13,6 +14,7 @@ import {
   PlaneGeometry,
   Scene,
   StorageBufferAttribute,
+  Vector4,
   type Camera,
   type Material,
 } from "three/webgpu";
@@ -368,6 +370,59 @@ it.each([false, true])("draws an impostor lit by a shadow-casting directional li
     expect(pixels[(32 * 64 + 32) * 4 + 3]).toBeGreaterThan(200);
   } finally {
     renderer.shadowMap.enabled = false;
+    impostor.dispose();
+    sun.dispose();
+    source.geometry.dispose();
+    source.material.dispose();
+  }
+});
+
+it("draws a Lod's coloured impostor level for both eyes of a headset's camera, leaving the app a varying", { timeout: GPU_TIMEOUT }, async () => {
+  const source = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
+  const impostor = new ImpostorMesh(await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 16 }));
+  // A fade between the levels, and the instances' colours through three's instanceColor varying.
+  const lod = lodOf([{ object: source }, { object: impostor }], [at(0, 0)], { colors: [new Color(1, 0.5, 0)] });
+  lod.forceLevel = 1;
+  // a draw that receives shadows passes its world position on too
+  lod.traverse((node) => (node.receiveShadow = true));
+  const sun = new DirectionalLight(0xffffff, 3);
+  sun.position.set(2, 6, 4);
+  sun.castShadow = true;
+  // three draws an ArrayCamera's eyes into their viewports, as it draws a headset's.
+  const eyes = [0, 32].map((x) => {
+    const eye = new PerspectiveCamera(40, 1, 0.1, 50);
+    eye.position.set(0, 0, 8);
+    eye.updateMatrixWorld();
+    eye.viewport = new Vector4(x, 0, 32, 64);
+    return eye;
+  });
+  const camera = new ArrayCamera(eyes);
+  camera.position.set(0, 0, 8);
+  camera.updateMatrixWorld();
+  camera.projectionMatrix.copy(must(eyes[0]).projectionMatrix);
+  const scene = new Scene().add(lod, sun, new AmbientLight(0xffffff, 0.5));
+  renderer.shadowMap.enabled = true;
+  const errors = vi.spyOn(console, "error");
+  try {
+    // The first render tells the Lod its renderer, and draws nothing of it.
+    await render(scene, camera);
+    const pixels = await render(scene, camera);
+    // At most 15 of the 16 varyings a vertex stage passes on every WebGPU device: one stays the app's, for its fog or shading.
+    const { vertexShader } = await renderer.debug.getShaderAsync(scene, camera, must(drawnMeshes(lod).find((mesh) => mesh instanceof ImpostorMesh)));
+    const varyings = must(must(vertexShader).match(/struct VaryingsStruct[^}]*/)?.[0]).match(/@location/g) ?? [];
+    expect(varyings.length).toBeLessThanOrEqual(15);
+    expect(errors).not.toHaveBeenCalled();
+    // The middle of each eye's half, where the white box stands: its colour applied once, green half as bright as red.
+    for (const x of [16, 48]) {
+      const [r = 0, g = 0, b = 0, a = 0] = pixels.slice((32 * 64 + x) * 4, (32 * 64 + x) * 4 + 4);
+      expect(a).toBeGreaterThan(200);
+      expect(b).toBeLessThan(10);
+      expect(g / r).toBeCloseTo(0.5, 1);
+    }
+  } finally {
+    vi.restoreAllMocks();
+    renderer.shadowMap.enabled = false;
+    lod.dispose();
     impostor.dispose();
     sun.dispose();
     source.geometry.dispose();

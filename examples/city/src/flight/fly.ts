@@ -9,6 +9,8 @@ export class Fly {
   /** Set when the user steered; the app hands the camera over from the tour. */
   touched = false;
   private readonly keys = new Set<string>();
+  /** Where it flies, kept apart from the camera, which a headset moves with the wearer's head. */
+  private readonly position = new THREE.Vector3();
   private yaw = 0;
   private pitch = 0;
   private pace = 1;
@@ -40,6 +42,7 @@ export class Fly {
   /** Start from wherever the camera is now. */
   private take(): void {
     if (this.touched) return;
+    this.position.copy(this.camera.position);
     const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, "YXZ");
     this.yaw = e.y;
     this.pitch = e.x;
@@ -55,25 +58,27 @@ export class Fly {
    * height above ground, less when the pace is slowed to look at something small.
    */
   update(dt: number): number {
-    const { camera, keys } = this;
+    const { camera, keys, position } = this;
     camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
-    const height = Math.max(this.clearance(camera.position), 0.002);
+    camera.position.copy(position);
+    const height = Math.max(this.clearance(position), 0.002);
     const move = new THREE.Vector3(
       (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0),
       (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0),
       (keys.has("KeyS") ? 1 : 0) - (keys.has("KeyW") ? 1 : 0),
     );
-    const focus = () => Math.max(this.clearance(camera.position) * Math.min(this.pace, 1), 0.002);
+    const focus = () => Math.max(this.clearance(position) * Math.min(this.pace, 1), 0.002);
     if (move.lengthSq() === 0) return focus();
     const speed = height * this.pace * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 3 : 0.8);
     const up = move.y;
     move.y = 0;
     move.applyQuaternion(camera.quaternion);
-    camera.position.addScaledVector(move, speed * dt);
-    camera.position.y += up * speed * dt;
+    position.addScaledVector(move, speed * dt);
+    position.y += up * speed * dt;
     // never below the ground
-    const below = this.clearance(camera.position);
-    if (below < 0.002) camera.position.y += 0.002 - below;
+    const below = this.clearance(position);
+    if (below < 0.002) position.y += 0.002 - below;
+    camera.position.copy(position);
     return focus();
   }
 }

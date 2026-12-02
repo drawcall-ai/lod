@@ -177,8 +177,8 @@ function plain(template: Mesh, placement: Matrix4, group: number, instances: Dra
   geometry.index = moved.index;
   for (const [name, attribute] of Object.entries(moved.attributes)) geometry.setAttribute(name, attribute);
   geometry.morphAttributes = moved.morphAttributes;
-  // three's NodeMaterial multiplies a draw's colour by the varying vInstanceColor wherever its object has an
-  // instanceColor; placeInstances (see fade.ts) writes it.
+  // three's NodeMaterial multiplies a draw's colour by its varying instanceColor wherever its object has an
+  // instanceColor attribute; placeInstances (see fade.ts) writes it.
   return Object.assign(new Mesh(geometry, groupMaterial(template, group)), { instanceColor: instances.colors });
 }
 
