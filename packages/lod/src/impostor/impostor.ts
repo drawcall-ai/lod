@@ -55,8 +55,8 @@ export interface Impostor {
   specular?: [number, number, number, number];
   /**
    * One per entry in `maps`. An ImpostorMesh's textures share these texels and images, so they stay in memory while the
-   * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images are closed
-   * once a Lod encodes them (see `decodeImpostorAsync`).
+   * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images make one
+   * ImpostorMesh and are closed once a Lod encodes them (see `decodeImpostorAsync`).
    */
   layers: ImpostorLayer[];
 }

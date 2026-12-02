@@ -60,7 +60,7 @@ const sphere = new Sphere();
  * Lighting, fog, shadows and colour go through three's MeshStandardNodeMaterial; a clone
  * shares its material, and with it its textures and its shader. Clone one mesh rather
  * than make another of the same impostor, which uploads the impostor's textures again; a
- * decoded impostor, once a Lod has drawn it, draws again only as such a clone.
+ * decoded impostor makes only one mesh, so draw its copies as clones.
  *
  * It draws nothing of an instance into a directional light's shadow map whose texels are
  * wider than the instance. Like an InstancedMesh, it is culled by `boundingSphere`,
