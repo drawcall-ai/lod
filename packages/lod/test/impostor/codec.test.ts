@@ -70,16 +70,18 @@ describe("impostor codec", () => {
       return image;
     };
     const expected = await draw(new ImpostorMesh(baked));
-    const images = await draw(new ImpostorMesh(await decodeImpostorAsync(file)));
+    const asImages = await draw(new ImpostorMesh(await decodeImpostorAsync(file)));
     const decoded = await decodeImpostorAsync(file);
     const mesh = new ImpostorMesh(decoded);
+    // Encoding one map closes its images, so a second material of them fails rather than race it.
+    expect(() => new ImpostorMesh(decoded)).toThrow(/another map holds these decoded images/);
     await encodeMaps(mesh, renderer);
     expect(mesh.material.textures.every((texture) => texture instanceof CompressedTexture)).toBe(true);
     // A Lod draws its instances with the encoded mesh's material; the images it encoded from are spent.
     mesh.clone().dispose();
     expect(() => new ImpostorMesh(decoded)).toThrow(/must be an open/);
-    const blocks = await draw(mesh);
-    for (const image of [images, blocks]) {
+    const asBlocks = await draw(mesh);
+    for (const image of [asImages, asBlocks]) {
       let sum = 0;
       let covered = 0;
       for (let i = 0; i < image.length; i += 4) {

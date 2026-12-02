@@ -4,8 +4,8 @@ import { textureSlots } from "../textures.js";
 import { deviceOf, encodeTexture } from "./encode.js";
 import { formatOf, threeFormat } from "./index.js";
 
-// The maps of a decoded level, a mesh's or an impostor's: images until a renderer draws them, then GPU blocks encoded on
-// its device, a quarter of the memory of their RGBA8 texels.
+// The maps of a decoded level, a mesh's or an impostor's: images until a Lod draws them, then GPU blocks encoded on its
+// renderer's device, a quarter of the memory of their RGBA8 texels.
 
 /**
  * Each decoded map, and the blocks made of one, with the renderer that encodes it and its blocks: the blocks drop their
@@ -13,10 +13,17 @@ import { formatOf, threeFormat } from "./index.js";
  */
 const swaps = new WeakMap<Texture, { renderer?: Renderer; blocks?: Promise<Texture> }>();
 
-/** A map of `mips`, a decoded mip chain, each half its predecessor's size, that `encodeMaps` replaces with blocks. */
+/** The decoded images each map holds: encoding one map closes them, so no other map may hold them. */
+const owned = new WeakSet<ImageBitmap>();
+
+/**
+ * A map of `mips`, a decoded mip chain, each half its predecessor's size, that `encodeMaps` replaces with blocks. Images
+ * another map holds fail: share that map, as clones of its mesh do.
+ */
 export function decodedMap(mips: readonly ImageBitmap[]): Texture {
   const [base] = mips;
   if (!base) throw new Error("@drawcall/lod: a decoded map has no mips");
+  if (mips.some((mip) => owned.has(mip))) throw new Error("@drawcall/lod: another map holds these decoded images; draw clones of its mesh");
   mips.forEach((mip, m) => {
     if (mip.width !== Math.max(1, base.width >> m) || mip.height !== Math.max(1, base.height >> m))
       throw new Error(`@drawcall/lod: mip ${m} of a decoded map is not half the size of the mip before it`);
@@ -27,6 +34,7 @@ export function decodedMap(mips: readonly ImageBitmap[]): Texture {
   map.generateMipmaps = false;
   map.flipY = false;
   map.needsUpdate = true;
+  for (const mip of mips) owned.add(mip);
   swaps.set(map, {});
   return map;
 }
@@ -54,9 +62,6 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   const images = mips.map((image) => (image instanceof ImageBitmap ? image : fail(map)));
   const [base] = images;
   if (!base) return fail(map);
-  // A closed image has no size: another map of the same images, not a clone sharing this one, was encoded first.
-  if (base.width === 0)
-    throw new Error(`@drawcall/lod: the decoded map "${map.name}" was encoded through another texture of its images; draw clones of one mesh`);
   const { width, height } = base;
   if (width % 4 || height % 4) return map;
   const device = deviceOf(renderer);

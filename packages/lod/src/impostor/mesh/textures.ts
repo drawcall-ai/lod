@@ -1,13 +1,14 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, SRGBColorSpace, type Texture } from "three/webgpu";
 import { decodedMap } from "../../blocks/swap.js";
+import { at } from "../../at.js";
 import { isTexels, type Impostor, type ImpostorLayer } from "../impostor.js";
 
 /** `impostor`'s atlases as textures, one per map: an ImpostorMaterial's, freed with it. */
 export function impostorTextures(impostor: Impostor): Texture[] {
   return impostor.layers.map((layer, i) => {
     const texture = layerTexture(layer, impostor.size);
-    const map = impostor.maps[i];
-    texture.name = map ?? "";
+    const map = at(impostor.maps, i);
+    texture.name = map;
     texture.colorSpace = map === "base" || map === "emissive" ? SRGBColorSpace : NoColorSpace;
     texture.minFilter = LinearMipmapLinearFilter;
     texture.magFilter = LinearFilter;
