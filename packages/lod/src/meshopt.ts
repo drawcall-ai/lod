@@ -9,9 +9,9 @@ import { inNode } from "./node-process.js";
 let workers = false;
 
 /**
- * three's meshopt decoder, which decodes in two workers from the first use on: sources' glTF buffers and mesh caches.
- * In Node it decodes on the calling thread: three never ends the workers, which would keep Node running.
- * Process-wide, as three's own decoder is.
+ * three's meshopt decoder, process-wide as three's own is, which decodes in two workers from the first use on:
+ * sources' glTF buffers and mesh caches. In Node it decodes on the calling thread, as its workers would never end and
+ * would keep Node running.
  */
 export function meshoptDecoder(): typeof MeshoptDecoder {
   if (!workers && !inNode && MeshoptDecoder.supported && typeof Worker !== "undefined") {

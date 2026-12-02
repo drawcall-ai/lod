@@ -5,6 +5,7 @@ import { Loader, LoadingManager, WebGPURenderer, type Object3D } from "three/web
 import { publicFile, publicURL, type Input } from "@drawcall/cache";
 import { createBakeRenderer, setUpBakeRenderer } from "../bake.js";
 import { adapterFormat, formatOf, type BlockFormat } from "../blocks/index.js";
+import { deviceOf } from "../blocks/encode.js";
 import type { LodLevel } from "../levels/index.js";
 import { CachedLodLoader as BrowserCachedLodLoader, type CachedLodLoaderOptions } from "./index.js";
 import { normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
@@ -114,8 +115,8 @@ class SessionLoader extends BrowserCachedLodLoader {
   }
 
   protected override newBakeRenderer(): Promise<WebGPURenderer> {
-    // A process with a document, such as a glts host's, has WebGPU of its own: bake on a canvas of that document, as a
-    // .glts script does. A second WebGPU runtime beside the host's would take over globals the host's images upload with.
+    // A process with a document has WebGPU of its own (see `installPage`): bake on a canvas of that document, as a .glts
+    // script does.
     if (typeof document !== "undefined") return createBakeRenderer();
     return bakeRenderer();
   }
@@ -126,7 +127,7 @@ class SessionLoader extends BrowserCachedLodLoader {
   }
 
   protected override async adapterFormat(): Promise<BlockFormat> {
-    // As for bakes: a glts host's document has WebGPU of its own; else the adapter @drawcall/webgpu draws on.
+    // As for bakes: a process with a document has WebGPU of its own; else the adapter @drawcall/webgpu draws on.
     if (typeof document !== "undefined") return adapterFormat();
     const { requestAdapter } = await webgpu();
     const adapter = await requestAdapter({ powerPreference: "high-performance" });
@@ -148,12 +149,11 @@ let warnedFallback = false;
  */
 function warnOnFallback(renderer: WebGPURenderer): void {
   if (warnedFallback) return;
-  // Three's backend types leave out its device.
-  const device: unknown = Reflect.get(renderer.backend, "device");
-  if (!(device instanceof GPUDevice) || !device.adapterInfo.isFallbackAdapter) return;
+  const { adapterInfo } = deviceOf(renderer);
+  if (!adapterInfo.isFallbackAdapter) return;
   warnedFallback = true;
   console.warn(
-    `CachedLodLoader: baking on the CPU (${device.adapterInfo.description}): WebGPU found no GPU. Install the GPU's Vulkan driver, or point the Vulkan loader at it (VK_ADD_DRIVER_FILES), for bakes on the GPU.`,
+    `CachedLodLoader: baking on the CPU (${adapterInfo.description}): WebGPU found no GPU. Install the GPU's Vulkan driver, or point the Vulkan loader at it (VK_ADD_DRIVER_FILES), for bakes on the GPU.`,
   );
 }
 
@@ -220,10 +220,10 @@ async function installPage(): Promise<void> {
 }
 
 let users = 0;
-/** What the sessions running share: the canvas and renderer their first bake makes. */
-let current: Install | undefined;
+/** The bakes of the sessions running, whose first bake makes their canvas and renderer. */
+let bakes: Bakes | undefined;
 
-interface Install {
+interface Bakes {
   /** The canvas bakes draw on in a process without a document. */
   canvas?: Canvas;
   /**
@@ -235,12 +235,12 @@ interface Install {
 
 /** The bake renderer of the sessions running. */
 function bakeRenderer(): Promise<WebGPURenderer> {
-  const install = current;
-  if (!install) throw new Error("CachedLodLoader: baking outside loadAsync");
-  return (install.renderer ??= (async () => {
+  const running = bakes;
+  if (!running) throw new Error("CachedLodLoader: baking outside loadAsync");
+  return (running.renderer ??= (async () => {
     const { createCanvas } = await webgpu();
     const canvas = await createCanvas(1, 1);
-    install.canvas = canvas;
+    running.canvas = canvas;
     // Three's DOM canvas types exclude native canvases; its constructor checks the actual API.
     const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas, antialias: false, powerPreference: "high-performance" }]);
     if (!(renderer instanceof WebGPURenderer)) throw new Error("CachedLodLoader: three did not make a WebGPURenderer");
@@ -253,15 +253,15 @@ function bakeRenderer(): Promise<WebGPURenderer> {
 /** Run `run` in a session: sessions running together share one canvas and bake renderer, disposed once the last ends. */
 async function session<T>(run: () => Promise<T>): Promise<T> {
   users++;
-  const install = (current ??= {});
+  const running = (bakes ??= {});
   try {
     return await run();
   } finally {
     if (--users === 0) {
-      current = undefined;
+      bakes = undefined;
       // A renderer that failed to make failed the bake that made it.
-      (await install.renderer?.catch(() => undefined))?.dispose();
-      await install.canvas?.dispose();
+      (await running.renderer?.catch(() => undefined))?.dispose();
+      await running.canvas?.dispose();
     }
   }
 }

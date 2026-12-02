@@ -3,7 +3,7 @@ import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-// The package as Node runs it: built, as the cache plugin loads it.
+// The built package, as the cache plugin loads it.
 import { CachedLodLoader, type LodRequest } from "../../dist/node.js";
 import { LoadingManager } from "three/webgpu";
 
