@@ -41,8 +41,8 @@ export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> 
  *
  * Loads asset URLs through manager handlers, else with a GLTFLoader of its own, which decodes meshopt only: register
  * a GLTFLoader configured with Draco or KTX2 decoders for models compressed with them, and a GLTSLoader for .glts
- * sources. Impostor and interior bakes draw with a renderer of the loader's own, made at its first bake and freed by
- * `dispose`, which runs once what the last of the ladders it describes loaded is freed (see `loadAsync`).
+ * sources. Impostor and interior bakes draw with a renderer of the loader's own, made at its first bake and freed
+ * once what the last of the ladders it describes loaded is freed (see `loadAsync`).
  */
 export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private gltf: GLTFLoader | undefined;
@@ -80,7 +80,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    *
    * What the levels load is freed when the last Lod holding them is disposed (see `LodLevel.hold`), which spends them:
    * a Lod made from them later throws, so call loadAsync again. Levels no Lod ever holds are never freed: they are
-   * yours until a Lod holds them. Once every ladder it described is freed, the loader is disposed.
+   * yours until a Lod holds them. Once every ladder it described is freed, the loader frees its bake renderer and the
+   * loaders it made, and stays usable: a later load or bake makes new ones.
    */
   override async loadAsync(request: LodRequest): Promise<LodLevel[]> {
     const ladder = normalize(request, this.path, (url) => this.publicPath(this.manager.resolveURL(url)));

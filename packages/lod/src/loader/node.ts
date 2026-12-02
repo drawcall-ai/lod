@@ -132,7 +132,7 @@ class SessionLoader extends BrowserCachedLodLoader {
     return super.adapterFormat();
   }
 
-  /** A level whose maps are WebP decodes them with createImageBitmap. */
+  /** Decoding a stored level may need createImageBitmap (WebP maps). */
   protected override async decode(...level: Parameters<typeof decodeLevel>): Promise<Object3D> {
     await installPage();
     return super.decode(...level);
@@ -223,48 +223,43 @@ async function installPage(): Promise<void> {
 }
 
 let users = 0;
-/** What the bakes of the sessions running draw with: a canvas and renderer, made at their first bake. */
-let baker: Baker | undefined;
-
-interface Baker {
-  /** The canvas bakes draw on in a process without a document. */
-  canvas?: Canvas;
-  /**
-   * The renderer every bake of the sessions draws with, on the canvas: one device whose pipelines every bake shares,
-   * its bakes one at a time (see `inTurn`).
-   */
-  renderer?: Promise<WebGPURenderer>;
-}
+/**
+ * What the bakes of the sessions running draw with, made at their first bake: one canvas and renderer, whose device and
+ * pipelines every bake shares, its bakes one at a time (see `inTurn`).
+ */
+let baker: Promise<{ renderer: WebGPURenderer; canvas: Canvas }> | undefined;
 
 /** The bake renderer of the sessions running. */
-function bakeRenderer(): Promise<WebGPURenderer> {
-  const running = baker;
-  if (!running) throw new Error("CachedLodLoader: baking outside loadAsync");
-  return (running.renderer ??= (async () => {
-    const { createCanvas } = await webgpu();
-    const canvas = await createCanvas(1, 1);
-    running.canvas = canvas;
-    // Three's DOM canvas types exclude native canvases; its constructor checks the actual API.
-    const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas, antialias: false, powerPreference: "high-performance" }]);
-    if (!(renderer instanceof WebGPURenderer)) throw new Error("CachedLodLoader: three did not make a WebGPURenderer");
-    await setUpBakeRenderer(renderer);
-    warnOnFallback(renderer);
-    return renderer;
-  })());
+async function bakeRenderer(): Promise<WebGPURenderer> {
+  if (users === 0) throw new Error("CachedLodLoader: baking outside loadAsync");
+  baker ??= makeBaker();
+  return (await baker).renderer;
+}
+
+async function makeBaker(): Promise<{ renderer: WebGPURenderer; canvas: Canvas }> {
+  const { createCanvas } = await webgpu();
+  const canvas = await createCanvas(1, 1);
+  // Three's DOM canvas types exclude native canvases; its constructor checks the actual API.
+  const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas, antialias: false, powerPreference: "high-performance" }]);
+  if (!(renderer instanceof WebGPURenderer)) throw new Error("CachedLodLoader: three did not make a WebGPURenderer");
+  await setUpBakeRenderer(renderer);
+  warnOnFallback(renderer);
+  return { renderer, canvas };
 }
 
 /** Run `run` in a session: sessions running together share one canvas and bake renderer, disposed once the last ends. */
 async function session<T>(run: () => Promise<T>): Promise<T> {
   users++;
-  const running = (baker ??= {});
   try {
     return await run();
   } finally {
     if (--users === 0) {
+      const running = baker;
       baker = undefined;
-      // A renderer that failed to make failed the bake that made it.
-      (await running.renderer?.catch(() => undefined))?.dispose();
-      await running.canvas?.dispose();
+      // A baker that failed to make failed the bake that made it.
+      const made = await running?.catch(() => undefined);
+      made?.renderer.dispose();
+      await made?.canvas.dispose();
     }
   }
 }

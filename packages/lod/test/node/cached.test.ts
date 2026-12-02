@@ -103,7 +103,7 @@ it("stores a load under its served path when the process has a document, as a he
   expect(await saved()).toEqual(entries);
 });
 
-it("builds the levels of a binary glTF source, its texture decoded, which a fresh process that built nothing loads", { timeout: 120_000 }, async () => {
+it("builds a binary glTF's levels, which a fresh process decodes, installing page APIs only to decode", { timeout: 120_000 }, async () => {
   const request: LodRequest = {
     url: "/quad.glb",
     levels: [
