@@ -1,10 +1,10 @@
 import { AmbientLight, CompressedTexture, DirectionalLight, IcosahedronGeometry, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from "three/webgpu";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { encodeMaps } from "../../src/blocks/swap.js";
 import { bakeImpostor } from "../../src/impostor/bake/index.js";
-import { pack } from "../../src/codec/container.js";
-import { decodeImpostorAsync, encodeImpostorAsync } from "../../src/impostor/codec.js";
-import type { Impostor, ImpostorMap } from "../../src/impostor/impostor.js";
+import { pack, unpack } from "../../src/codec/container.js";
+import { decodeImpostorAsync, encodeImpostorAsync, storedTexelPixels } from "../../src/impostor/codec.js";
+import { texelPixels, type Impostor, type ImpostorMap } from "../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer } from "../renderer.js";
 
@@ -44,6 +44,18 @@ describe("impostor codec", () => {
     await expect(encodeImpostorAsync(decoded)).rejects.toThrow(/encode a baked impostor/);
   });
 
+  it("reads the texel size without decoding the maps, as Node does without createImageBitmap", async () => {
+    const source = make(["base", "normalDepth", "orm"]);
+    const file = await encodeImpostorAsync(source);
+    vi.stubGlobal("createImageBitmap", undefined);
+    try {
+      expect(await storedTexelPixels(file)).toBe(texelPixels(source));
+      await expect(decodeImpostorAsync(file)).rejects.toThrow(/needs createImageBitmap/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects corrupt and truncated files", async () => {
     const file = await encodeImpostorAsync(make(["base", "normalDepth", "orm"]));
     const flipped = file.slice();
@@ -53,6 +65,20 @@ describe("impostor codec", () => {
     await expect(decodeImpostorAsync(new Uint8Array(64))).rejects.toThrow(/Invalid impostor file/);
     const { layers: _, ...meta } = make(["base", "normalDepth", "orm"]);
     await expect(decodeImpostorAsync(await pack({ ...meta, version: 4 }, []))).rejects.toThrow(/unsupported version 4; bake it again/);
+  });
+
+  it("closes the images it decoded when another fails to decode", async () => {
+    const { header, files } = await unpack(await encodeImpostorAsync(make(["base", "normalDepth", "orm"])), (why) => {
+      throw new Error(why);
+    });
+    files[1] = new Uint8Array(16);
+    const close = vi.spyOn(ImageBitmap.prototype, "close");
+    try {
+      await expect(decodeImpostorAsync(await pack(header, files))).rejects.toThrow();
+      expect(close).toHaveBeenCalledTimes(files.length - 1);
+    } finally {
+      close.mockRestore();
+    }
   });
 
   it("lights a decoded impostor as its bake, drawn as images and encoded to blocks alike", { timeout: GPU_TIMEOUT }, async () => {

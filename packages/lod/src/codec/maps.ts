@@ -1,10 +1,11 @@
 import { UnsignedByteType, UVMapping, type Object3D, type Renderer, type Texture } from "three/webgpu";
 import { finestMips } from "./density.js";
+import { at } from "../at.js";
 import { decodedMap } from "../blocks/swap.js";
 import { file, list, record, fail, refuse } from "./fields.js";
 import { applySampling, samplingOf } from "./sampling.js";
 import { readMips } from "./readback.js";
-import { decodeWebP, encodeWebP } from "./webp.js";
+import { encodeWebP, withDecodedWebPs } from "./webp.js";
 
 // A mesh file's maps: each as WebP images of the mips it draws, and how materials sample it.
 
@@ -34,13 +35,13 @@ export async function writeMaps(maps: readonly Texture[], object: Object3D, maxP
 
 /** The maps `writeMaps` wrote, as `values` describe them: their images decoded, to draw as they are or compressed later. */
 export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise<Texture[]> {
-  return Promise.all(
-    list(values).map(async (value) => {
-      const meta = record(value);
-      const mips = await Promise.all(list(meta.images).map((index) => decodeWebP(file(files, index))));
+  const metas = list(values).map(record);
+  const chains = metas.map((meta) => list(meta.images).map((index) => file(files, index)));
+  return withDecodedWebPs(chains, (images) =>
+    metas.map((meta, i) => {
       let map: Texture;
       try {
-        map = decodedMap(mips);
+        map = decodedMap(at(images, i));
       } catch (error) {
         fail("invalid mip chain", error);
       }

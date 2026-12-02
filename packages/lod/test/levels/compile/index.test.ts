@@ -23,6 +23,7 @@ import { Lod } from "../../../src/lod.js";
 import { compilerOf } from "../../../src/levels/compile/index.js";
 import { inShadowMap } from "../../../src/levels/renderer.js";
 import { GPU_TIMEOUT, renderer, eventually } from "../../renderer.js";
+import { blank } from "../../impostor/blank.js";
 
 vi.mock("../../../src/impostor/mesh/surface.js", { spy: true });
 
@@ -89,16 +90,7 @@ it(
     geometry.addGroup(0, 18, 0);
     geometry.addGroup(18, 18, 1);
     // An impostor holds its atlases where only its nodes reach them.
-    const card = new ImpostorMesh({
-      version: 5,
-      layout: "full",
-      frames: 4,
-      size: 16,
-      box: [-1, -1, -1, 1, 1, 1],
-      halfSize: 1.5,
-      maps: ["base", "normalDepth", "orm"],
-      layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
-    });
+    const card = new ImpostorMesh(blank());
     const object = new Group().add(new Mesh(geometry, materials), card);
     const context = contextOf();
     // What happens in order: textures uploaded, frames begun, draws compiled.
@@ -266,16 +258,7 @@ it(
 it.each(["texture", "node"])(
   "builds the impostor's multisampled variant, with a %s background, across async shader-stage yields",
   async (kind) => {
-    const card = new ImpostorMesh({
-      version: 5,
-      layout: "full",
-      frames: 4,
-      size: 16,
-      box: [-1, -1, -1, 1, 1, 1],
-      halfSize: 1.5,
-      maps: ["base", "normalDepth", "orm"],
-      layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
-    });
+    const card = new ImpostorMesh(blank());
     const target = new RenderTarget(32, 32, { samples: 4 });
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     camera.position.z = 4;

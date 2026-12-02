@@ -1,23 +1,12 @@
 import { Color, Matrix4, Raycaster, Vector3 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import type { Impostor } from "../../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../../src/impostor/mesh/index.js";
 import { GPU_TIMEOUT } from "../../renderer.js";
-
-const make = (): Impostor => ({
-  version: 5,
-  layout: "full",
-  frames: 4,
-  size: 16,
-  box: [-1, 0, -1, 1, 2, 1],
-  halfSize: 1.5,
-  maps: ["base", "normalDepth", "orm"],
-  layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
-});
+import { blank } from "../blank.js";
 
 describe("ImpostorMesh", { timeout: GPU_TIMEOUT }, () => {
   it("shares its material's textures with its clones until the last is disposed", () => {
-    const a = new ImpostorMesh(make());
+    const a = new ImpostorMesh(blank());
     const clone = a.clone();
     const [texture] = a.material.textures;
     let disposed = 0;
@@ -30,7 +19,7 @@ describe("ImpostorMesh", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("clones sharing its material without invalidating already-drawing siblings", () => {
-    const mesh = new ImpostorMesh(make(), 2);
+    const mesh = new ImpostorMesh(blank(), 2);
     const plainVersion = mesh.material.version;
     const plain = mesh.clone();
     expect(mesh.material.version).toBe(plainVersion);
@@ -42,14 +31,14 @@ describe("ImpostorMesh", { timeout: GPU_TIMEOUT }, () => {
     expect(clone.material).toBe(mesh.material);
     expect(clone.getColorAt(1, new Color()).getHex()).toBe(0xff0000);
     expect(clone.instanceColor).not.toBe(mesh.instanceColor);
-    expect(() => new ImpostorMesh(make()).copy(mesh)).toThrow(/different impostor/);
+    expect(() => new ImpostorMesh(blank()).copy(mesh)).toThrow(/different impostor/);
     plain.dispose();
     clone.dispose();
     mesh.dispose();
   });
 
   it("replaces a reused copy's instances and releases its old material when its last clone is gone", () => {
-    const impostor = make();
+    const impostor = blank();
     const source = new ImpostorMesh(impostor, 2, { mipBias: 1 });
     source.setMatrixAt(1, new Matrix4().makeTranslation(10, 0, 0));
     const target = new ImpostorMesh(impostor);
@@ -80,7 +69,7 @@ describe("ImpostorMesh", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("raycasts against each instance's box", () => {
-    const mesh = new ImpostorMesh(make(), 2);
+    const mesh = new ImpostorMesh(blank(), 2);
     mesh.setMatrixAt(1, new Matrix4().makeTranslation(10, 0, 0));
     mesh.updateMatrixWorld();
     const hits: Parameters<ImpostorMesh["raycast"]>[1] = [];

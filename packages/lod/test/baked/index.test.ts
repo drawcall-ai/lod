@@ -20,12 +20,12 @@ import {
 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { bakeMesh } from "../../src/baked/index.js";
-import type { Impostor } from "../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { Lod } from "../../src/lod.js";
 import { isStandardNode } from "../../src/three.js";
 import { GPU_TIMEOUT, bakeRenderer, render as draw } from "../renderer.js";
 import { lodOf } from "../instances.js";
+import { blank } from "../impostor/blank.js";
 
 /** A pattern of 8×8 colour blocks. */
 function blocks(): DataTexture {
@@ -134,17 +134,7 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("refuses ImpostorMeshes, which have no surface to read", async () => {
-    const impostor: Impostor = {
-      version: 5,
-      layout: "full",
-      frames: 4,
-      size: 16,
-      box: [-1, 0, -1, 1, 2, 1],
-      halfSize: 1.5,
-      maps: ["base", "normalDepth", "orm"],
-      layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
-    };
-    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(/ImpostorMesh/);
+    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(blank())), { renderer: bakeRenderer })).rejects.toThrow(/ImpostorMesh/);
   });
 
   it("bakes normals that turn with an instance: a Lod turned by its instance looks like one turned whole", async () => {

@@ -1,5 +1,5 @@
 import { pack, unpack } from "../codec/container.js";
-import { decodeWebP, encodeWebP } from "../codec/webp.js";
+import { encodeWebP, withDecodedWebPs } from "../codec/webp.js";
 import { isTexels, mipLevels, texelPixels, validateMeta, validateImpostor, type Impostor, type ImpostorMeta } from "./impostor.js";
 
 /** Serializes a baked `impostor`: every field but the layers as JSON, then each map's mip levels as WebP images. */
@@ -24,9 +24,11 @@ export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Arra
  */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
   const { meta, layers } = await read(bytes);
-  const impostor: unknown = { ...meta, layers: await Promise.all(layers.map((layer) => Promise.all(layer.map(decodeWebP)))) };
-  validateImpostor(impostor);
-  return impostor;
+  return withDecodedWebPs(layers, (images) => {
+    const impostor: unknown = { ...meta, layers: images };
+    validateImpostor(impostor);
+    return impostor;
+  });
 }
 
 /** `texelPixels` of the impostor `bytes` holds, read without decoding its maps, which Node may have no decoder for. */

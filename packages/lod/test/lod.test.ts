@@ -34,24 +34,12 @@ import { Lod } from "../src/lod.js";
 import { Wind } from "../src/wind/index.js";
 import { opaqueSort } from "../src/index.js";
 import { ImpostorMesh } from "../src/impostor/mesh/index.js";
-import type { Impostor } from "../src/impostor/impostor.js";
 import { GPU_TIMEOUT, drawOutput, eventually, render, renderer, nextLevel, renderLod } from "./renderer.js";
 import { drawnSlots, lodOf } from "./instances.js";
 import { must } from "./must.js";
 import { box } from "./box.js";
 import { SIZE, distanceAt, distances, sortedLists, drawnMeshes, instancesOf, onAxis, boxesAtHeights, renderSorted } from "./instanced/fixture.js";
-
-/** A made-up impostor, which the CPU can place without its textures. */
-const impostor = (): Impostor => ({
-  version: 5,
-  layout: "full",
-  frames: 4,
-  size: 16,
-  box: [-1, 0, -1, 1, 2, 1],
-  halfSize: 1.5,
-  maps: ["base", "normalDepth", "orm"],
-  layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
-});
+import { blank } from "./impostor/blank.js";
 
 afterEach(() => {
   Lod.quality = 1;
@@ -607,7 +595,7 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
 
 describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
   it("sorts a later-arriving fine level before its coarse impostor at equal depth", async () => {
-    const coarse = new ImpostorMesh(impostor());
+    const coarse = new ImpostorMesh(blank());
     coarse.name = "coarse";
     const lod = lodOf(
       [
@@ -801,7 +789,7 @@ describe("a Lod's bounds", { timeout: GPU_TIMEOUT }, () => {
     const tall = Object.assign(new Mesh(new BoxGeometry(2, 10, 2), new MeshBasicMaterial()), { name: "tall" });
     tall.position.y = 5;
     const spots = [new Matrix4().makeTranslation(-30, 0, 0), new Matrix4().makeScale(2, 2, 2).setPosition(30, 0, 5)];
-    const lod = lodOf([{ object: box("source") }, { object: tall }, { object: new ImpostorMesh(impostor()) }], spots);
+    const lod = lodOf([{ object: box("source") }, { object: tall }, { object: new ImpostorMesh(blank()) }], spots);
     lod.position.set(0, 100, 0);
     lod.updateMatrixWorld(true);
     const bounds = new Box3().setFromObject(lod);

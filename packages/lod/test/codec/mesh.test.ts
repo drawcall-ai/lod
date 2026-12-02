@@ -20,8 +20,9 @@ import {
   type Material,
 } from "three/webgpu";
 import { color } from "three/tsl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { disposeRecursive } from "../../src/dispose.js";
+import { pack, unpack } from "../../src/codec/container.js";
 import { decodeMeshAsync, encodeMeshAsync } from "../../src/codec/mesh.js";
 import { readMips } from "../../src/codec/readback.js";
 import { sizeOf } from "../../src/textures.js";
@@ -227,6 +228,24 @@ describe("mesh codec", () => {
     await expect(decodeMeshAsync(corrupt)).rejects.toThrow(/Invalid mesh file/);
     disposeRecursive(restored);
     disposeRecursive(source);
+  });
+
+  it("rejects a map whose mips do not halve, closing every image it decoded", async () => {
+    const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map: gradient(64) }));
+    const { header, files } = await unpack(await encodeMeshAsync(plane, { renderer: bakeRenderer }), (why) => {
+      throw new Error(why);
+    });
+    const [map] = Reflect.get(Object(header), "map");
+    const images: unknown[] = Reflect.get(map, "images");
+    images.reverse();
+    const close = vi.spyOn(ImageBitmap.prototype, "close");
+    try {
+      await expect(decodeMeshAsync(await pack(header, files))).rejects.toThrow(/Invalid mesh file \(invalid mip chain\)/);
+      expect(close).toHaveBeenCalledTimes(images.length);
+    } finally {
+      close.mockRestore();
+    }
+    disposeRecursive(plane);
   });
 
   it(
