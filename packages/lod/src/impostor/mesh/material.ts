@@ -93,7 +93,6 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
       cell: impostor.size / impostor.frames,
       maps: { base, normalDepth, orm, emissive: layer("emissive") },
       cutoff: shading.cutoff,
-      tolerance: shading.tolerance,
       mipBias: this.mipBias,
     };
 

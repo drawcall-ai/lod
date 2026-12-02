@@ -22,13 +22,8 @@ export interface ImpostorMeshOptions {
   alphaTest?: number;
   /** Camera depth for covered samples. Defaults to the reconstructed surface. Shadow maps use the reconstructed surface in either mode. */
   depth?: "reconstructed" | "card";
-  /** depth-parallax refinements per frame before blending (0 = off); default 2 */
+  /** depth-parallax refinements (0 = off); default 2 */
   parallax?: number;
-  /**
-   * Depth disagreement (in depth-channel units, > 0) at which a frame's sample counts
-   * half in the blend; smaller suppresses ghosting harder. Default 0.03.
-   */
-  tolerance?: number;
   /**
    * Mip bias for atlas reads. Negative keeps thin features crisp at a distance; the
    * dithered coverage absorbs the extra aliasing. Default -0.5.
@@ -38,13 +33,12 @@ export interface ImpostorMeshOptions {
 
 /** The options with defaults, validated. */
 function shadingOf(options: ImpostorMeshOptions) {
-  const { alphaTest = 0.5, depth = "reconstructed", parallax = 2, tolerance = 0.03, mipBias = -0.5 } = options;
+  const { alphaTest = 0.5, depth = "reconstructed", parallax = 2, mipBias = -0.5 } = options;
   if (!(alphaTest > 0 && alphaTest < 1)) throw new Error(`ImpostorMesh: alphaTest must be in (0, 1), got ${alphaTest}`);
   if (depth !== "reconstructed" && depth !== "card") throw new Error(`ImpostorMesh: unknown depth mode ${depth}`);
   if (!Number.isInteger(parallax) || parallax < 0) throw new Error(`ImpostorMesh: parallax must be an integer >= 0, got ${parallax}`);
-  if (!(tolerance > 0)) throw new Error(`ImpostorMesh: tolerance must be > 0, got ${tolerance}`);
   if (!Number.isFinite(mipBias)) throw new Error(`ImpostorMesh: mipBias must be a number, got ${mipBias}`);
-  return { cutoff: alphaTest, depth, parallax, tolerance, mipBias };
+  return { cutoff: alphaTest, depth, parallax, mipBias };
 }
 
 export type ImpostorShading = ReturnType<typeof shadingOf>;

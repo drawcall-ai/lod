@@ -71,6 +71,24 @@ it("samples the selected frames when the requested mip exceeds the atlas chain",
   }
 });
 
+it.each([0, 2])(
+  "reads base colour per frame and the other maps once, plus a normal-depth read per parallax step: parallax=%i",
+  { timeout: GPU_TIMEOUT },
+  async (parallax) => {
+    const mesh = new ImpostorMesh(atlas(), 1, { parallax });
+    const scene = new Scene().add(mesh, new AmbientLight(0xffffff, 3));
+    const camera = new PerspectiveCamera(50, 1, 0.1, 100);
+    camera.position.z = 6;
+    try {
+      const { fragmentShader } = await renderer.debug.getShaderAsync(scene, camera, mesh);
+      // three base reads, one normal-depth and one orm read, and the parallax walk's normal-depth reads
+      expect(must(fragmentShader).match(/textureSampleLevel\s*\(/g)).toHaveLength(5 + parallax);
+    } finally {
+      mesh.dispose();
+    }
+  },
+);
+
 it.each([
   { parallax: 0, samples: 0 },
   { parallax: 0, samples: 4 },

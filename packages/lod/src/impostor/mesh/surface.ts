@@ -1,6 +1,5 @@
 import type { Node, Texture } from "three/webgpu";
 import {
-  abs,
   cameraProjectionMatrix,
   cameraViewMatrix,
   ceil,
@@ -12,7 +11,6 @@ import {
   exp2,
   float,
   floor,
-  fract,
   fwidth,
   length,
   log2,
@@ -23,19 +21,17 @@ import {
   positionViewDirection,
   screenCoordinate,
   select,
-  sin,
   sqrt,
   step,
   texture,
-  vec2,
-  vec3,
   vec4,
 } from "three/tsl";
 import { dither, keepsPixel } from "../../levels/fade.js";
+import { hash12 } from "./hash.js";
 import type { Card } from "./card.js";
 
-// The impostor's surface: where the view ray meets the object, blended from the three
-// frames around the view direction, and what the pixel shows of it.
+// The impostor's surface: where the view ray meets the object, its colour and coverage
+// blended from the three frames around the view direction, and what the pixel shows of it.
 
 /** What the surface of one impostor reads besides its card. */
 export interface SurfaceInputs {
@@ -47,15 +43,13 @@ export interface SurfaceInputs {
   maps: { base: Texture; normalDepth: Texture; orm: Texture; emissive: Texture | null };
   /** coverage below which a pixel is empty */
   cutoff: number;
-  /** depth disagreement at which a frame's sample counts half in the blend */
-  tolerance: number;
   /** mip bias of every atlas read */
   mipBias: Node<"float">;
 }
 
 /** How a pass draws the surface. */
 interface Pass {
-  /** depth-parallax refinements per frame; 0 for none */
+  /** depth-parallax refinements; 0 for none */
   parallax: number;
   /** whether the target is multisampled: coverage then goes to alpha-to-coverage */
   multisampled: boolean;
@@ -89,20 +83,26 @@ export interface Lighting {
   emissive: Node<"vec3"> | null;
 }
 
+type View = Card["views"][number];
+
 export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Surface {
-  const { radius, halfSize, frames, cell, maps, cutoff, tolerance, mipBias } = inputs;
+  const { radius, halfSize, frames, cell, maps, cutoff, mipBias } = inputs;
   const [a, b, c] = card.views;
   // The bake frame is orthonormal, so every view has the same ray length. Keep the
   // intersection in units of the original ray for both perspective and orthographic depth.
   const rayLength = length(a.ray.xyz).toVar();
-  const plane = ({ origin, ray, frame, weight }: Card["views"][number]) => {
+  const plane = (origin: Node<"vec4">, ray: Node<"vec4">) => {
     const along = min(ray.z, rayLength.mul(-1e-3)).toVar();
     const t = origin.z.negate().div(along).toVar();
     const uv = origin.xy.add(ray.xy.mul(t)).div(halfSize.mul(2)).add(0.5).toVar();
     const slope = ray.xy.div(along.mul(halfSize.mul(2)));
-    return { frame, weight, uv, slope, t, along };
+    return { uv, slope, t, along };
   };
-  const first = plane(a);
+  /** One value per frame, in the order of the views. */
+  type Each<T> = [T, T, T];
+  const each = <T>(of: (view: View, i: 0 | 1 | 2) => T): Each<T> => [of(a, 0), of(b, 1), of(c, 2)];
+  const planes = each((view) => plane(view.origin, view.ray));
+  const [first] = planes;
 
   // All maps use the same isotropic mip from the flat projection. Parallax shifts UVs
   // across depth edges, where their derivatives would select too coarse a mip.
@@ -118,53 +118,107 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const atlas = (frame: Node<"vec2">, uv: Node<"vec2">) => frame.add(clamp(uv, inset, inset.oneMinus())).div(frames);
   const inside = (uv: Node<"vec2">) => step(0, uv.x).mul(step(0, uv.y)).mul(step(uv.x, 1)).mul(step(uv.y, 1));
 
-  // Frame-local uv where the view ray meets the baked surface, its normal-depth texel
-  // there, and "run", the distance along the ray to it. "trust" falls toward 0 when the
-  // depth walk did not settle: the frame's surface there is not on this ray (the frame
-  // sees something the camera does not), and blending it in would ghost.
-  const resolveFrame = (p: ReturnType<typeof plane>) => {
-    const { frame } = p;
-    let uv: Node<"vec2"> = p.uv;
-    let previous: Node<"float"> | undefined;
-    for (let k = 0; k < pass.parallax; k++) {
-      previous = read(maps.normalDepth, atlas(frame, uv)).a.toVar();
-      uv = p.uv.add(p.slope.mul(previous.sub(0.5).mul(radius.mul(2)))).toVar();
-    }
-    const at = atlas(frame, uv).toVar();
-    let texel: Node<"vec4"> | undefined;
-    const sample = () => (texel ??= read(maps.normalDepth, at).toVar());
-    const trust = () => {
-      if (!previous) return float(1);
-      const miss = abs(sample().a.sub(previous)).div(tolerance);
-      return float(1).div(miss.mul(miss).add(1));
-    };
-    const run = () => p.t.add(sample().a.sub(0.5).mul(radius.mul(2)).div(p.along));
-    return { at, sample, trust, run, inside: inside(uv), weight: p.weight };
-  };
-  const r0 = resolveFrame(first);
-  const r1 = resolveFrame(plane(b));
-  const r2 = resolveFrame(plane(c));
+  // Of three values, one per frame, the first where `firstWins`, else the second where `secondWins`, else the third.
+  const choose = <T extends "float" | "vec2" | "vec4">(firstWins: Node<"bool">, secondWins: Node<"bool">, [x, y, z]: Each<Node<T>>) =>
+    select(firstWins, x, select(secondWins, y, z));
+  // The atlas cell and plane of the frame `choose` gives.
+  const frameOf = (firstWins: Node<"bool">, secondWins: Node<"bool">) => ({
+    frame: choose(
+      firstWins,
+      secondWins,
+      each((view) => view.frame),
+    ).toVar(),
+    uv: choose(
+      firstWins,
+      secondWins,
+      each((_, i) => planes[i].uv),
+    ).toVar(),
+    slope: choose(
+      firstWins,
+      secondWins,
+      each((_, i) => planes[i].slope),
+    ).toVar(),
+    t: choose(
+      firstWins,
+      secondWins,
+      each((_, i) => planes[i].t),
+    ).toVar(),
+    along: choose(
+      firstWins,
+      secondWins,
+      each((_, i) => planes[i].along),
+    ).toVar(),
+  });
 
-  // Every layer is weighted by barycentric weight × trust × that frame's coverage, so a
-  // frame that does not cover this pixel cannot bleed its colour, normal or depth into it.
-  const c0 = read(maps.base, r0.at).toVar();
-  const c1 = read(maps.base, r1.at).toVar();
-  const c2 = read(maps.base, r2.at).toVar();
+  // The frame nearest the view direction. The parallax walk runs in it, its texels seed the
+  // random pick below, and shadow maps take their depth from it.
+  const aStrongest = a.weight.greaterThanEqual(max(b.weight, c.weight));
+  const bStrongest = b.weight.greaterThanEqual(c.weight);
+
+  // With parallax, the distance along the view ray to where it meets the strongest
+  // frame's surface, found by its depth walk.
+  const walk = () => {
+    const strongest = frameOf(aStrongest, bStrongest);
+    let uv: Node<"vec2"> = strongest.uv;
+    let offset: Node<"float"> = float(0);
+    for (let k = 0; k < pass.parallax; k++) {
+      if (k > 0) uv = strongest.uv.add(strongest.slope.mul(offset)).toVar();
+      offset = read(maps.normalDepth, atlas(strongest.frame, uv)).a.sub(0.5).mul(radius.mul(2)).toVar();
+    }
+    return strongest.t.add(offset.div(strongest.along)).toVar();
+  };
+  const walked = pass.parallax > 0 ? walk() : null;
+  // Frame-local uv in each frame: the walked point, projected into all three so they read
+  // the same point, else where the ray meets each frame's plane.
+  const uvs: Each<Node<"vec2">> = walked
+    ? each(({ origin, ray }) => origin.xy.add(ray.xy.mul(walked)).div(halfSize.mul(2)).add(0.5).toVar())
+    : each((_, i) => planes[i].uv);
+  const ats = each((view, i) => atlas(view.frame, uvs[i]).toVar());
+
+  // Colour and coverage blend the three frames, each by its weight × its coverage, so a
+  // frame that does not cover this pixel cannot bleed its colour into it.
+  const bases = each((_, i) => read(maps.base, ats[i]).toVar());
+  const covered = each(({ weight }, i) => weight.mul(inside(uvs[i])).mul(bases[i].a).toVar());
+  const [c0, c1, c2] = covered;
+  const cover = c0.add(c1).add(c2).toVar();
+  const rgb = bases[0].rgb.mul(c0).add(bases[1].rgb.mul(c1)).add(bases[2].rgb.mul(c2)).div(max(cover, 1e-4));
+
+  // Normal-depth, orm and emissive come from one of the three frames, picked with a chance
+  // of its share of the coverage: each of those maps is read once. Each block of the
+  // strongest frame's atlas texels draws one number: the hash of the block's corner, which
+  // a share of the blocks keep when the block doubles. A block is a texel of the mip the
+  // unbiased footprint selects, one to two pixels when minified, a texel when magnified.
+  // The frames share [0, cover) in spans of their coverage, in the order of the views, and
+  // the frame whose span holds the number wins.
+  const block = exp2(ceil(max(log2(max(texels, 1e-4)), 0))).toVar();
+  const strongestAt = choose(aStrongest, bStrongest, ats).toVar();
+  const pick = hash12(floor(strongestAt.mul(frames).mul(cell).div(block)).mul(block))
+    .mul(cover)
+    .toVar();
+  const inFirst = pick.lessThan(c0);
+  const inSecond = pick.lessThan(c0.add(c1));
+  const at = choose(inFirst, inSecond, ats).toVar();
+  // where the number lies in the winning span, again uniform in [0, 1) and independent of the pick
+  const within = () => pick.sub(choose(inFirst, inSecond, [float(0), c0, c0.add(c1)])).div(max(choose(inFirst, inSecond, covered), 1e-4));
+  let sampled: Node<"vec4"> | undefined;
+  const sample = () => (sampled ??= read(maps.normalDepth, at).toVar());
+  // The distance along the ray to the surface: the walked point, else a frame's depth. Shadow
+  // maps take the strongest frame's, so they do not change from block to block. Lit passes
+  // take the picked frame's, whose texel lighting reads anyway, rather than read another.
+  const run = () => {
+    if (walked) return walked;
+    const { t, along } = pass.lit ? frameOf(inFirst, inSecond) : frameOf(aStrongest, bStrongest);
+    const texel = pass.lit ? sample() : read(maps.normalDepth, strongestAt);
+    return t.add(texel.a.sub(0.5).mul(radius.mul(2)).div(along));
+  };
+
   const minified = clamp(texels.sub(1), 0, 1);
   const grain = dither(screenCoordinate.xy.add(17));
   const threshold = mix(float(cutoff), grain, minified);
-  // The final coverage is a weighted average of the three alphas. Even their
-  // maximum cannot pass here, so skip the last depth read in each parallax walk.
-  if (pass.lit && !pass.multisampled && pass.parallax > 0) Discard(max(c0.a, max(c1.a, c2.a)).add(1e-6).lessThan(threshold));
-  const trusted = vec3(r0.weight.mul(r0.trust()), r1.weight.mul(r1.trust()), r2.weight.mul(r2.trust()));
-  const covered = trusted
-    .mul(vec3(r0.inside, r1.inside, r2.inside))
-    .mul(vec3(c0.a, c1.a, c2.a))
-    .div(max(trusted.x.add(trusted.y).add(trusted.z), 1e-4));
-  const cover = covered.x.add(covered.y).add(covered.z).toVar();
-  const w = covered.div(max(cover, 1e-4)).toVar();
-  const blend = (a: Node<"vec4">, b: Node<"vec4">, c: Node<"vec4">) => a.mul(w.x).add(b.mul(w.y)).add(c.mul(w.z));
-  const rgb = blend(c0, c1, c2).rgb;
+  // three.js builds a reconstructed depth (always in shadow maps) before its mask's discard.
+  // Without parallax that depth reads a normal-depth texel; discarding empty pixels here
+  // first lets the GPU skip it wherever a whole group of them is empty.
+  if (!pass.multisampled) Discard(cover.lessThan(threshold));
 
   // Baked coverage to screen coverage. Magnified (a texel spans pixels), the edge is
   // sharpened around the cutoff, centred on it. Minified, a texel already holds a pixel's
@@ -206,7 +260,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   let point: ReturnType<Surface["resolve"]> | undefined;
   const resolve = () => {
     if (point) return point;
-    const s = dot(vec3(r0.run(), r1.run(), r2.run()), w).toVar();
+    const s = run().toVar();
     const clip = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(card.worldPoint.add(card.worldRay.mul(s)), 1));
     // Stop short toward the camera by a texel and depth step: the light's and the camera's frames
     // resolve slightly different surfaces, otherwise the receiver shades itself.
@@ -223,27 +277,21 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   let lighting: Lighting | undefined;
   const light = (): Lighting => {
     if (lighting) return lighting;
-    const normal = (texel: Node<"vec4">) => texel.rgb.mul(2).sub(1);
-    const mean = normal(r0.sample()).mul(w.x).add(normal(r1.sample()).mul(w.y)).add(normal(r2.sample()).mul(w.z)).toVar();
-    const orm = blend(read(maps.orm, r0.at), read(maps.orm, r1.at), read(maps.orm, r2.at)).toVar();
+    const mean = sample().rgb.mul(2).sub(1).toVar();
+    const orm = read(maps.orm, at).toVar();
     // How far the normals agree, kept above 0 for what divides by it.
     const agreed = clamp(length(mean), 1e-3, 1).toVar();
     // Toksvig: the spread of the averaged normal widens the specular lobe, so distant
     // foliage and bumpy rock stop sparkling.
     const roughness = sqrt(min(orm.g.mul(orm.g).add(agreed.oneMinus().div(agreed)), 1));
-    // orm.a is the share shading with the normal rather than its opposite. Pick one
-    // per texel of the strongest frame's mip, fixed on the object as leaves are.
-    const strong = select(w.x.greaterThanEqual(max(w.y, w.z)), r0.at, select(w.y.greaterThanEqual(w.z), r1.at, r2.at));
-    const level = exp2(ceil(max(log2(max(texels, 1e-4)), 0)));
-    const texel = floor(strong.mul(cell).mul(frames).div(level));
-    const random = fract(sin(dot(texel, vec2(12.9898, 78.233))).mul(43758.5453));
-    const side = select(random.lessThan(orm.a), float(1), float(-1));
+    // orm.a is the share shading with the normal rather than its opposite: pick one per block.
+    const side = select(within().lessThan(orm.a), float(1), float(-1));
     const spread: Node<"vec3"> = card.toView(mean).mul(side).mul(agreed).toVar();
     // Lean the shading normal toward the view by what unit normals agreeing this little have beside their mean. A heuristic,
     // not their visible mean, whose lean grows with the view angle: what it fixes is the mean of grass pointing up, into
     // glare from a low sun ahead.
     const leaned = normalize(spread.add(positionViewDirection.mul(sqrt(agreed.mul(agreed).oneMinus()))));
-    const emissive = maps.emissive ? blend(read(maps.emissive, r0.at), read(maps.emissive, r1.at), read(maps.emissive, r2.at)).rgb : null;
+    const emissive = maps.emissive ? read(maps.emissive, at).rgb : null;
     lighting = { normal: leaned, spread, roughness, metalness: orm.b, occlusion: orm.r, emissive };
     return lighting;
   };
