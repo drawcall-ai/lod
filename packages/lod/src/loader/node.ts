@@ -220,10 +220,10 @@ async function installPage(): Promise<void> {
 }
 
 let users = 0;
-/** The bakes of the sessions running, whose first bake makes their canvas and renderer. */
-let bakes: Bakes | undefined;
+/** What the bakes of the sessions running draw with: a canvas and renderer, made at their first bake. */
+let baker: Baker | undefined;
 
-interface Bakes {
+interface Baker {
   /** The canvas bakes draw on in a process without a document. */
   canvas?: Canvas;
   /**
@@ -235,7 +235,7 @@ interface Bakes {
 
 /** The bake renderer of the sessions running. */
 function bakeRenderer(): Promise<WebGPURenderer> {
-  const running = bakes;
+  const running = baker;
   if (!running) throw new Error("CachedLodLoader: baking outside loadAsync");
   return (running.renderer ??= (async () => {
     const { createCanvas } = await webgpu();
@@ -253,12 +253,12 @@ function bakeRenderer(): Promise<WebGPURenderer> {
 /** Run `run` in a session: sessions running together share one canvas and bake renderer, disposed once the last ends. */
 async function session<T>(run: () => Promise<T>): Promise<T> {
   users++;
-  const running = (bakes ??= {});
+  const running = (baker ??= {});
   try {
     return await run();
   } finally {
     if (--users === 0) {
-      bakes = undefined;
+      baker = undefined;
       // A renderer that failed to make failed the bake that made it.
       (await running.renderer?.catch(() => undefined))?.dispose();
       await running.canvas?.dispose();
