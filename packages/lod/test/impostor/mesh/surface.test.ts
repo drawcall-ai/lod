@@ -18,7 +18,7 @@ import {
 import { dot, normalView, saturate, vec3 } from "three/tsl";
 import { expect, it } from "vitest";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
-import type { ImpostorFields } from "../../../src/impostor/impostor.js";
+import type { ImpostorMeta } from "../../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../../src/impostor/mesh/index.js";
 import { cosine } from "../../../src/impostor/mesh/surface.js";
 import { readBytes } from "../../../src/bake.js";
@@ -26,7 +26,7 @@ import { GPU_TIMEOUT, bakeRenderer, render, renderer } from "../../renderer.js";
 import { lodOf } from "../../instances.js";
 import { must } from "../../must.js";
 
-function atlas(normalDepth = [128, 128, 255, 128]): ImpostorFields & { layers: Uint8Array[][] } {
+function atlas(normalDepth = [128, 128, 255, 128]): ImpostorMeta & { layers: Uint8Array[][] } {
   return {
     version: 5,
     layout: "full",

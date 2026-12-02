@@ -111,7 +111,7 @@ export const isTexels = (layer: ImpostorLayer): layer is Uint8Array[] => layer[0
 export const mipLevels = ({ size, frames }: Pick<Impostor, "size" | "frames">): number => Math.log2(size / frames) + 1;
 
 /** An impostor's fields but its layers. */
-export type ImpostorFields = Omit<Impostor, "layers">;
+export type ImpostorMeta = Omit<Impostor, "layers">;
 
 function fail(why: string): never {
   throw new Error(`Invalid impostor: ${why}`);
@@ -119,7 +119,7 @@ function fail(why: string): never {
 
 /** Throws unless `value` is a usable impostor. */
 export function validateImpostor(value: unknown): asserts value is Impostor {
-  validateFields(value);
+  validateMeta(value);
   const { size, frames, maps } = value;
   const layers = "layers" in value ? value.layers : undefined;
   if (!Array.isArray(layers) || layers.length !== maps.length) fail("one layer per map");
@@ -129,6 +129,8 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
     const images = isImage(layer[0]);
     layer.forEach((level: unknown, m: number) => {
       const side = size >> m;
+      if (images && isImage(level) && level.width === 0)
+        fail("its decoded images are spent: a decoded impostor makes one ImpostorMesh, so clone that mesh or decode again");
       if (images ? !isImage(level) || level.width !== side || level.height !== side : !(level instanceof Uint8Array) || level.length !== side * side * 4)
         fail(`mip level ${m} must be ${images ? `an open ${side}² ImageBitmap` : `a Uint8Array of ${side * side * 4} bytes`}`);
     });
@@ -136,7 +138,7 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
 }
 
 /** Throws unless `value` holds an impostor's usable fields, its layers aside. */
-export function validateFields(value: unknown): asserts value is ImpostorFields {
+export function validateMeta(value: unknown): asserts value is ImpostorMeta {
   if (typeof value !== "object" || value === null) fail("not an object");
   const fields: Partial<Record<keyof Impostor, unknown>> = value;
   const { version, layout, frames, size, box, halfSize, maps, specular } = fields;

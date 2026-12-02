@@ -10,7 +10,7 @@ import type { Mip } from "../mips.js";
  *
  * An impostor's object-space normals on foliage are off by about 14° a texel on average, BC7's by 6°, and its atlases
  * take four fifths of BC7's bytes. Lit and drawn from the blocks a Lod encodes, an impostor still renders within about
- * 1 dB (2 dB at 49 dB) of one drawn from blocks of its exact atlases; lossless normals would cost more bytes than BC7.
+ * 1 dB, 2 dB lower on an atlas already at 49 dB, of one drawn from blocks of its exact atlases; lossless normals would cost more bytes than BC7.
  */
 const QUALITY = 90;
 

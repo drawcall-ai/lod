@@ -2,6 +2,7 @@ import { AmbientLight, CompressedTexture, DirectionalLight, IcosahedronGeometry,
 import { describe, expect, it } from "vitest";
 import { encodeMaps } from "../../src/blocks/swap.js";
 import { bakeImpostor } from "../../src/impostor/bake/index.js";
+import { pack } from "../../src/codec/container.js";
 import { decodeImpostorAsync, encodeImpostorAsync } from "../../src/impostor/codec.js";
 import type { Impostor, ImpostorMap } from "../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
@@ -50,6 +51,8 @@ describe("impostor codec", () => {
     await expect(decodeImpostorAsync(flipped)).rejects.toThrow(/Invalid impostor file: corrupt/);
     await expect(decodeImpostorAsync(file.subarray(0, file.length - 9))).rejects.toThrow(/Invalid impostor file: corrupt/);
     await expect(decodeImpostorAsync(new Uint8Array(64))).rejects.toThrow(/Invalid impostor file/);
+    const { layers: _, ...meta } = make(["base", "normalDepth", "orm"]);
+    await expect(decodeImpostorAsync(await pack({ ...meta, version: 4 }, []))).rejects.toThrow(/unsupported version 4; bake it again/);
   });
 
   it("lights a decoded impostor as its bake, drawn as images and encoded to blocks alike", { timeout: GPU_TIMEOUT }, async () => {
@@ -79,7 +82,7 @@ describe("impostor codec", () => {
     expect(mesh.material.textures.every((texture) => texture instanceof CompressedTexture)).toBe(true);
     // A Lod draws its instances with the encoded mesh's material; the images it encoded from are spent.
     mesh.clone().dispose();
-    expect(() => new ImpostorMesh(decoded)).toThrow(/must be an open/);
+    expect(() => new ImpostorMesh(decoded)).toThrow(/decoded images are spent/);
     const asBlocks = await draw(mesh);
     for (const image of [asImages, asBlocks]) {
       let sum = 0;

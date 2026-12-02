@@ -58,6 +58,6 @@ describe("validateImpostor", () => {
     expect(() => validateImpostor({ ...valid, layers: layers.map((layer) => [layer[0], ...chain(bytes).slice(1)]) })).toThrow(/level 1 must be an open 8²/);
     const [closed] = layers[0] ?? [];
     closed?.close();
-    expect(() => validateImpostor({ ...valid, layers })).toThrow(/level 0 must be an open 16² ImageBitmap/);
+    expect(() => validateImpostor({ ...valid, layers })).toThrow(/decoded images are spent/);
   });
 });
