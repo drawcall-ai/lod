@@ -1,4 +1,4 @@
-import { createCanvas, requestAdapter, type Canvas } from "@drawcall/webgpu";
+import type { Canvas } from "@drawcall/webgpu";
 import type { GLTSLoader } from "@drawcall/glts";
 import { resolve as resolveImport } from "import-meta-resolve";
 import { Loader, LoadingManager, WebGPURenderer, type Object3D } from "three/webgpu";
@@ -18,8 +18,9 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * which its manager maps to @drawcall/cache's `publicURL` of the path; a load that requests any other URL through it,
  * or a .glts source that imports a module from a CDN, fails, since no stored level could be checked against it. `.glts`
  * sources load through a GLTSLoader of the load's own; bakes draw on a canvas of the process's document, as a glts host
- * has one, or else on a WebGPU device of @drawcall/webgpu, which every load running shares. The manager only resolves
- * the request's URL.
+ * has one, or else on a WebGPU device of @drawcall/webgpu, which every load running shares. In a process without a
+ * document, the first load that loads a source or bakes imports @drawcall/webgpu, which installs WebGPU and the page
+ * APIs three's loaders use there for the rest of the process. The manager only resolves the request's URL.
  *
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
  * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
@@ -62,8 +63,6 @@ export class CachedLodLoader extends BrowserCachedLodLoader {
 class SessionLoader extends BrowserCachedLodLoader {
   protected override readonly buildsAll = true;
   private readonly scripts: ScriptLoader;
-  /** Set once `loadAsync` has resolved, after which a level loads the source in a session of its own. */
-  private disposed = false;
 
   constructor(
     options: CachedLodLoaderOptions,
@@ -94,33 +93,22 @@ class SessionLoader extends BrowserCachedLodLoader {
   }
 
   override async dispose(): Promise<void> {
-    this.disposed = true;
     await super.dispose();
     await this.scripts.dispose();
   }
 
-  protected override makeSource(make: LodSource): Promise<Object3D> {
-    return this.inSession(() => super.makeSource(make));
+  protected override async makeSource(make: LodSource): Promise<Object3D> {
+    await installPage();
+    return super.makeSource(make);
   }
 
   /**
    * Load `url`, a served path, at the placeholder origin, which gives a .glts source a URL its relative imports and
    * resources resolve against.
    */
-  protected override loadAsset(url: string): Promise<Object3D> {
-    return this.inSession(() => super.loadAsset(placeholderOrigin + url));
-  }
-
-  /**
-   * Run `load`, once `loadAsync` has resolved in a session of its own; in a process without a document, on the canvas's
-   * platform: three's loaders report progress with ProgressEvent and decode images, which Node has not.
-   */
-  private inSession(load: () => Promise<Object3D>): Promise<Object3D> {
-    const run = async () => {
-      if (typeof document === "undefined") await canvas();
-      return load();
-    };
-    return this.disposed ? session(run) : run();
+  protected override async loadAsset(url: string): Promise<Object3D> {
+    await installPage();
+    return super.loadAsset(placeholderOrigin + url);
   }
 
   protected override newBakeRenderer(): Promise<WebGPURenderer> {
@@ -138,6 +126,7 @@ class SessionLoader extends BrowserCachedLodLoader {
   protected override async adapterFormat(): Promise<BlockFormat> {
     // As for bakes: a glts host's document has WebGPU of its own; else the adapter @drawcall/webgpu draws on.
     if (typeof document !== "undefined") return adapterFormat();
+    const { requestAdapter } = await webgpu();
     const adapter = await requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("CachedLodLoader: @drawcall/webgpu found no adapter");
     return formatOf(adapter);
@@ -157,13 +146,12 @@ let warnedFallback = false;
  */
 function warnOnFallback(renderer: WebGPURenderer): void {
   if (warnedFallback) return;
-  // Three's backend types leave out its device, and @webgpu/types older than adapterInfo.
+  // Three's backend types leave out its device.
   const device: unknown = Reflect.get(renderer.backend, "device");
-  const info: unknown = typeof device === "object" && device !== null ? Reflect.get(device, "adapterInfo") : undefined;
-  if (typeof info !== "object" || info === null || Reflect.get(info, "isFallbackAdapter") !== true) return;
+  if (!(device instanceof GPUDevice) || !device.adapterInfo.isFallbackAdapter) return;
   warnedFallback = true;
   console.warn(
-    `CachedLodLoader: baking on the CPU (${String(Reflect.get(info, "description"))}): WebGPU found no GPU. Install the GPU's Vulkan driver, or point the Vulkan loader at it (VK_ADD_DRIVER_FILES), for bakes on the GPU.`,
+    `CachedLodLoader: baking on the CPU (${device.adapterInfo.description}): WebGPU found no GPU. Install the GPU's Vulkan driver, or point the Vulkan loader at it (VK_ADD_DRIVER_FILES), for bakes on the GPU.`,
   );
 }
 
@@ -216,21 +204,25 @@ class ScriptLoader extends Loader<Object3D> {
   }
 }
 
-let users = 0;
-/** What sessions share while any runs: the canvas, once one loads or bakes, and the renderer, once one bakes. */
-let installed: Promise<Install> | undefined;
+/** @drawcall/webgpu, imported once a load needs it: importing installs WebGPU and page APIs for the rest of the process. */
+let imported: Promise<typeof import("@drawcall/webgpu")> | undefined;
+const webgpu = () => (imported ??= import("@drawcall/webgpu"));
+
 /**
- * The disposal of the last sessions' canvas, which the next sessions wait for: @drawcall/webgpu saves and restores the
- * globals it installs per canvas, so two canvases' lives must not overlap.
+ * In a process without a document, install the page APIs three's loaders use, such as ProgressEvent and
+ * createImageBitmap. A process with a document, such as a glts host's, has its own: a second WebGPU runtime beside the
+ * host's would take over globals the host's images upload with.
  */
-let restored: Promise<void> = Promise.resolve();
+async function installPage(): Promise<void> {
+  if (typeof document === "undefined") await webgpu();
+}
+
+let users = 0;
+/** What the sessions running share, made by their first bake. */
 let current: Install | undefined;
 
 interface Install {
-  /**
-   * The canvas bakes draw on in a process without a document, made by the first source load or bake, so loads that only
-   * read stored levels install no WebGPU runtime.
-   */
+  /** The canvas bakes draw on in a process without a document. */
   canvas?: Promise<Canvas>;
   /**
    * The renderer every bake of the sessions draws with, on the canvas: one device whose pipelines every bake shares,
@@ -239,18 +231,15 @@ interface Install {
   renderer?: Promise<WebGPURenderer>;
 }
 
-/** The canvas of the sessions running. */
-function canvas(): Promise<Canvas> {
-  if (!current) throw new Error("CachedLodLoader: baking outside loadAsync");
-  return (current.canvas ??= createCanvas(1, 1));
-}
-
 /** The bake renderer of the sessions running. */
 function bakeRenderer(): Promise<WebGPURenderer> {
-  if (!current) throw new Error("CachedLodLoader: baking outside loadAsync");
-  return (current.renderer ??= (async () => {
+  const install = current;
+  if (!install) throw new Error("CachedLodLoader: baking outside loadAsync");
+  return (install.renderer ??= (async () => {
+    const { createCanvas } = await webgpu();
+    const canvas = await (install.canvas = createCanvas(1, 1));
     // Three's DOM canvas types exclude native canvases; its constructor checks the actual API.
-    const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas: await canvas(), antialias: false, powerPreference: "high-performance" }]);
+    const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas, antialias: false, powerPreference: "high-performance" }]);
     if (!(renderer instanceof WebGPURenderer)) throw new Error("CachedLodLoader: three did not make a WebGPURenderer");
     await setUpBakeRenderer(renderer);
     warnOnFallback(renderer);
@@ -261,20 +250,15 @@ function bakeRenderer(): Promise<WebGPURenderer> {
 /** Run `run` in a session: sessions running together share one canvas and bake renderer, disposed once the last ends. */
 async function session<T>(run: () => Promise<T>): Promise<T> {
   users++;
-  // A failed disposal failed the session that ran it.
-  const shared = (installed ??= restored.catch(() => {}).then((): Install => ({})));
+  const install = (current ??= {});
   try {
-    current = await shared;
     return await run();
   } finally {
     if (--users === 0) {
-      installed = current = undefined;
-      restored = shared.then(async ({ canvas, renderer }) => {
-        // A renderer or canvas that failed to make failed the bake that made it.
-        (await renderer?.catch(() => undefined))?.dispose();
-        await (await canvas?.catch(() => undefined))?.dispose();
-      });
-      await restored;
+      current = undefined;
+      // A renderer or canvas that failed to make failed the bake that made it.
+      (await install.renderer?.catch(() => undefined))?.dispose();
+      await (await install.canvas?.catch(() => undefined))?.dispose();
     }
   }
 }
