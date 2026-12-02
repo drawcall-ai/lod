@@ -144,7 +144,7 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
 
 /**
  * The hierarchy `encodeMeshAsync` stored, with materials and maps of its own. Its maps hold their images' texels; a Lod
- * drawing it replaces them with GPU blocks encoded on its renderer, which alone then draws them.
+ * that loads it as a level's `load` replaces them with GPU blocks encoded on its renderer, which alone then draws them.
  */
 export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
   const { header, files } = await unpack(input, fail);

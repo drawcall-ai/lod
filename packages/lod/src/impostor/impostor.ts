@@ -56,8 +56,8 @@ export interface Impostor {
   /**
    * One per entry in `maps`. An ImpostorMesh's textures share these texels and images, so they stay in memory while the
    * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images make one
-   * ImpostorMesh and are closed once a Lod encodes them or the last mesh sharing its material is disposed (see
-   * `decodeImpostorAsync`).
+   * ImpostorMesh and are closed once a Lod loading it encodes them or the last mesh sharing its material is disposed
+   * (see `decodeImpostorAsync`).
    */
   layers: ImpostorLayer[];
 }
