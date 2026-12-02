@@ -144,9 +144,7 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
       maps: ["base", "normalDepth", "orm"],
       layers: [0, 1, 2].map(() => [16, 8, 4].map((size) => new Uint8Array(size * size * 4))),
     };
-    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(
-      /ImpostorMesh/,
-    );
+    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(/ImpostorMesh/);
   });
 
   it("bakes normals that turn with an instance: a Lod turned by its instance looks like one turned whole", async () => {

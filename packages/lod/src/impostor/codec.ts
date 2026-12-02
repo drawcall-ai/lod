@@ -28,7 +28,7 @@ export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> 
   return impostor;
 }
 
-/** `texelPixels` of the impostor `bytes` holds, read without decoding its maps, as Node, which has no image decoder, does. */
+/** `texelPixels` of the impostor `bytes` holds, read without decoding its maps, which Node may have no decoder for. */
 export async function storedTexelPixels(bytes: Uint8Array): Promise<number> {
   return texelPixels((await read(bytes)).fields);
 }

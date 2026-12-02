@@ -54,6 +54,9 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   const images = mips.map((image) => (image instanceof ImageBitmap ? image : fail(map)));
   const [base] = images;
   if (!base) return fail(map);
+  // A closed image has no size: another map of the same images, not a clone sharing this one, was encoded first.
+  if (base.width === 0)
+    throw new Error(`@drawcall/lod: the decoded map "${map.name}" was encoded through another texture of its images; draw clones of one mesh`);
   const { width, height } = base;
   if (width % 4 || height % 4) return map;
   const device = deviceOf(renderer);

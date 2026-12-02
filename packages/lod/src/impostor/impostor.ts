@@ -101,7 +101,7 @@ export function texelPixels(impostor: Pick<Impostor, "size" | "frames" | "box" |
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isBox = (v: unknown): v is Impostor["box"] => Array.isArray(v) && v.length === 6 && v.every(isNumber);
-// Node has no ImageBitmap.
+// Node has no ImageBitmap until @drawcall/webgpu installs one.
 const isImage = (v: unknown): v is ImageBitmap => typeof ImageBitmap !== "undefined" && v instanceof ImageBitmap;
 
 /** Whether `layer`, of a valid impostor, holds texels as baked rather than decoded images. */

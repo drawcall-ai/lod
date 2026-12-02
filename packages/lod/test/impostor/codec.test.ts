@@ -52,42 +52,44 @@ describe("impostor codec", () => {
     await expect(decodeImpostorAsync(new Uint8Array(64))).rejects.toThrow(/Invalid impostor file/);
   });
 
-  it("lights a decoded impostor, its maps encoded to blocks, as its bake", { timeout: GPU_TIMEOUT }, async () => {
+  it("lights a decoded impostor as its bake, drawn as images and encoded to blocks alike", { timeout: GPU_TIMEOUT }, async () => {
     const source = new Mesh(new IcosahedronGeometry(1, 3), new MeshStandardMaterial({ color: 0xc08060, roughness: 0.4 }));
     const baked = await bakeImpostor(source, bakeRenderer, { frames: 8, resolution: 64 });
-    const decoded = await decodeImpostorAsync(await encodeImpostorAsync(baked));
+    const file = await encodeImpostorAsync(baked);
     const camera = new PerspectiveCamera(35, 1, 0.1, 50);
     camera.position.set(2, 1.5, 4);
     camera.lookAt(0, 0, 0);
     const light = new DirectionalLight(0xffffff, 3);
     light.position.set(-3, 2, 1);
     const scene = new Scene().add(light, new AmbientLight(0xffffff, 0.3));
-    const images = [];
-    for (const impostor of [baked, decoded]) {
-      const mesh = new ImpostorMesh(impostor);
-      await encodeMaps(mesh, renderer);
-      expect(mesh.material.textures.every((texture) => texture instanceof CompressedTexture)).toBe(impostor === decoded);
-      if (impostor === decoded) {
-        // A Lod draws its instances with the encoded mesh's material; the images it encoded from are spent.
-        mesh.clone().dispose();
-        expect(() => new ImpostorMesh(decoded)).toThrow(/must be an open/);
-      }
+    const draw = async (mesh: ImpostorMesh) => {
       scene.add(mesh);
-      images.push(await render(scene, camera));
+      const image = await render(scene, camera);
       scene.remove(mesh);
       mesh.dispose();
+      return image;
+    };
+    const expected = await draw(new ImpostorMesh(baked));
+    const images = await draw(new ImpostorMesh(await decodeImpostorAsync(file)));
+    const decoded = await decodeImpostorAsync(file);
+    const mesh = new ImpostorMesh(decoded);
+    await encodeMaps(mesh, renderer);
+    expect(mesh.material.textures.every((texture) => texture instanceof CompressedTexture)).toBe(true);
+    // A Lod draws its instances with the encoded mesh's material; the images it encoded from are spent.
+    mesh.clone().dispose();
+    expect(() => new ImpostorMesh(decoded)).toThrow(/must be an open/);
+    const blocks = await draw(mesh);
+    for (const image of [images, blocks]) {
+      let sum = 0;
+      let covered = 0;
+      for (let i = 0; i < image.length; i += 4) {
+        if (!image[i + 3] && !expected[i + 3]) continue;
+        covered++;
+        for (let c = 0; c < 3; c++) sum += Math.abs((image[i + c] ?? 0) - (expected[i + c] ?? 0));
+      }
+      expect(covered).toBeGreaterThan(200);
+      // WebP, and blocks of it, hold texels within a few levels; a wrong colour space or normal decode moves them by tens.
+      expect(sum / covered / 3).toBeLessThan(3);
     }
-    const [a, b] = images;
-    if (!a || !b) throw new Error("missing renders");
-    let sum = 0;
-    let covered = 0;
-    for (let i = 0; i < a.length; i += 4) {
-      if (!a[i + 3] && !b[i + 3]) continue;
-      covered++;
-      for (let c = 0; c < 3; c++) sum += Math.abs((a[i + c] ?? 0) - (b[i + c] ?? 0));
-    }
-    expect(covered).toBeGreaterThan(200);
-    // WebP, then blocks, hold texels within a few levels; a wrong colour space or normal decode moves them by tens.
-    expect(sum / covered / 3).toBeLessThan(3);
   });
 });

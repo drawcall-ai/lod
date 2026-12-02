@@ -1,7 +1,7 @@
 import { UnsignedByteType, UVMapping, type Object3D, type Renderer, type Texture } from "three/webgpu";
 import { finestMips } from "./density.js";
 import { decodedMap } from "../blocks/swap.js";
-import { file, list, record, refuse } from "./fields.js";
+import { file, list, record, fail, refuse } from "./fields.js";
 import { applySampling, samplingOf } from "./sampling.js";
 import { readMips } from "./readback.js";
 import { decodeWebP, encodeWebP } from "./webp.js";
@@ -38,7 +38,12 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
     list(values).map(async (value) => {
       const meta = record(value);
       const mips = await Promise.all(list(meta.images).map((index) => decodeWebP(file(files, index))));
-      const map = decodedMap(mips);
+      let map: Texture;
+      try {
+        map = decodedMap(mips);
+      } catch (error) {
+        fail("invalid mip chain", error);
+      }
       applySampling(map, meta);
       return map;
     }),

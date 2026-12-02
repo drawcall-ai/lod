@@ -1,8 +1,8 @@
 import { RGBA_ASTC_4x4_Format, RGBA_BPTC_Format, type CompressedPixelFormat } from "three/webgpu";
 
-// The GPU block formats maps are drawn as: stored levels' maps are encoded to them at load. Every WebGPU adapter samples
-// one of them: the spec guarantees texture-compression-bc, or texture-compression-etc2 and texture-compression-astc
-// together.
+// The GPU block formats maps are drawn as: stored levels' maps are encoded to them when a Lod first draws them. Every
+// WebGPU adapter samples one of them: the spec guarantees texture-compression-bc, or texture-compression-etc2 and
+// texture-compression-astc together.
 
 export type BlockFormat = "bc7" | "astc";
 
