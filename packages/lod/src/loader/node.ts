@@ -26,8 +26,8 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
  * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
  * their stored bytes as in browsers, and none holds the source: the source level loads it again when a camera needs it,
- * as the glts CLI's renders of a .glts script that draws a Lod do. A .glts source loaded so keeps its GLTSLoader, and
- * any workers its script starts, for the rest of the process.
+ * as the glts CLI's renders of a .glts script that draws a Lod do; a .glts source loaded so keeps its GLTSLoader for
+ * the rest of the process. Workers a source starts, in any load, run until the source ends them.
  */
 export class CachedLodLoader extends BrowserCachedLodLoader {
   constructor(manager?: LoadingManager, options: CachedLodLoaderOptions = {}) {
@@ -220,7 +220,7 @@ async function installPage(): Promise<void> {
 }
 
 let users = 0;
-/** What the sessions running share, made by their first bake. */
+/** What the sessions running share: the canvas and renderer their first bake makes. */
 let current: Install | undefined;
 
 interface Install {
