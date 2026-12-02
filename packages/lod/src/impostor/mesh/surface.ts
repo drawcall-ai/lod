@@ -50,7 +50,7 @@ export interface SurfaceInputs {
 
 /** How a pass draws the surface. */
 interface Pass {
-  /** depth-parallax refinements; 0 for none */
+  /** steps of the depth-parallax walk; 0 for none */
   parallax: number;
   /** whether the target is multisampled: coverage then goes to alpha-to-coverage */
   multisampled: boolean;
@@ -139,7 +139,9 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const bStrongest = b.weight.greaterThanEqual(c.weight);
 
   // With parallax, the distance along the view ray to where it meets the strongest
-  // frame's surface, found by its depth walk.
+  // frame's surface, found by its depth walk. It is the depth of the last step's texel,
+  // one step behind the point the maps are read at: reading the depth there would cost
+  // another read, and at a depth edge the two can belong to different surfaces.
   const walk = () => {
     const strongest = planeOf(aStrongest, bStrongest);
     let uv: Node<"vec2"> = strongest.uv;
