@@ -103,7 +103,8 @@ export class Scatter extends THREE.Group {
       else if (placed.some(({ copies }) => copies.some(([, { color }]) => color))) node.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
       node.count = size;
       node.clusters = clusters;
-      // Forwarded to the Lod now rather than at the first render: a Lod reads them as `lods()` callers tune it.
+      // glts hands a node's instances to its Lod as the node's world matrix updates: now, as `lods()` callers tune the
+      // Lod before the first render, and it checks its clusters against its instances.
       node.updateMatrixWorld();
     }
   }

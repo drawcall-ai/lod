@@ -1,3 +1,4 @@
+import { EventDispatcher } from "three/webgpu";
 import { expect, it, vi } from "vitest";
 import { atDepth, frame } from "../../../src/levels/compile/pipelines.js";
 import { renderer } from "../../renderer.js";
@@ -29,18 +30,29 @@ it("gives a compile's own render context alone the depth it compiles for, failin
   }
 });
 
-it("waits for a frame of the XR session that starts while it waits, as a Quest runs no window frames then", async () => {
-  vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
+it("waits for frames of the XR session that presents, and of the window again once it ends, as a Quest runs no window frames meanwhile", async () => {
+  const windowFrame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
   const session = { requestAnimationFrame: vi.fn((callback: () => void) => (queueMicrotask(callback), 1)) };
+  let presenting: typeof session | null = null;
+  const xr = Object.assign(new EventDispatcher<{ sessionstart: {}; sessionend: {} }>(), { getSession: () => presenting });
   try {
-    const waited = frame(renderer);
-    vi.spyOn(renderer.xr, "getSession").mockReturnValue(session as unknown as XRSession);
-    renderer.xr.dispatchEvent({ type: "sessionstart" });
-    await waited;
+    const started = frame(xr);
+    presenting = session;
+    xr.dispatchEvent({ type: "sessionstart" });
+    await started;
     expect(session.requestAnimationFrame).toHaveBeenCalledOnce();
-    // Later waits ask the session alone.
-    await frame(renderer);
+    // While it presents, a wait asks the session alone.
+    await frame(xr);
     expect(session.requestAnimationFrame).toHaveBeenCalledTimes(2);
+    expect(windowFrame).toHaveBeenCalledOnce();
+    // A wait the session ends under takes the window's next frame.
+    session.requestAnimationFrame.mockReturnValue(1);
+    const ended = frame(xr);
+    presenting = null;
+    windowFrame.mockImplementation((callback) => (queueMicrotask(() => callback(0)), 1));
+    xr.dispatchEvent({ type: "sessionend" });
+    await ended;
+    expect(windowFrame).toHaveBeenCalledTimes(2);
   } finally {
     vi.restoreAllMocks();
   }
