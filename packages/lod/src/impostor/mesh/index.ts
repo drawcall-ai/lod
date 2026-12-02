@@ -85,7 +85,7 @@ export class ImpostorMesh extends Mesh<PlaneGeometry, ImpostorMaterial> {
   private disposed = false;
 
   constructor(impostor: Impostor, count = 1, options: ImpostorMeshOptions = {}, material?: ImpostorMaterial) {
-    // A material made from the impostor holds its atlases: the layers' decoded images, once a Lod encodes them, are spent.
+    // A material made from the impostor holds its atlases: the layers' decoded images, once a Lod encodes them or it is disposed, are spent.
     if (!material) validateImpostor(impostor);
     if (material && material.impostor !== impostor) throw new Error("ImpostorMesh: the material draws another impostor");
     // The card is built in the shader; the geometry carries the source's bounds so

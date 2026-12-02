@@ -99,7 +99,10 @@ describe("impostor codec", () => {
       return image;
     };
     const expected = await draw(new ImpostorMesh(baked));
-    const asImages = await draw(new ImpostorMesh(await decodeImpostorAsync(file)));
+    const drawn = await decodeImpostorAsync(file);
+    const asImages = await draw(new ImpostorMesh(drawn));
+    // Disposing the mesh closes its images, encoded or not.
+    expect(() => new ImpostorMesh(drawn)).toThrow(/decoded images are spent/);
     const decoded = await decodeImpostorAsync(file);
     const mesh = new ImpostorMesh(decoded);
     // Encoding one map closes its images, so a second material of them fails rather than race it.

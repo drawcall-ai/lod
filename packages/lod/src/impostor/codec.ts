@@ -20,7 +20,7 @@ export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Arra
  * Parses a file written by `encodeImpostorAsync`; needs `createImageBitmap`, a browser's or @drawcall/webgpu's while one
  * of its canvases is open. Its layers hold their decoded images, which make one ImpostorMesh: draw copies as its clones,
  * and decode the file again for other draw settings. A Lod drawing it replaces its atlases with GPU blocks encoded on
- * its renderer, which alone then draws them, and closes the images.
+ * its renderer, which alone then draws them; that, or disposing the mesh, closes the images.
  */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
   const { meta, layers } = await read(bytes);
@@ -39,11 +39,7 @@ export async function storedTexelPixels(bytes: Uint8Array): Promise<number> {
 /** The metadata of the impostor `bytes` holds, and its maps' encoded images, each map's levels. */
 async function read(bytes: Uint8Array): Promise<{ meta: ImpostorMeta; layers: Uint8Array[][] }> {
   const { header: meta, files } = await unpack(bytes, fail);
-  try {
-    validateMeta(meta);
-  } catch (error) {
-    fail(error instanceof Error ? error.message : "invalid metadata", error);
-  }
+  validateMeta(meta);
   const levels = mipLevels(meta);
   if (files.length !== meta.maps.length * levels) fail("files do not match the maps");
   return { meta, layers: meta.maps.map((_, i) => files.slice(i * levels, (i + 1) * levels)) };

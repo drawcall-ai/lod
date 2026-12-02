@@ -13,7 +13,7 @@ import { formatOf, threeFormat } from "./index.js";
  */
 const swaps = new WeakMap<Texture, { renderer?: Renderer; blocks?: Promise<Texture> }>();
 
-/** The decoded images each map holds: encoding one map closes them, so no other map may hold them. */
+/** The decoded images each map holds: disposing the map, as encoding it does, closes them, so no other map may hold them. */
 const owned = new WeakSet<ImageBitmap>();
 
 /**
@@ -35,6 +35,8 @@ export function decodedMap(mips: readonly ImageBitmap[]): Texture {
   map.flipY = false;
   map.needsUpdate = true;
   for (const mip of mips) owned.add(mip);
+  // The images are the map's alone, so they go with it, encoded or not.
+  map.addEventListener("dispose", () => mips.forEach((mip) => mip.close()));
   swaps.set(map, {});
   return map;
 }
@@ -80,7 +82,6 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   // three reads a texture's levels again only once it is marked for update.
   blocks.onUpdate = () => (blocks.mipmaps = blocks.mipmaps.map(({ width, height }) => ({ data: EMPTY, width, height })));
   swaps.set(blocks, { renderer, blocks: Promise.resolve(blocks) });
-  for (const image of images) image.close();
   map.dispose();
   return blocks;
 }
