@@ -42,7 +42,6 @@ export class Pipeline {
     timing: boolean,
   ) {
     this.output = new THREE.RenderPipeline(renderer, renderOutput(texture(this.target.texture), TONE_MAPPING, THREE.SRGBColorSpace));
-    this.output.outputColorTransform = false;
     this.timed = renderer.hasFeature("timestamp-query") && timing;
     // counted over the whole frame: three counts each render call on its own otherwise
     renderer.info.autoReset = false;
@@ -57,7 +56,7 @@ export class Pipeline {
       reversedDepthBuffer: true,
       powerPreference: "high-performance",
       trackTimestamp: timing,
-      // the samples of a headset's layer, which three takes from here; the canvas's output pass draws with them too
+      // the samples of a headset's layer, which three takes from here; the canvas's frame target has its own
       antialias: true,
     });
     renderer.xr.enabled = true;

@@ -380,10 +380,10 @@ it.each([false, true])("draws an impostor lit by a shadow-casting directional li
 it("draws a Lod's coloured impostor level for both eyes of a headset's camera, leaving the app a varying", { timeout: GPU_TIMEOUT }, async () => {
   const source = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
   const impostor = new ImpostorMesh(await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 16 }));
-  // A fade between the levels and the instances' colours are the Lod's own varyings.
+  // A fade between the levels, and the instances' colours through three's instanceColor varying.
   const lod = lodOf([{ object: source }, { object: impostor }], [at(0, 0)], { colors: [new Color(1, 0.5, 0)] });
   lod.forceLevel = 1;
-  // a draw that receives shadows passes its world position on too, as the city's impostors do
+  // a draw that receives shadows passes its world position on too
   lod.traverse((node) => (node.receiveShadow = true));
   const sun = new DirectionalLight(0xffffff, 3);
   sun.position.set(2, 6, 4);
@@ -409,7 +409,10 @@ it("draws a Lod's coloured impostor level for both eyes of a headset's camera, l
     const pixels = await render(scene, camera);
     // At most 15 of the 16 varyings a vertex stage passes on every WebGPU device: one stays the app's, for its fog or shading.
     const { vertexShader } = await renderer.debug.getShaderAsync(scene, camera, must(drawnMeshes(lod).find((mesh) => mesh instanceof ImpostorMesh)));
-    const varyings = must(vertexShader).match(/struct VaryingsStruct[^}]*/)?.[0].match(/@location/g) ?? [];
+    const varyings =
+      must(vertexShader)
+        .match(/struct VaryingsStruct[^}]*/)?.[0]
+        .match(/@location/g) ?? [];
     expect(varyings.length).toBeLessThanOrEqual(15);
     expect(errors).not.toHaveBeenCalled();
     // The middle of each eye's half, where the white box stands: its colour applied once, green half as bright as red.

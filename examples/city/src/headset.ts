@@ -55,7 +55,8 @@ export class Headset {
 
   /**
    * Puts the rig where `camera` is, facing its heading, and gives `camera` the head's pose and the projection of both
-   * eyes together; call it before the frame's work that reads the camera.
+   * eyes together; call it once per frame, before the frame's work that reads the camera: it turns the eyes'
+   * projections, which the session gives anew each frame, in place.
    */
   follow(camera: THREE.PerspectiveCamera): void {
     const { renderer, rig, head } = this;

@@ -104,7 +104,7 @@ Levels draw with copies of the source's materials, made once through three's `cl
 
 Apply a shared `Wind` after assembling a LOD and before its first render; arriving levels inherit the effect. A `Lod` that has rendered refuses wind: its shaders would build in a frame. When shadow maps refresh too slowly to follow the sway smoothly, use `new Wind({ animateShadows: false })` to cast from the rest pose. Keep the default when the shadow needs to follow the visible silhouette.
 
-Levels are chosen by on-screen size in CSS pixels on the actual render target, and in a WebXR session in each eye's pixels on the headset's layer, so a lower renderer pixel ratio saves shading, not geometry. Compile the initial scene with the actual camera and renderer before revealing it. Render every frame while finer levels load: they upload and compile only inside renders.
+Levels are chosen by on-screen size in CSS pixels on the actual render target, so a lower renderer pixel ratio saves shading, not geometry; in a WebXR session, by each eye's pixels on the headset's layer. Compile the initial scene with the actual camera and renderer before revealing it. Render every frame while finer levels load: they upload and compile only inside renders.
 
 ## Place instances, and bound them
 

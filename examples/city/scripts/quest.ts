@@ -21,8 +21,6 @@ declare const window: { city: City };
 
 const DEVTOOLS = 9223;
 const BROWSER = "com.oculus.browser";
-/** Page code: whether the page gets an animation frame within a second. */
-const ANIMATES = "new Promise((resolve) => { setTimeout(() => resolve(false), 1000); requestAnimationFrame(() => resolve(true)); })";
 
 const adb = (...command: string[]) => execFileSync("adb", command, { encoding: "utf8" });
 const metavr = (...command: string[]) => execFileSync("npx", ["-y", "@meta-quest/hzdb", ...command], { encoding: "utf8" });
@@ -113,6 +111,7 @@ function compositor(): { fps: number; gpu: number } {
   const lines = adb("logcat", "-d", "-s", "VrApi")
     .split("\n")
     .filter((line) => pids.some((pid) => line.includes(` ${pid} `)));
+  if (lines.length === 0) throw new Error("VrApi logged no frames of the browser");
   const median = (pattern: RegExp) => {
     const values = lines.flatMap((line) => pattern.exec(line)?.[1] ?? []).map(Number);
     return values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? NaN;
@@ -131,7 +130,17 @@ async function openTab(address: string): Promise<Page> {
   // the browser opens its DevTools socket once it has started
   const browser = await until(() => chromium.connectOverCDP(`http://localhost:${DEVTOOLS}`).catch(() => null), 30_000, "the browser's DevTools");
   const shown = async () => {
-    for (const page of browser.contexts().flatMap((context) => context.pages())) if (await page.evaluate(ANIMATES).catch(() => false)) return page;
+    for (const page of browser.contexts().flatMap((context) => context.pages())) {
+      // whether the page gets an animation frame within a second
+      const animates = page.evaluate(
+        () =>
+          new Promise<boolean>((resolve) => {
+            setTimeout(() => resolve(false), 1000);
+            requestAnimationFrame(() => resolve(true));
+          }),
+      );
+      if (await animates.catch(() => false)) return page;
+    }
     return null;
   };
   const page = await until(shown, 30_000, "a tab the browser shows");
