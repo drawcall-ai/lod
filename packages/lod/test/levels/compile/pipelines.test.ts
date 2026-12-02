@@ -45,9 +45,9 @@ it("waits for frames of the XR session that presents, and of the window again on
     await frame(xr);
     expect(session.requestAnimationFrame).toHaveBeenCalledTimes(2);
     expect(windowFrame).toHaveBeenCalledOnce();
-    // A wait the session ends under takes the window's next frame.
     // An ended session runs no more frames.
     session.requestAnimationFrame.mockImplementation(() => 1);
+    // A wait the session ends under takes the window's next frame.
     const ended = frame(xr);
     presenting = null;
     windowFrame.mockImplementation((callback) => (queueMicrotask(() => callback(0)), 1));

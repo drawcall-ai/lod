@@ -103,8 +103,8 @@ export class Scatter extends THREE.Group {
       else if (placed.some(({ copies }) => copies.some(([, { color }]) => color))) node.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
       node.count = size;
       node.clusters = clusters;
-      // glts hands a node's instances and clusters to its Lod as the node's world matrix updates: now, as NearTiles adds
-      // to the Lod's clusters before the first render.
+      // glts hands a node's instances and clusters to its Lod as the node's world matrix updates: now, so that the
+      // writers of taken ranges find the Lod's clusters once sealed.
       node.updateMatrixWorld();
     }
   }

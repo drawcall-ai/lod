@@ -14,8 +14,6 @@ test("a sealed scatter clusters the copies placed by region, with colours of 3 f
     await scatter.place(BOX, [at(1500), at(10), at(1600)]);
     await scatter.take(`${BOX}?computed`, 2, true);
     await scatter.seal();
-    // as a frame does, handing each node's instances to its Lod
-    scatter.updateMatrixWorld();
     const placed = await scatter.lod(BOX);
     const computed = await scatter.lod(`${BOX}?computed`);
     assert.ok(placed.instanceColor instanceof InstancedBufferAttribute);
