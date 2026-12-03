@@ -57,10 +57,10 @@ export interface LodOptions {
  * the GPU. `new Lod(levels)` is one object at the Lod's own transform.
  *
  * The attributes are assignable. A CPU attribute's edits draw once its `needsUpdate` is set (within its update ranges,
- * which the Lod takes and clears), as an InstancedMesh's do. A StorageInstancedBufferAttribute, such as one the app's
- * compute pass writes, is read in place, every frame; a storage colour holds four floats per instance. A matrix of
- * scale 0 draws nothing. Instance matrices may scale arbitrarily; the Lod's own transform and its parents should scale
- * uniformly.
+ * which the Lod takes and clears), as an InstancedMesh's do; edits made before the Lod first draws need no
+ * `needsUpdate`. A StorageInstancedBufferAttribute, such as one the app's compute pass writes, is read in place, every
+ * frame; a storage colour holds four floats per instance. A matrix of scale 0 draws nothing. Instance matrices may
+ * scale arbitrarily; the Lod's own transform and its parents should scale uniformly.
  *
  * Which levels load and which level meshes draw for a camera follow from the instances' bounds: per cluster, its box
  * and scales; without clusters, `boundingBox` around the first `count` instances, else what the CPU measures of a CPU
@@ -78,12 +78,12 @@ export interface LodOptions {
  * renderer drawing it is its error. Sequential cameras are supported; a nested render with a camera that the outer
  * render also draws with replaces that camera's instance lists, so exclude the Lod from it with camera layers.
  *
- * Level templates are cloned, then their meshes are instanced, as children of the Lod on its layers; it sets each
- * one's `visible` per camera, so hide the Lod itself, never its level meshes. Skinned meshes, InstancedMeshes (except ImpostorMesh),
- * lines, points, sprites and LODs in levels are refused, as are ShaderMaterials; use static meshes with node materials
- * or supported built-in materials. Build a new Lod after adding or moving meshes within a level: geometry is measured
- * at construction or arrival. For external detail, leave level 0 empty and draw the instances that `getLevelAt`
- * reports there.
+ * Level templates are cloned, then their meshes are instanced, each keeping its template's renderOrder, castShadow and
+ * receiveShadow, as children of the Lod on its layers; it sets each one's `visible` per camera, so hide the Lod itself,
+ * never its level meshes. Skinned meshes, InstancedMeshes (except ImpostorMesh), lines, points, sprites and LODs in
+ * levels are refused, as are ShaderMaterials; use static meshes with node materials or supported built-in materials.
+ * Build a new Lod after adding or moving meshes within a level: geometry is measured at construction or arrival. For
+ * external detail, leave level 0 empty and draw the instances that `getLevelAt` reports there.
  */
 export class Lod extends Object3D<LodEventMap> {
   /** Multiplies every measured height: below 1, cheaper levels take over sooner. */
@@ -140,6 +140,8 @@ export class Lod extends Object3D<LodEventMap> {
    */
   private readonly sentinel: Mesh<InstancedBufferGeometry>;
   private warned = false;
+  /** Whether the instances were taken in whole, every edit marked or not, once a renderer drew the Lod. */
+  private takenWhole = false;
 
   /** `levels[0]` is the source; empty only as the target of `copy`. `count` instances, at the Lod's origin to start with. */
   constructor(levels: readonly LodLevel[], count = 1, options: LodOptions = {}) {
@@ -147,7 +149,7 @@ export class Lod extends Object3D<LodEventMap> {
     if (!Number.isInteger(count) || count < 0) throw new RangeError(`Lod: count must be a nonnegative integer, not ${count}`);
     this.count = count;
     this.instanceMatrix = identities(count);
-    this.instances.refresh(this);
+    this.instances.refresh(this, false);
     this.drawn = { matrices: this.instances.matrixStorage, colors: this.instances.colorStorage };
     this.sentinel = this.makeSentinel();
     this.built = this.init(levels);
@@ -305,7 +307,9 @@ export class Lod extends Object3D<LodEventMap> {
   /** Take in the attributes, clusters and cullDistance as they are now, and bound the instances. */
   private refresh(): void {
     const { lists, meshes, shape } = this.built;
-    this.instances.refresh(this);
+    const whole = !this.takenWhole && this.built.loads.renderer !== null;
+    this.takenWhole ||= whole;
+    this.instances.refresh(this, whole);
     const survivors = this.cullDistance?.scaleSurvivors ?? false;
     const matrices = survivors ? lists.scaledMatrices(this.instanceMatrix.count) : this.instances.matrixStorage;
     const colors = this.instances.colorStorage;

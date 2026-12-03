@@ -35,7 +35,7 @@ export class Casters {
       if (!node.castShadow) return;
       castBothSides(node);
       const scale = node.matrixWorld.getMaxScaleOnAxis();
-      this.meshes.push({ mesh: node, size: 2 * ownSphere(node).radius * scale });
+      this.meshes.push({ mesh: node, size: 2 * ownRadius(node) * scale });
     });
   }
 
@@ -51,20 +51,35 @@ export class Casters {
 }
 
 /**
- * The bounding sphere of `mesh`'s geometry alone. A Lod bounds its level meshes' geometry by all their instances (an
- * impostor's cards keep their own), so those are measured from their vertices, which hold one instance.
+ * The bounding radius of `mesh`'s geometry alone: for a Lod's level mesh, in an instance's space, else in its own. A Lod
+ * bounds its level meshes' geometry by all their instances (an impostor's cards keep their own), so those are measured
+ * from the vertices they share with a level object's mesh, scaled by the largest placement of such a mesh in an
+ * instance.
  */
-function ownSphere(mesh: THREE.Mesh): THREE.Sphere {
-  const geometry: THREE.BufferGeometry = mesh.geometry;
-  if (mesh.parent instanceof Lod && !(mesh instanceof ImpostorMesh)) {
-    // (CPU only: never drawn, so it holds no GPU buffers to dispose)
-    const vertices = new THREE.BufferGeometry().setAttribute("position", geometry.getAttribute("position"));
-    vertices.computeBoundingSphere();
-    if (!vertices.boundingSphere) throw new Error(`${mesh.name}: no vertices to bound`);
-    return vertices.boundingSphere;
+function ownRadius(mesh: THREE.Mesh): number {
+  const { parent } = mesh;
+  if (!(parent instanceof Lod) || mesh instanceof ImpostorMesh) return sphereOf(mesh.geometry, mesh.name).radius;
+  // The Lod's sentinel, the one mesh of its own not drawing a level, bounds all the instances: measured as it is.
+  if (mesh.geometry instanceof THREE.InstancedBufferGeometry) return sphereOf(mesh.geometry, mesh.name).radius;
+  const position = mesh.geometry.getAttribute("position");
+  let scale = 0;
+  for (const { object } of parent.levels) {
+    if (!object) continue;
+    object.updateWorldMatrix(true, true);
+    const outside = object.parent ? object.parent.matrixWorld.clone().invert() : new THREE.Matrix4();
+    object.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || node.geometry.getAttribute("position") !== position) return;
+      scale = Math.max(scale, outside.clone().multiply(node.matrixWorld).getMaxScaleOnAxis());
+    });
   }
+  if (scale === 0) throw new Error(`${mesh.name}: no level of its Lod draws it`);
+  // (CPU only: never drawn, so it holds no GPU buffers to dispose)
+  return sphereOf(new THREE.BufferGeometry().setAttribute("position", position), mesh.name).radius * scale;
+}
+
+function sphereOf(geometry: THREE.BufferGeometry, name: string): THREE.Sphere {
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  if (!geometry.boundingSphere) throw new Error(`${mesh.name}: no bounding sphere`);
+  if (!geometry.boundingSphere) throw new Error(`${name}: no bounding sphere`);
   return geometry.boundingSphere;
 }
 

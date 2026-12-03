@@ -21,6 +21,7 @@ import {
   float,
   fract,
   instanceIndex,
+  mat3,
   max,
   modelWorldMatrix,
   normalLocal,
@@ -32,6 +33,7 @@ import {
   renderGroup,
   select,
   storage,
+  tangentLocal,
   uniform,
   uniformGroup,
   varying,
@@ -82,10 +84,11 @@ export interface FadeSource {
   /** debug tint, white when off */
   tint: Color;
   /**
-   * For a plain mesh of a Lod's level: the instances it draws, and `space`, where its geometry's space sits in the
-   * source's (a Lod draws template geometry moved into the instance's space). An ImpostorMesh carries its own instances.
+   * For a plain mesh of a Lod's level: the instances it draws, and `placement`, where its template's geometry sits in
+   * the instance's space, which the shader applies before the instance's matrix, so that the geometry draws as it is.
+   * An ImpostorMesh carries its own instances.
    */
-  level?: { readonly instances: DrawnInstances; readonly space: Matrix4 };
+  level?: { readonly instances: DrawnInstances; readonly placement: Matrix4 };
 }
 
 /**
@@ -121,16 +124,17 @@ function instancesOf(object: Object3D): { matrices: StorageInstancedBufferAttrib
   return isInstancedMesh(object) && isStorageInstanced(object.instanceMatrix) ? { matrices: object.instanceMatrix, colors: null } : null;
 }
 
-/** Where `object`'s geometry space sits in its source's: moved for a Lod's plain level mesh (see `FadeSource`). */
-export const spaceOf = (object: Object3D | null): Matrix4 | null => levelOf(object)?.space ?? null;
+const IDENTITY = new Matrix4();
+/** Where this draw's geometry sits in its instance's space: a Lod's plain level mesh's placement, else the identity. */
+export const placement = uniform(new Matrix4()).onObjectUpdate(({ object }) => levelOf(object)?.placement ?? IDENTITY);
 
 // The draw buffers below are replaced per object, so they stay out of three's texture-keyed
 // binding caches: each render object has its own bindings of this group, while its shader
 // reads the shared nodes.
 const instanceGroup = uniformGroup("lodInstances", 2, NodeUpdateType.OBJECT);
 
-const identity = new StorageInstancedBufferAttribute(new Float32Array(new Matrix4().elements), 16);
-const matrices = storage(identity, "mat4", 0)
+const identityStorage = new StorageInstancedBufferAttribute(new Float32Array(new Matrix4().elements), 16);
+const matrices = storage(identityStorage, "mat4", 0)
   .setName("lodInstanceMatrices")
   .setGroup(instanceGroup)
   .toReadOnly()
@@ -187,12 +191,16 @@ export function passInstanceColor(): void {
   instanceColor.assign(colors.element(instance().mul(colorIndex)).xyz);
 }
 
-/** Apply the level's shared instance bindings before its own deformation, as Three does for InstancedMesh. */
+/**
+ * Place the geometry by its placement and the level's shared instance bindings, before its own deformation, as Three
+ * does for InstancedMesh.
+ */
 export function placeInstances(builder: NodeBuilder): void {
   if (!levelOf(builder.object)) return;
-  const matrix = matrices.element(instance());
+  const matrix = matrices.element(instance()).mul(placement);
   positionLocal.assign(matrix.mul(positionLocal).xyz);
   if (builder.geometry.hasAttribute("normal")) normalLocal.assign(transformNormal(normalLocal, matrix));
+  if (builder.geometry.hasAttribute("tangent")) tangentLocal.assign(mat3(matrix).mul(tangentLocal));
   passInstanceColor();
 }
 

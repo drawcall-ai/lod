@@ -16,12 +16,16 @@ export class Mirror {
     this.version = source.version;
   }
 
-  /** Take in the source's edits: the ranges the app marked changed, all of it without any. Whether it changed. */
-  refresh(): boolean {
+  /**
+   * Take in the source's edits: all of it while `whole`, else the ranges the app marked changed, all of it without
+   * any. Whether it changed.
+   */
+  refresh(whole: boolean): boolean {
     const { source, attribute } = this;
-    if (source.version === this.version) return false;
+    if (!whole && source.version === this.version) return false;
     this.version = source.version;
-    for (const { start, count } of source.updateRanges) attribute.addUpdateRange(start, count);
+    if (whole) attribute.clearUpdateRanges();
+    else for (const { start, count } of source.updateRanges) attribute.addUpdateRange(start, count);
     source.clearUpdateRanges();
     attribute.needsUpdate = true;
     return true;
@@ -43,12 +47,15 @@ export class ColorMirror {
     this.version = source.version;
   }
 
-  /** Take in the source's edits: the instances of the ranges the app marked changed, all without any. Whether it changed. */
-  refresh(): boolean {
+  /**
+   * Take in the source's edits: all instances while `whole`, else those of the ranges the app marked changed, all
+   * without any. Whether it changed.
+   */
+  refresh(whole: boolean): boolean {
     const { source, attribute } = this;
-    if (source.version === this.version) return false;
+    if (!whole && source.version === this.version) return false;
     this.version = source.version;
-    const ranges = source.updateRanges.length > 0 ? source.updateRanges : [{ start: 0, count: source.array.length }];
+    const ranges = !whole && source.updateRanges.length > 0 ? source.updateRanges : [{ start: 0, count: source.array.length }];
     for (const { start, count } of ranges) {
       const first = Math.floor(start / 3);
       const end = Math.min(Math.ceil((start + count) / 3), source.count);

@@ -9,6 +9,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshBasicNodeMaterial,
   MeshStandardMaterial,
   NodeMaterial,
   OrthographicCamera,
@@ -25,8 +26,9 @@ import {
   type Camera,
   type Object3D,
 } from "three/webgpu";
-import { Fn, float, instanceIndex, mat4, storage, uniform } from "three/tsl";
+import { Fn, float, instanceIndex, mat4, normalWorld, positionGeometry, select, storage, tangentWorld, uniform, vec3 } from "three/tsl";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fadeSourceOf } from "../src/levels/fade.js";
 import { ARRIVAL_MS } from "../src/levels/manager.js";
 import { checkRenderer } from "../src/levels/renderer.js";
 import { Lod } from "../src/lod.js";
@@ -81,6 +83,9 @@ function sunlit(objects: Object3D[], { z = 0, height, texels, extent }: { z?: nu
   };
   return { scene: new Scene().add(...objects, ground, sun, sun.target), sun, dispose };
 }
+
+/** The RGBA bytes of the pixel at column `x` of the middle row of a 64 px square render. */
+const middlePixel = (pixels: Uint8Array, x: number) => Array.from(pixels.subarray((32 * 64 + x) * 4, (32 * 64 + x + 1) * 4));
 
 describe("Lod", { timeout: GPU_TIMEOUT }, () => {
   it.each([
@@ -171,6 +176,68 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
     lod.dispose();
   });
 
+  it("draws a level's geometry as it is, for a material reading its positions, keeping its render order", async () => {
+    // Left half black, right half white, by the geometry's own x, placed 2 to the right of the instance.
+    const material = new MeshBasicNodeMaterial();
+    material.colorNode = select(positionGeometry.x.greaterThan(0), vec3(1), vec3(0));
+    const mesh = new Mesh(new PlaneGeometry(4, 4), material);
+    mesh.position.x = 2;
+    mesh.renderOrder = -1;
+    const lod = lodOf([{ object: new Group().add(mesh) }], 1);
+    const drawn = must(drawnMeshes(lod)[0]);
+    expect(drawn.geometry.getAttribute("position")).toBe(mesh.geometry.getAttribute("position"));
+    expect(drawn.renderOrder).toBe(-1);
+    const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 20);
+    camera.position.z = 10;
+    const scene = new Scene().add(lod);
+    // The first render binds the Lod to the renderer and draws nothing of it.
+    await render(scene, camera);
+    const pixels = await render(scene, camera);
+    // World x 1 and 3, inside the plane's halves.
+    expect([middlePixel(pixels, 40), middlePixel(pixels, 56)]).toEqual([
+      [0, 0, 0, 255],
+      [255, 255, 255, 255],
+    ]);
+    lod.dispose();
+    mesh.geometry.dispose();
+    material.dispose();
+  });
+
+  it("turns a level's normals and tangents by its placement and its instance", async () => {
+    // Normals tilted toward +x and tangents along +x, each turned a quarter about z by both, end up toward -x: red for
+    // the normal, green for the tangent; a quarter turn alone leaves either at x 0, black.
+    const geometry = new PlaneGeometry(4, 4);
+    geometry.computeTangents();
+    const normals = geometry.getAttribute("normal");
+    for (let i = 0; i < normals.count; i++) normals.setXYZ(i, Math.SQRT1_2, 0, Math.SQRT1_2);
+    const material = new MeshBasicNodeMaterial();
+    const toward = (direction: typeof normalWorld) => select(direction.x.lessThan(-0.5), float(1), float(0));
+    material.colorNode = vec3(toward(normalWorld), toward(tangentWorld), 0);
+    const mesh = new Mesh(geometry, material);
+    mesh.rotation.z = Math.PI / 2;
+    const lod = lodOf([{ object: new Group().add(mesh) }], [new Matrix4().makeRotationZ(Math.PI / 2)]);
+    const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 20);
+    camera.position.z = 10;
+    const scene = new Scene().add(lod);
+    await render(scene, camera);
+    const pixels = await render(scene, camera);
+    expect(middlePixel(pixels, 32)).toEqual([255, 255, 0, 255]);
+    lod.dispose();
+    geometry.dispose();
+    material.dispose();
+  });
+
+  it("takes in instances placed before its first render without needsUpdate, as an InstancedMesh does", async () => {
+    // Placed aside, where the instance's bounds, measured with the identity the Lod starts with, would cull it.
+    const lod = new Lod([{ object: box("source") }]);
+    lod.setMatrixAt(0, new Matrix4().makeTranslation(100, 0, -distanceAt(100)));
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
+    camera.position.x = 100;
+    await renderSorted(lod, camera);
+    expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(100))]]);
+    lod.dispose();
+  });
+
   it("takes in the instances an app moved in its CPU instanceMatrix once marked, getLevelAt read in between", async () => {
     const { lod, camera } = boxesAtHeights([100, 100]);
     await renderSorted(lod, camera);
@@ -222,6 +289,8 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
   it("keeps both visible instances on screen when the first receiver draws a shadow map containing only one", async () => {
     const source = new Mesh(new BoxGeometry(), new MeshStandardMaterial({ emissive: 0xffffff }));
     source.castShadow = source.receiveShadow = true;
+    // The receiver starts its camera draw, then renders itself into the map before that draw reaches the GPU.
+    source.renderOrder = -1;
     const lod = lodOf(
       [{ object: source }],
       [-3, 3].map((x) => new Matrix4().makeTranslation(x, 0, 0)),
@@ -231,8 +300,6 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
     const { scene, sun, dispose } = sunlit([lod], { height: 10, texels: 64, extent: 2 });
     sun.position.x = sun.target.position.x = -3;
     sun.shadow.autoUpdate = false;
-    // The receiver starts its camera draw, then renders itself into the map before that draw reaches the GPU.
-    for (const mesh of drawnMeshes(lod)) mesh.renderOrder = -1;
     try {
       sun.shadow.needsUpdate = true;
       await render(scene, camera);
@@ -240,7 +307,7 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
       for (const refresh of [false, true, false]) {
         sun.shadow.needsUpdate = refresh;
         const pixels = await render(scene, camera);
-        for (const x of [8, 56]) expect(pixels[(32 * 64 + x) * 4], `x=${x}, refresh=${refresh}`).toBeGreaterThan(200);
+        for (const x of [8, 56]) expect(middlePixel(pixels, x)[0], `x=${x}, refresh=${refresh}`).toBeGreaterThan(200);
       }
     } finally {
       dispose();
@@ -307,8 +374,7 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
     try {
       const shadow = await render(world().add(lod), camera);
       const lit = await render(world(), camera.clone());
-      const center = (32 * 64 + 32) * 4;
-      expect(shadow[center]).toBeLessThan((lit[center] ?? 0) * 0.8);
+      expect(middlePixel(shadow, 32)[0]).toBeLessThan((middlePixel(lit, 32)[0] ?? 0) * 0.8);
     } finally {
       renderer.shadowMap.enabled = false;
       lod.dispose();
@@ -718,9 +784,11 @@ function contains(lod: Lod, matrix: Matrix4, sway = 0): void {
     const sphere = must(mesh.geometry.boundingSphere);
     const bounds = sphere.clone().applyMatrix4(lod.matrixWorld);
     const vertices = mesh.geometry.getAttribute("position");
+    // A plain level mesh draws its template's vertices as they are, placed in the shader; an impostor's cards place themselves.
+    const placement = fadeSourceOf(mesh)?.level?.placement ?? new Matrix4();
     for (let i = 0; i < vertices.count; i++) {
       for (const direction of [-1, 1]) {
-        point.fromBufferAttribute(vertices, i);
+        point.fromBufferAttribute(vertices, i).applyMatrix4(placement);
         point.x += direction * point.y * sway;
         point.applyMatrix4(matrix).applyMatrix4(lod.matrixWorld);
         expect(bounds.containsPoint(point)).toBe(true);
@@ -766,12 +834,7 @@ describe("a Lod's bounds", { timeout: GPU_TIMEOUT }, () => {
     source.updateMatrixWorld(true);
     const coarse = new Mesh(new BoxGeometry(20, 10, 2), material);
     coarse.position.set(30, 10, 0);
-    coarse.geometry.computeTangents();
     const lod = lodOf([{ object: source }, { object: coarse }], 1);
-    const translated = must(drawnMeshes(lod)[1]);
-    expect(new Vector3().fromBufferAttribute(translated.geometry.getAttribute("position"), 0).toArray()).toEqual([40, 15, 1]);
-    expect(new Vector3().fromBufferAttribute(coarse.geometry.getAttribute("position"), 0).toArray()).toEqual([10, 5, 1]);
-    for (const name of ["normal", "tangent"]) expect(translated.geometry.getAttribute(name).array).toEqual(coarse.geometry.getAttribute(name).array);
     must(lod.levels[1]).maxPixels = 70;
     renderLod(lod, camera());
     // The source's max-axis sphere gives ~52px. Using the full geometry envelope would choose level zero here.
@@ -846,7 +909,7 @@ describe("a Lod's shaders", { timeout: GPU_TIMEOUT }, () => {
       const builds = vi.spyOn(NodeMaterial.prototype, "setup");
       const pixels = await render(scene, camera);
       expect(builds).not.toHaveBeenCalled();
-      expect(Array.from(pixels.slice((32 * 64 + 32) * 4, (32 * 64 + 32) * 4 + 4))).toEqual([255, 0, 0, 255]);
+      expect(middlePixel(pixels, 32)).toEqual([255, 0, 0, 255]);
     } finally {
       lod.dispose();
     }

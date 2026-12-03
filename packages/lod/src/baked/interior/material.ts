@@ -1,6 +1,5 @@
 import {
   InterpolationSamplingType,
-  Matrix4,
   MeshStandardNodeMaterial,
   PhysicalLightingModel,
   StorageBufferAttribute,
@@ -27,7 +26,6 @@ import {
   ivec2,
   length,
   log2,
-  mat4,
   materialEnvIntensity,
   max,
   min,
@@ -42,14 +40,12 @@ import {
   storage,
   texture,
   textureLoad,
-  uniform,
   uv,
   varying,
   vec2,
   vec3,
-  vec4,
 } from "three/tsl";
-import { instanceMatrixOf, spaceOf } from "../../levels/fade.js";
+import { instanceMatrixOf, placement } from "../../levels/fade.js";
 import { isScene } from "../../three.js";
 import { affine, column, contextNode, isNodeOf, isOrthographic } from "../../tsl.js";
 import { FACES, type Faces } from "./faces.js";
@@ -68,10 +64,6 @@ export interface Rooms extends Faces {
    */
   windows: DataTexture;
 }
-
-const identity = new Matrix4();
-/** Where the drawn mesh's geometry space sits in the source's: moved where a Lod draws it (see `spaceOf`). */
-const space = uniform(new Matrix4()).onObjectUpdate(({ object }) => spaceOf(object) ?? identity);
 
 function flat<T>(node: Node<T>): Node<T> {
   return varying(node).setInterpolation(InterpolationSamplingType.FLAT);
@@ -157,10 +149,10 @@ class InteriorLightingModel extends PhysicalLightingModel {
 
     // The view ray in the source's space, and the source's space to world.
     const instance = instanceMatrixOf(builder.object);
-    const toWorld = affine((instance ? modelWorldMatrix.mul(instance) : modelWorldMatrix).mul(affineInverse(space)));
+    const toWorld = affine((instance ? modelWorldMatrix.mul(instance) : modelWorldMatrix).mul(placement));
     const back = column(cameraWorldMatrix, 2).xyz;
     const worldRay = select(isOrthographic(cameraProjectionMatrix), back.negate(), positionWorld.sub(cameraPosition));
-    const point = varying(space.mul(vec4(positionGeometry, 1)).xyz);
+    const point = varying(positionGeometry);
     const ray = varying(toWorld.solve(worldRay));
     const [x, y, z] = toWorld.normalColumns.map(flat);
     if (!x || !y || !z) throw new Error("bakeMesh: a normal matrix has three columns");
@@ -238,11 +230,4 @@ function sceneEnvironment(builder: NodeBuilder): Texture | null {
   if (!isScene(scene)) return null;
   if (scene.environmentNode) throw new Error("InteriorMappingMaterial: rooms are lit by an environment texture, not a scene's environmentNode");
   return scene.environment;
-}
-
-/** The inverse of an affine `m`, as a matrix: the linear part's inverse and the translation undone. */
-function affineInverse(m: Node<"mat4">): Node<"mat4"> {
-  const inverse = affine(m);
-  const solve = (v: Node<"vec3">) => vec4(inverse.solve(v), 0);
-  return mat4(solve(vec3(1, 0, 0)), solve(vec3(0, 1, 0)), solve(vec3(0, 0, 1)), vec4(inverse.unproject(vec3(0, 0, 0)), 1));
 }
