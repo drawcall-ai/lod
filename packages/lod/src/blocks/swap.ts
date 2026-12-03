@@ -1,7 +1,7 @@
 import { CompressedTexture, Texture, UnsignedByteType, type Object3D, type Renderer } from "three/webgpu";
 import { sampleLike } from "../codec/sampling.js";
 import { textureSlots } from "../textures.js";
-import { deviceOf, encodeTexture } from "./encode.js";
+import { deviceOf, encodeImages } from "./encode.js";
 import { formatOf, threeFormat } from "./index.js";
 
 // The maps of a decoded level, a mesh's or an impostor's: images until a Lod draws them, then GPU blocks encoded on its
@@ -58,13 +58,7 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   if (width % 4 || height % 4) return map;
   const device = deviceOf(renderer);
   const format = formatOf(device);
-  const chain = upload(device, images);
-  let bytes: Uint8Array[];
-  try {
-    bytes = await encodeTexture(device, format, chain);
-  } finally {
-    chain.destroy();
-  }
+  const bytes = await encodeImages(device, format, images);
   const levels = bytes.map((data, m) => ({ data, width: Math.max(1, width >> m), height: Math.max(1, height >> m) }));
   const blocks = new CompressedTexture(levels, width, height, threeFormat(format), UnsignedByteType);
   sampleLike(blocks, map);
@@ -72,26 +66,11 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   // three reads a texture's levels again only once it is marked for update.
   blocks.onUpdate = () => (blocks.mipmaps = blocks.mipmaps.map(({ width, height }) => ({ data: EMPTY, width, height })));
   swaps.set(blocks, { renderer, blocks: Promise.resolve(blocks) });
-  for (const image of images) image.close();
   map.dispose();
   return blocks;
 }
 
 const EMPTY = new Uint8Array(0);
-
-/** `mips`, a mip chain, as an RGBA8 texture on `device` that gputex encodes. */
-function upload(device: GPUDevice, mips: readonly ImageBitmap[]): GPUTexture {
-  const [base] = mips;
-  if (!base) throw new Error("@drawcall/lod: a map has no mips");
-  const texture = device.createTexture({
-    size: [base.width, base.height],
-    format: "rgba8unorm",
-    mipLevelCount: mips.length,
-    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-  });
-  mips.forEach((source, mipLevel) => device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, [source.width, source.height]));
-  return texture;
-}
 
 function fail(map: Texture): never {
   throw new Error(`@drawcall/lod: the decoded map "${map.name}" holds no image bitmaps`);

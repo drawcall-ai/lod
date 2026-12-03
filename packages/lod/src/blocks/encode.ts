@@ -7,11 +7,37 @@ import type { BlockFormat } from "./index.js";
 /** gputex's encoders per device, one per format, each made and compiled at its first encode. */
 const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
 
-/** Every mip level of `chain`, an RGBA8 texture on `device`, as blocks of `format`, in one compute pass. */
-export async function encodeTexture(device: GPUDevice, format: BlockFormat, chain: GPUTexture): Promise<Uint8Array[]> {
+/**
+ * `mips`, a mip chain, as blocks of `format` encoded on `device`, one level each; closes the images. Maps encode one at a
+ * time, so a map waiting its turn holds only its images, not their texels on the GPU too.
+ */
+export async function encodeImages(device: GPUDevice, format: BlockFormat, mips: readonly ImageBitmap[]): Promise<Uint8Array[]> {
   const encoder = await encoderOf(device, format);
-  const { levels } = await inOrder(encoder, () => encoder.encodeMipChainFromTexture(chain));
-  return levels.map(({ data }) => data);
+  return inOrder(encoder, async () => {
+    const chain = upload(device, mips);
+    // The copies took the images' texels as they were queued.
+    for (const mip of mips) mip.close();
+    try {
+      const { levels } = await encoder.encodeMipChainFromTexture(chain);
+      return levels.map(({ data }) => data);
+    } finally {
+      chain.destroy();
+    }
+  });
+}
+
+/** `mips` as an RGBA8 texture on `device` that gputex encodes. */
+function upload(device: GPUDevice, mips: readonly ImageBitmap[]): GPUTexture {
+  const [base] = mips;
+  if (!base) throw new Error("@drawcall/lod: a map has no mips");
+  const texture = device.createTexture({
+    size: [base.width, base.height],
+    format: "rgba8unorm",
+    mipLevelCount: mips.length,
+    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  mips.forEach((source, mipLevel) => device.queue.copyExternalImageToTexture({ source }, { texture, mipLevel }, [source.width, source.height]));
+  return texture;
 }
 
 /** Each encoder's encodes, run one at a time: an encoder reads back through staging buffers of its own. */
