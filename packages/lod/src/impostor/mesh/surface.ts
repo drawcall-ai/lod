@@ -140,8 +140,8 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
 
   // With parallax, the distance along the view ray to where it meets the strongest
   // frame's surface, found by its depth walk. It is the depth of the last step's texel,
-  // one step behind the point the maps are read at: reading the depth there would cost
-  // another read, and at a depth edge the two can belong to different surfaces.
+  // one step behind the point the maps are read at, which saves a read; at a depth edge
+  // the depth can then belong to a different surface than the colour.
   const walk = () => {
     const strongest = planeOf(aStrongest, bOverC);
     let uv: Node<"vec2"> = strongest.uv;
