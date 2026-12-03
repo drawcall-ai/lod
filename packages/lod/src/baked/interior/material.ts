@@ -44,8 +44,10 @@ import {
   varying,
   vec2,
   vec3,
+  Fn,
 } from "three/tsl";
 import { instanceMatrixOf, placement } from "../../levels/fade.js";
+import { at } from "../../at.js";
 import { isScene } from "../../three.js";
 import { affine, column, contextNode, isNodeOf, isOrthographic } from "../../tsl.js";
 import { FACES, type Faces } from "./faces.js";
@@ -147,14 +149,15 @@ class InteriorLightingModel extends PhysicalLightingModel {
     const faceSize = rooms.response.image.width;
     const [width, height] = [rooms.windows.image.width, rooms.windows.image.height];
 
-    // The view ray in the source's space, and the source's space to world.
+    // The view ray in the source's space, and the source's space to world: built in the vertex stage, under the
+    // varyings that pass them on, so the fragment stage neither reads the instance nor inverts its matrix.
     const instance = instanceMatrixOf(builder.object);
-    const toWorld = affine((instance ? modelWorldMatrix.mul(instance) : modelWorldMatrix).mul(placement));
+    const toWorld = () => affine((instance ? modelWorldMatrix.mul(instance) : modelWorldMatrix).mul(placement));
     const back = column(cameraWorldMatrix, 2).xyz;
     const worldRay = select(isOrthographic(cameraProjectionMatrix), back.negate(), positionWorld.sub(cameraPosition));
     const point = varying(positionGeometry);
-    const ray = varying(toWorld.solve(worldRay));
-    const [x, y, z] = toWorld.normalColumns.map(flat);
+    const ray = varying(Fn((): Node<"vec3"> => toWorld().solve(worldRay))());
+    const [x, y, z] = [0, 1, 2].map((i) => flat(Fn((): Node<"vec3"> => at(toWorld().normalColumns, i))()));
     if (!x || !y || !z) throw new Error("bakeMesh: a normal matrix has three columns");
 
     const share = texture(rooms.windows, uv()).g;
