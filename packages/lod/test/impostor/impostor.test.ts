@@ -51,13 +51,10 @@ describe("validateImpostor", () => {
     expect(() => validateImpostor(change === null ? null : { ...valid, ...change })).toThrow(error);
   });
 
-  it("accepts decoded images, all open and of each level's size, in place of texels", async () => {
+  it("accepts decoded images of each level's size in place of texels", async () => {
     const images = () => Promise.all([16, 8, 4].map((size) => createImageBitmap(new ImageData(size, size))));
     const layers = await Promise.all([0, 1, 2].map(images));
     expect(() => validateImpostor({ ...valid, layers })).not.toThrow();
     expect(() => validateImpostor({ ...valid, layers: layers.map((layer) => [layer[0], ...chain(bytes).slice(1)]) })).toThrow(/level 1 must be an open 8²/);
-    const [closed] = layers[0] ?? [];
-    closed?.close();
-    expect(() => validateImpostor({ ...valid, layers })).toThrow(/level 0 must be an open 16²/);
   });
 });

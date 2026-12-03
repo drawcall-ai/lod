@@ -59,7 +59,7 @@ const sphere = new Sphere();
  * source was baked), set with `setMatrixAt`, and instance colours with `setColorAt`.
  * Lighting, fog, shadows and colour go through three's MeshStandardNodeMaterial; a clone
  * shares its material, and with it its textures and its shader. Clone one mesh rather
- * than make another of the same impostor, which uploads the impostor's textures again: a
+ * than make another of the same impostor, which uploads the impostor's textures again. A
  * decoded impostor's images close once a Lod encodes them (see `decodeImpostorAsync`).
  *
  * It draws nothing of an instance into a directional light's shadow map whose texels are

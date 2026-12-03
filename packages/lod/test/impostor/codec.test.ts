@@ -81,10 +81,13 @@ describe("impostor codec", () => {
     }
   });
 
-  it("closes a decoded impostor's images once encodeMaps encodes them, its mesh still cloning", { timeout: GPU_TIMEOUT }, async () => {
+  it("closes a decoded impostor's images as encodeMaps encodes them, so only clones of that mesh draw on", { timeout: GPU_TIMEOUT }, async () => {
     const decoded = await decodeImpostorAsync(await encodeImpostorAsync(make(["base", "normalDepth", "orm"])));
     const mesh = new ImpostorMesh(decoded);
+    const other = new ImpostorMesh(decoded);
     await encodeMaps(mesh, renderer);
+    await expect(encodeMaps(other, renderer)).rejects.toThrow(/no open image bitmaps/);
+    other.dispose();
     expect(mesh.material.textures.every((texture) => texture instanceof CompressedTexture)).toBe(true);
     expect(decoded.layers.flat().every((image) => image instanceof ImageBitmap && image.width === 0)).toBe(true);
     expect(() => new ImpostorMesh(decoded)).toThrow(/must be an open 64² ImageBitmap/);

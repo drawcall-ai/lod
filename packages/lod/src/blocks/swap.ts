@@ -51,7 +51,7 @@ export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<
 
 async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   const mips: unknown[] = map.mipmaps;
-  const images = mips.map((image) => (image instanceof ImageBitmap ? image : fail(map)));
+  const images = mips.map((image) => (image instanceof ImageBitmap && image.width > 0 ? image : fail(map)));
   const [base] = images;
   if (!base) return fail(map);
   const { width, height } = base;
@@ -73,5 +73,7 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
 const EMPTY = new Uint8Array(0);
 
 function fail(map: Texture): never {
-  throw new Error(`@drawcall/lod: the decoded map "${map.name}" holds no image bitmaps`);
+  throw new Error(
+    `@drawcall/lod: the decoded map "${map.name}" holds no open image bitmaps; encoding another map of them closes them, so draw copies as clones of one mesh`,
+  );
 }
