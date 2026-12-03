@@ -115,7 +115,9 @@ if (ground) {
   ground.renderOrder = 1;
   scene.add(ground);
 }
-scene.add(roads(textures, world), water(world.terrain));
+const streets = roads(textures, world);
+const creek = water(world.terrain);
+scene.add(streets, creek);
 
 const [buildings, forest, objects, corn, herbage] = await content;
 loaded("content");
@@ -146,6 +148,8 @@ const kinds = [
   { name: "ladybird", roots: [corn.ladybird] },
   { name: "ground cover", roots: [herbage] },
 ];
+/** What scripts can hide, to measure what each costs: the kinds, the terrain, roads and creek. */
+const parts = [...kinds, { name: "terrain", roots: ground ? [ground] : [] }, { name: "roads", roots: [streets] }, { name: "creek", roots: [creek] }];
 
 const tour = new Tour(route(world, corn.anchors));
 const playback: { time: number; requested?: number; playing: boolean } = { time: 0, playing: !shot };
@@ -260,6 +264,7 @@ window.city = diagnostics({
   lods,
   nearTiles,
   kinds,
+  parts,
   playback,
   frame: () => frame(0),
   resume: () => pipeline.renderer.setAnimationLoop(live),

@@ -14,6 +14,8 @@ import { context, renderOutput, texture } from "three/tsl";
  * The renderer keeps no tone mapping and a linear output for every draw, the headset's
  * included, as three keys a draw's shaders by them: changed around a render, they would
  * leave the shaders compiled ahead (this one's and those of arriving Lod levels) unused.
+ * A headset's layer differs from the canvas's frame target, so a session's first frames
+ * draw nothing while the scene compiles for it (see `renderLayer`).
  */
 export class Pipeline {
   /**
@@ -34,6 +36,10 @@ export class Pipeline {
   });
   /** Whether this session collects GPU pass timings. */
   readonly timed: boolean;
+  /** The compile of the scene for the last headset session's layer, and whether it is done. */
+  private layerCompile: { session: XRSession; done: boolean } | null = null;
+  /** What a headset shows while the scene compiles for its layer: nothing. */
+  private readonly blank = new THREE.Scene();
 
   private constructor(
     readonly renderer: THREE.WebGPURenderer,
@@ -125,10 +131,44 @@ export class Pipeline {
   render(): void {
     const { renderer } = this;
     renderer.info.reset();
-    if (renderer.xr.isPresenting) renderer.render(this.scene, this.camera);
+    if (renderer.xr.isPresenting) this.renderLayer();
     else this.renderFrame();
     this.drawn.calls = renderer.info.render.drawCalls;
     this.drawn.triangles = renderer.info.render.triangles;
+  }
+
+  /** Whether a headset shows the scene: its session runs and the scene is compiled for its layer (see `renderLayer`). */
+  get showing(): boolean {
+    return this.layerCompile?.done === true && this.layerCompile.session === this.renderer.xr.getSession();
+  }
+
+  /**
+   * What a headset's layer shows: the scene once it is compiled for the layer, as far as the session's first view holds
+   * it, nothing until then. A pipeline three meets in a render compiles there and stalls the GPU process: on a Quest, a
+   * stall of a second or two leaves the session waiting about 2 s for every later frame. The compile starts in a
+   * session's frame, where the layer is the output, after that frame's render: its first step runs at once and must not
+   * run inside a render. A compile that fails ends the session.
+   */
+  private renderLayer(): void {
+    const { renderer } = this;
+    const session = renderer.xr.getSession();
+    if (!session) throw new Error("Pipeline: no headset session");
+    // a frame without the session's views, whose layer three has not made the output
+    if (renderer.getOutputRenderTarget() === null) return;
+    const current = this.layerCompile?.session === session ? this.layerCompile : null;
+    renderer.render(current?.done ? this.scene : this.blank, this.camera);
+    if (current) return;
+    const layerCompile = { session, done: false };
+    this.layerCompile = layerCompile;
+    void renderer.compileAsync(this.scene, this.camera).then(
+      () => {
+        layerCompile.done = true;
+      },
+      (error: unknown) => {
+        if (renderer.xr.getSession() === session) void session.end();
+        throw error;
+      },
+    );
   }
 
   /** The scene into the frame target, then the output pass to the canvas. */
