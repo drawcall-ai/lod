@@ -197,7 +197,7 @@ if (failed) throw failed.error;
 // The last render drew the complete frame: capture it.
 ```
 
-Deferred levels with an `unload`, `CachedLodLoader`'s among them, unload once no camera has drawn or needed them for `lod.unloadAfter` ms and load again when a camera needs them; a level without one stays until its Lod is disposed. A `CachedLodLoader` level no Lod still has loaded is fetched again, decoded and its textures encoded to GPU blocks again. Lower `unloadAfter` where memory is tight, such as a headset's, down to the bound its doc gives, and raise it, up to `Infinity`, where reloads hitch. Unloading runs in a Lod's updates, so a Lod no render updates keeps its levels: dispose the Lods the camera has left far behind.
+Deferred levels with an `unload`, `CachedLodLoader`'s among them, unload once no camera has drawn or needed them for `lod.unloadAfter` ms and load again when a camera needs them; a level without one stays until its Lod is disposed. A `CachedLodLoader` level no Lod still has loaded is fetched again, decoded and its textures encoded to GPU blocks again. Lower `unloadAfter` where memory is tight, such as a headset's, down to the bound its doc gives, and raise it, up to `Infinity`, where reloads hitch. Unloading runs in a Lod's updates, so a Lod no render updates keeps its levels: dispose the Lods the camera has left far behind. Unloading removes and frees a level's meshes, so collect anything you gather from them, such as shadow casters, again at each `levelschange`; keep colliders of your own where instances must stay pickable while the source level is unloaded.
 
 ## Choose levels for plants
 
