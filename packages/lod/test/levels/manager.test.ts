@@ -272,13 +272,13 @@ it.each([
     if (!String(args[0]).includes("render pipeline creation failed")) return log(...args);
     failed++;
     if (redraw) {
-      draw(target);
       disposed = false;
+      draw(target);
     }
   });
   try {
-    // The first render learns the renderer; the next ask for the level, which compiles for the target once loaded.
-    draw(target);
+    // Draw into the target until it is disposed: the first render learns the renderer, the next ask for the level, which
+    // compiles for the target once loaded.
     await eventually(() => {
       if (!wasDisposed) draw(target);
       expect(wasDisposed).toBe(true);
