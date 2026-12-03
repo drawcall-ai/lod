@@ -3,9 +3,6 @@ import { arrays, containers } from "../codec/mesh.js";
 import { detailed } from "../source/detail.js";
 import { isInstancedMesh, isLine, isLOD, isMesh, isPoints, isSprite, isStorageInstanced } from "../three.js";
 
-// A simplified copy made storable as a level: instanced meshes merged into meshes, and nodes of a kind the codec stores
-// none of, such as lights, made groups.
-
 /**
  * `root` made storable as a level. An InstancedMesh drawn at full detail, itself included, becomes a mesh of one geometry
  * holding every instance; any other, and any node that is no mesh, line, points, sprite, LOD or container (group, scene or

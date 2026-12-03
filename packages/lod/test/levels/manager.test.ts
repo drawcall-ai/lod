@@ -225,12 +225,16 @@ it.each([
   const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   map.needsUpdate = true;
   const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
-  const load = async () => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicNodeMaterial({ map }));
+  const target = new RenderTarget(32, 32, { samples: 4 });
+  // Runs once the target asked for the level: before its compile starts.
+  const load = async () => {
+    if (at === "start") dispose();
+    return new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicNodeMaterial({ map }));
+  };
   const lod = new Lod([{ load, maxPixels: Infinity, box: bounds }]);
   lod.position.z = -5;
   const camera = new PerspectiveCamera(60, 1, 0.1, 100);
   const scene = new Scene().add(lod);
-  const target = new RenderTarget(32, 32, { samples: 4 });
   const draw = (into: RenderTarget | null) => {
     renderer.setRenderTarget(into);
     renderer.render(scene, camera);
@@ -275,10 +279,6 @@ it.each([
   try {
     // The first render learns the renderer; the next ask for the level, which compiles for the target once loaded.
     draw(target);
-    if (at === "start") {
-      draw(target);
-      dispose();
-    }
     await eventually(() => {
       if (!wasDisposed) draw(target);
       expect(wasDisposed).toBe(true);

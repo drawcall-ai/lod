@@ -74,6 +74,9 @@ async function pipelineReady(renderer: Renderer, pipeline: object, started: read
   }
 }
 
+/** A draw's range of a geometry, as three's groups hold it. */
+export type Group = Mesh["geometry"]["groups"][number];
+
 /** What a level's draws are compiled for: the camera's draw, or a shadow map's with the material three overrides with. */
 export interface CompileTarget {
   context: RenderContext;
@@ -129,12 +132,7 @@ export interface Outside {
  * as it renders, start three's compileAsync and put everything back. compileAsync takes the target, MRT and render
  * context its draws build for synchronously, as it starts.
  */
-export function compileMesh(
-  renderer: Renderer,
-  mesh: Mesh,
-  groups: Mesh["geometry"]["groups"],
-  { context, overrideMaterial }: CompileTarget,
-): Promise<void> {
+export function compileMesh(renderer: Renderer, mesh: Mesh, groups: Group[], { context, overrideMaterial }: CompileTarget): Promise<void> {
   const { camera, scene } = context;
   const outside: Outside = {
     target: renderer.getRenderTarget(),

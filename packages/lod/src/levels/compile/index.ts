@@ -4,7 +4,7 @@ import { isMesh, isTexture } from "../../three.js";
 import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
 import { frame } from "./frame.js";
-import { compileMesh, sharePipelines, type CompileTarget } from "./pipelines.js";
+import { compileMesh, sharePipelines, type CompileTarget, type Group } from "./pipelines.js";
 
 /** What a compile is for besides its context: shadow maps, and which targets were disposed. */
 export interface CompileFor {
@@ -151,9 +151,6 @@ export class Compiler {
  * time than a texture of the same size and its mipmaps.
  */
 const FRAME_UPLOAD = 16 * 2 ** 20;
-
-/** A draw's range of a geometry, as three's groups hold it. */
-type Group = Mesh["geometry"]["groups"][number];
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
