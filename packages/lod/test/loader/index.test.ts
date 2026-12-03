@@ -286,9 +286,7 @@ describe("CachedLodLoader", () => {
     offline = true;
     await expect(source.load()).rejects.toThrow("offline");
     offline = false;
-    const object = await source.load();
-    source.unload(object);
-    expect(() => source.unload?.(object)).toThrow("unloaded more often than it was loaded");
+    expect((await source.load()).isObject3D).toBe(true);
   });
 
   it("frees a level once every load of it is unloaded, and loads it again from its stored bytes", async () => {

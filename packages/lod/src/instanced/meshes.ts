@@ -113,8 +113,8 @@ export function freeMesh(mesh: Mesh): void {
   if (isImpostorMesh(mesh)) mesh.material.release();
   // A geometry of its own, or one over buffers already disposed, goes now.
   const moved = movedOf.get(mesh.geometry);
-  const free = moved && spares.get(moved);
-  if (free) free.push(mesh.geometry);
+  const pool = moved && spares.get(moved);
+  if (pool) pool.push(mesh.geometry);
   else mesh.geometry.dispose();
   // What Object3D's dispose fires: three frees a mesh's render objects, and their bindings, only once it hears it.
   mesh.dispatchEvent({ type: "dispose" });

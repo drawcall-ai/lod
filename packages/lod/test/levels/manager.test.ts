@@ -616,51 +616,55 @@ it("unloads a level a shadow map would pick but that casts nothing", { timeout: 
   expect(await unloadsUnderSun(false)).toBe(true);
 });
 
-it("unloads a level from one Lod without freeing the buffers another Lod draws it with, and draws it through the same geometries again", { timeout: GPU_TIMEOUT }, async () => {
-  const shared = box();
-  const unload = vi.fn();
-  const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
-  const levels = [
-    { load: async () => shared, unload, maxPixels: Infinity, box: bounds },
-    { object: box(), maxPixels: 8 },
-  ];
-  const near = new Lod(levels);
-  const far = new Lod(levels);
-  far.unloadAfter = 0;
-  for (const lod of [near, far]) lod.position.z = -5;
-  const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
-  const scene = new Scene().add(near, far);
-  const buffers = new Set<unknown>();
-  shared.traverse((node) => {
-    if (!(node instanceof Mesh)) return;
-    buffers.add(node.geometry.index);
-    for (const attribute of Object.values(node.geometry.attributes)) buffers.add(attribute);
-  });
-  // The geometries a Lod draws the shared object through.
-  const geometries = (lod: Lod) => lod.children.flatMap((child) => (child instanceof Mesh && buffers.has(child.geometry.index) ? [child.geometry] : []));
-  const destroyed = vi.spyOn(renderer.info, "destroyAttribute");
-  try {
-    await nextLevel(near, camera);
-    await nextLevel(far, camera);
-    const drawn = geometries(far);
-    far.position.z = -40;
-    await eventually(async () => {
-      renderer.render(scene, camera);
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      expect(unload).toHaveBeenCalledOnce();
+it(
+  "unloads a level from one Lod without freeing the buffers another Lod draws it with, and draws it through the same geometries again",
+  { timeout: GPU_TIMEOUT },
+  async () => {
+    const shared = box();
+    const unload = vi.fn();
+    const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+    const levels = [
+      { load: async () => shared, unload, maxPixels: Infinity, box: bounds },
+      { object: box(), maxPixels: 8 },
+    ];
+    const near = new Lod(levels);
+    const far = new Lod(levels);
+    far.unloadAfter = 0;
+    for (const lod of [near, far]) lod.position.z = -5;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    const scene = new Scene().add(near, far);
+    const buffers = new Set<unknown>();
+    shared.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      buffers.add(node.geometry.index);
+      for (const attribute of Object.values(node.geometry.attributes)) buffers.add(attribute);
     });
-    renderer.render(scene, camera);
-    expect(destroyed.mock.calls.filter(([attribute]) => buffers.has(attribute))).toEqual([]);
-    // Loaded again, the level draws through the geometries it drew with before.
-    far.position.z = -5;
-    await nextLevel(far, camera);
-    expect(geometries(far)).toEqual(drawn);
-  } finally {
-    destroyed.mockRestore();
-    near.dispose();
-    far.dispose();
-  }
-});
+    // The geometries a Lod draws the shared object through.
+    const geometries = (lod: Lod) => lod.children.flatMap((child) => (child instanceof Mesh && buffers.has(child.geometry.index) ? [child.geometry] : []));
+    const destroyed = vi.spyOn(renderer.info, "destroyAttribute");
+    try {
+      await nextLevel(near, camera);
+      await nextLevel(far, camera);
+      const drawn = geometries(far);
+      far.position.z = -40;
+      await eventually(async () => {
+        renderer.render(scene, camera);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        expect(unload).toHaveBeenCalledOnce();
+      });
+      renderer.render(scene, camera);
+      expect(destroyed.mock.calls.filter(([attribute]) => buffers.has(attribute))).toEqual([]);
+      // Loaded again, the level draws through the geometries it drew with before.
+      far.position.z = -5;
+      await nextLevel(far, camera);
+      expect(geometries(far)).toEqual(drawn);
+    } finally {
+      destroyed.mockRestore();
+      near.dispose();
+      far.dispose();
+    }
+  },
+);
 
 it("lets go of what it holds once disposed, though an unload throws", { timeout: GPU_TIMEOUT }, async () => {
   const released = vi.fn();

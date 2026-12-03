@@ -16,7 +16,7 @@ export class LevelUsage {
   private readonly usedAt: number[];
 
   constructor(count: number) {
-    this.usedAt = Array.from({ length: count }, () => -Infinity);
+    this.usedAt = Array.from({ length: count }, () => performance.now());
   }
 
   /** The levels of `bits` are in use in an update just now. */

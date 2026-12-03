@@ -405,11 +405,10 @@ export class LodLevelLoadManager {
     for (const prepared of this.ready.values()) prepared.discard();
     this.ready.clear();
     const free = () => {
-      release();
       const unloads = [...this.loads].map(([level, { object }]) => () => {
         if (object) this.levelAt(level).unload?.(object);
       });
-      callEach([...unloads, ...this.releases]);
+      callEach([release, ...unloads, ...this.releases]);
     };
     const finish = () => {
       const unsettled = [...this.loads.values()].flatMap((entry) => (!entry.object && !entry.error ? [entry.promise] : []));

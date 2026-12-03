@@ -121,7 +121,7 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
 }
 
 /**
- * `lod`'s level 0 object: its own once there is one, else what the level's load makes, with what gives it back noted in
+ * `lod`'s level 0 object: its own while it is loaded, else what the level's load makes, with what gives it back noted in
  * `giveBacks`.
  */
 async function levelZeroOf(lod: Lod, giveBacks: (() => void)[]): Promise<Object3D> {
