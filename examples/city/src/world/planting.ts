@@ -66,7 +66,7 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
     return d.f32(ground.$[d.u32(j) * d.u32(cells + 1) + d.u32(i)]);
   };
 
-  /** Exactly on the drawn mesh, as `Terrain.height`: each cell is split along its diagonal from (i, j + 1) to (i + 1, j). */
+  /** As `Terrain.height`, on the drawn mesh at its finest: each cell is split along its diagonal from (i, j + 1) to (i + 1, j). */
   const heightAt = (x: number, z: number): number => {
     "use gpu";
     const u = (x + EXTENT) / CELL;

@@ -5,19 +5,18 @@ import seedrandom from "seedrandom";
 export const EXTENT = 2400;
 /** Grid spacing of the detailed ground (m). */
 export const CELL = 16;
-/** How far the coarse ring of ground reaches, to the haze. */
-const HORIZON = 40000;
-const meshes = new WeakMap<Terrain, THREE.BufferGeometry>();
+/** Cells along each side of the detailed square. */
+export const CELLS = Math.round((2 * EXTENT) / CELL);
 
 /**
  * Gentle rolling ground. Heights live on a grid and between grid points are interpolated
- * over the same two triangles per cell as the mesh draws, so anything placed with
- * `height` stands exactly on the drawn surface. The relief fades to flat toward the edge
- * of the detailed square, where a coarse flat ring takes over, and the ground is at
- * y = 0 at the origin, where the smallest detail lives.
+ * over the same two triangles per cell as the mesh draws at its finest (see TerrainMesh),
+ * so anything placed with `height` stands on the drawn surface, or above a coarser level of
+ * it by at most that level's error, which stays under a pixel on screen. The relief fades
+ * to flat toward the edge of the detailed square, where a coarse flat ring takes over,
+ * and the ground is at y = 0 at the origin, where the smallest detail lives.
  */
 export class Terrain {
-  private readonly cells = Math.round((2 * EXTENT) / CELL);
   readonly heights: Float32Array;
 
   /**
@@ -30,7 +29,7 @@ export class Terrain {
       | Float32Array
       | { seed: number; flats: { x: number; z: number; radius: number }[]; creek: { course: THREE.Vector2[]; depth: number; crossings: THREE.Vector2[] } },
   ) {
-    const n = this.cells + 1;
+    const n = CELLS + 1;
     if (input instanceof Float32Array) {
       if (input.length !== n * n || input.some((height) => !Number.isFinite(height))) throw new Error("Invalid terrain heightfield");
       this.heights = input;
@@ -72,21 +71,22 @@ export class Terrain {
     return 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(x), Math.abs(z)), EXTENT * 0.8, EXTENT * 0.97);
   }
 
-  private at(i: number, j: number): number {
-    const n = this.cells + 1;
-    return this.heights[THREE.MathUtils.clamp(j, 0, this.cells) * n + THREE.MathUtils.clamp(i, 0, this.cells)] ?? 0;
+  /** Height of grid point (i, j), the nearest on the grid for one beyond it. */
+  at(i: number, j: number): number {
+    const n = CELLS + 1;
+    return this.heights[THREE.MathUtils.clamp(j, 0, CELLS) * n + THREE.MathUtils.clamp(i, 0, CELLS)] ?? 0;
   }
 
-  /** Ground height at x, z, exactly on the drawn mesh; 0 outside the detailed square. */
+  /** Ground height at x, z, exactly on the drawn mesh at its finest; 0 outside the detailed square. */
   height(x: number, z: number): number {
     const u = (x + EXTENT) / CELL;
     const v = (z + EXTENT) / CELL;
-    if (u < 0 || v < 0 || u >= this.cells || v >= this.cells) return 0;
+    if (u < 0 || v < 0 || u >= CELLS || v >= CELLS) return 0;
     const i = Math.floor(u);
     const j = Math.floor(v);
     const fx = u - i;
     const fz = v - j;
-    // each cell is split along its diagonal from (i, j + 1) to (i + 1, j), as in `mesh`
+    // each cell is split along its diagonal from (i, j + 1) to (i + 1, j), as TerrainMesh draws its finest level
     if (fx + fz <= 1) {
       const h00 = this.at(i, j);
       return h00 + (this.at(i + 1, j) - h00) * fx + (this.at(i, j + 1) - h00) * fz;
@@ -99,51 +99,6 @@ export class Terrain {
   slope(x: number, z: number): THREE.Vector2 {
     const e = 0.5;
     return new THREE.Vector2((this.height(x + e, z) - this.height(x - e, z)) / (2 * e), (this.height(x, z + e) - this.height(x, z - e)) / (2 * e));
-  }
-
-  /**
-   * The detailed square and its flat extension to the horizon share one grid.
-   */
-  mesh(material: THREE.Material): THREE.Mesh {
-    let geometry = meshes.get(this);
-    if (!geometry) meshes.set(this, (geometry = this.geometry()));
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = "terrain";
-    mesh.receiveShadow = true;
-    return mesh;
-  }
-
-  private geometry(): THREE.BufferGeometry {
-    const axis = [-HORIZON];
-    for (let i = 0; i <= this.cells; i++) axis.push(-EXTENT + i * CELL);
-    axis.push(HORIZON);
-    const n = axis.length;
-    const position = new Float32Array(n * n * 3);
-    const uv = new Float32Array(n * n * 2);
-    for (let j = 0; j < n; j++)
-      for (let i = 0; i < n; i++) {
-        const x = axis[i] ?? 0;
-        const z = axis[j] ?? 0;
-        const k = j * n + i;
-        position.set([x, this.height(x, z), z], k * 3);
-        uv.set([x, z], k * 2);
-      }
-    const index: number[] = [];
-    for (let j = 0; j < n - 1; j++)
-      for (let i = 0; i < n - 1; i++) {
-        const a = j * n + i;
-        const b = a + 1;
-        const c = a + n;
-        const d = c + 1;
-        // split along (i, j + 1)–(i + 1, j); counter-clockwise seen from above (+y)
-        index.push(a, c, b, b, c, d);
-      }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
-    geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    geometry.setIndex(index);
-    geometry.computeVertexNormals();
-    return geometry;
   }
 }
 
