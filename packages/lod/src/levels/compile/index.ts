@@ -112,7 +112,7 @@ export class Compiler {
     const run = () => {
       const turn = this.turn.then(nextTask);
       this.turn = turn;
-      return turn.then(() => {
+      return turn.then(async () => {
         // Uploads and alike builds may have taken frames: a target disposed meanwhile stays disposed.
         const drawn = target.context.target;
         if (drawn && isDisposed(drawn)) return;
@@ -122,21 +122,13 @@ export class Compiler {
         let disposed = false;
         const onDispose = () => void (disposed = true);
         drawn?.addEventListener("dispose", onDispose);
-        const groups = mesh.geometry.groups;
-        let compiled: Promise<void>;
         try {
-          mesh.geometry.groups = part;
-          compiled = compileMesh(this.renderer, mesh, target);
+          await compileMesh(this.renderer, mesh, part, target);
         } catch (error) {
-          compiled = Promise.reject(error);
+          if (!disposed) throw error;
         } finally {
-          mesh.geometry.groups = groups;
+          drawn?.removeEventListener("dispose", onDispose);
         }
-        return compiled
-          .catch((error: unknown) => {
-            if (!disposed) throw error;
-          })
-          .finally(() => drawn?.removeEventListener("dispose", onDispose));
       });
     };
     const alike = builds.get(key);

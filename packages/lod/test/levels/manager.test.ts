@@ -217,11 +217,11 @@ it(
 );
 
 it.each([
-  "before its compile starts",
-  "while its compile uploads textures",
-  "while its draws compile",
-  "while its draws compile, then drawn into again",
-])("keeps a Lod loading when the render target it compiles for is disposed %s", { timeout: GPU_TIMEOUT }, async (when) => {
+  { when: "before its compile starts", at: "start", redraw: false },
+  { when: "while its compile uploads textures", at: "upload", redraw: false },
+  { when: "while its draws compile", at: "draw", redraw: false },
+  { when: "while its draws compile, then drawn into again", at: "draw", redraw: true },
+] as const)("keeps a Lod loading when the render target it compiles for is disposed $when", { timeout: GPU_TIMEOUT }, async ({ at, redraw }) => {
   const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   map.needsUpdate = true;
   const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
@@ -231,7 +231,6 @@ it.each([
   const camera = new PerspectiveCamera(60, 1, 0.1, 100);
   const scene = new Scene().add(lod);
   const target = new RenderTarget(32, 32, { samples: 4 });
-  const compiling = when.startsWith("while its draws compile");
   const draw = (into: RenderTarget | null) => {
     renderer.setRenderTarget(into);
     renderer.render(scene, camera);
@@ -253,14 +252,14 @@ it.each([
     if (into === target && disposed) revived++;
     const started = compile(...args);
     // Once the draw's compile started for the target, before three creates its pipeline.
-    if (compiling && into === target) dispose();
+    if (at === "draw" && into === target) dispose();
     return started;
   });
   const initTexture = renderer.initTexture.bind(renderer);
   // After the compile checked its context, before it compiles the draws.
   vi.spyOn(renderer, "initTexture").mockImplementation((texture) => {
     initTexture(texture);
-    if (texture === map && when === "while its compile uploads textures") dispose();
+    if (texture === map && at === "upload") dispose();
   });
   // three logs the pipeline's failure before the compile waiting on it learns of it.
   let failed = 0;
@@ -268,7 +267,7 @@ it.each([
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("render pipeline creation failed")) return log(...args);
     failed++;
-    if (when.endsWith("drawn into again")) {
+    if (redraw) {
       draw(target);
       disposed = false;
     }
@@ -276,7 +275,7 @@ it.each([
   try {
     // The first render learns the renderer; the next ask for the level, which compiles for the target once loaded.
     draw(target);
-    if (when === "before its compile starts") {
+    if (at === "start") {
       draw(target);
       dispose();
     }
@@ -291,7 +290,7 @@ it.each([
     });
     expect(lod.error).toBeUndefined();
     expect(revived).toBe(0);
-    expect(failed > 0).toBe(compiling);
+    expect(failed > 0).toBe(at === "draw");
   } finally {
     vi.restoreAllMocks();
     lod.dispose();

@@ -125,11 +125,16 @@ export interface Outside {
 }
 
 /**
- * Start compiling `mesh`'s draws for `target`: set the renderer and scene up for the draw as it renders, start
- * three's compileAsync and put everything back. compileAsync takes the target, MRT and render context its draws build
- * for synchronously, as it starts.
+ * Start compiling the draws of `mesh`'s geometry groups `groups` for `target`: set the renderer and scene up for the draw
+ * as it renders, start three's compileAsync and put everything back. compileAsync takes the target, MRT and render
+ * context its draws build for synchronously, as it starts.
  */
-export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideMaterial }: CompileTarget): Promise<void> {
+export function compileMesh(
+  renderer: Renderer,
+  mesh: Mesh,
+  groups: Mesh["geometry"]["groups"],
+  { context, overrideMaterial }: CompileTarget,
+): Promise<void> {
   const { camera, scene } = context;
   const outside: Outside = {
     target: renderer.getRenderTarget(),
@@ -140,6 +145,7 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
   const culled = mesh.frustumCulled;
   const visible = mesh.visible;
   const children = mesh.children;
+  const allGroups = mesh.geometry.groups;
   const override = scene.overrideMaterial;
   const background = scene.background;
   const backgroundNode = scene.backgroundNode;
@@ -151,6 +157,7 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
     mesh.frustumCulled = false;
     mesh.visible = true;
     mesh.children = [];
+    mesh.geometry.groups = groups;
     // A level's draws, not the scene's background, which a shadow map never draws.
     scene.background = null;
     scene.backgroundNode = null;
@@ -173,6 +180,7 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
     scene.backgroundNode = backgroundNode;
     scene.overrideMaterial = override;
     mesh.children = children;
+    mesh.geometry.groups = allGroups;
     mesh.frustumCulled = culled;
     mesh.visible = visible;
     renderer.setRenderTarget(outside.target, outside.cubeFace, outside.mipLevel);
