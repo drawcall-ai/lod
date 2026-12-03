@@ -4,6 +4,7 @@ import { box } from "../box.js";
 import { house, interior } from "../house.js";
 import {
   BoxGeometry,
+  CompressedTexture,
   DataTexture,
   Group,
   Loader,
@@ -488,6 +489,27 @@ describe("CachedLodLoader", () => {
       lod.dispose();
       expect(released).toHaveBeenCalledTimes(run + 1);
     }
+  });
+
+  it("encodes the stored maps of a level a Lod loads to GPU blocks as it arrives", { timeout: GPU_TIMEOUT }, async () => {
+    const { manager } = sourceFixture(() => new Mesh(new BoxGeometry(), new MeshStandardMaterial()), /\.glb$/);
+    const loader = new CachedLodLoader(manager);
+    const request: LodRequest = { url: "/arrives.glb", levels: [{ type: "impostor", maxPixels: 100 }] };
+    await (await loader.loadAsync(request))[1]?.load?.();
+    const levels = await loader.loadAsync(request);
+    const lod = new Lod(levels);
+    new Scene().add(lod);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100_000);
+    camera.position.z = 10_000;
+    camera.updateMatrixWorld();
+    await nextLevel(lod, camera);
+    const { load, unload } = levels[1] ?? {};
+    // The loaded level, which loads once while it stays loaded.
+    const mesh = await load?.();
+    if (!(mesh instanceof ImpostorMesh) || !unload) throw new Error("Expected an impostor level that unloads");
+    expect(mesh.material.textures.map((texture) => texture instanceof CompressedTexture)).toEqual([true, true, true]);
+    unload(mesh);
+    lod.dispose();
   });
 
   // Cold, the ladder loads its source to measure the shape and preloads its empty level; warm, only the empty level.

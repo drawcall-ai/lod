@@ -32,7 +32,7 @@ export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> 
   return impostor;
 }
 
-/** The metadata of the impostor `bytes` holds, and its maps' encoded images, each map's levels. */
+/** The metadata of the impostor `bytes` holds, and its maps' WebP images, each map's levels. */
 async function read(bytes: Uint8Array): Promise<{ meta: ImpostorMeta; layers: Uint8Array[][] }> {
   const { header: meta, files } = await unpack(bytes, fail);
   validateMeta(meta);

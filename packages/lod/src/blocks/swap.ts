@@ -21,6 +21,9 @@ interface Swap {
  */
 const swaps = new WeakMap<Texture, Swap>();
 
+/** Stored maps disposed, such as those of a level unloaded while they waited their turn to encode, which they skip. */
+const disposed = new WeakSet<Texture>();
+
 /**
  * A map of `webp`, a stored mip chain, each mip half its predecessor's size, as its headers say. Its image is only the
  * size of its finest: it draws once `encodeMapsAsync` replaces it with blocks.
@@ -37,15 +40,22 @@ export function storedMap(webp: readonly Uint8Array[]): Texture {
   map.generateMipmaps = false;
   map.flipY = false;
   swaps.set(map, { webp });
+  map.addEventListener("dispose", () => disposed.add(map));
   return map;
 }
+
+/**
+ * A stored map's WebP images, its mips from the finest; undefined for any other texture. A material binding a stored map
+ * has no texels for it: encoding replaces it with blocks.
+ */
+export const storedWebP = (texture: Texture): readonly Uint8Array[] | undefined => swaps.get(texture)?.webp;
 
 /**
  * Replace every stored map the materials of `object` bind, their nodes included (see `textureSlots`), with blocks of
  * its mips encoded on `renderer`'s device: BC7 where it samples BC, else ASTC 4x4. A stored map draws only once
  * encoded: call this before `renderer` draws a decoded level outside a Lod, which encodes the levels it loads as they
  * arrive. A map whose sides are not multiples of the 4-texel block becomes a texture of its images instead. A map
- * another renderer encoded fails: each renderer needs levels of its own, decoded again.
+ * another renderer encoded fails: each renderer needs levels of its own, loaded again.
  */
 export async function encodeMapsAsync(object: Object3D, renderer: Renderer): Promise<void> {
   const replaced = textureSlots(object).flatMap(({ holder, key, texture }) => {
@@ -66,6 +76,7 @@ function encode(map: Texture, webp: readonly Uint8Array[], renderer: Renderer): 
   const device = deviceOf(renderer);
   const format = formatOf(device);
   return encodeInTurn(device, format, async (encodeChain) => {
+    if (disposed.has(map)) return map;
     const mips = await decodeWebPs(webp);
     let drawn: Texture;
     try {

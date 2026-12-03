@@ -50,7 +50,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
    * apart here is the ids of the nodes each makes for itself, so a value it captures needs no key of its own.
    */
   directTerm: ((direction: Node<"vec3">) => Node<"vec3">) | null = null;
-  /** The impostor's atlases, one per map: the material's own, freed with it; a Lod replaces decoded ones with GPU blocks. */
+  /** The impostor's atlases, one per map: the material's own, freed with it; encoding replaces stored ones with GPU blocks (see `encodeMapsAsync`). */
   readonly textures: readonly Texture[];
 
   private readonly inputs: CardInputs & SurfaceInputs;

@@ -1,6 +1,6 @@
 import { UnsignedByteType, UVMapping, type Object3D, type Renderer, type Texture } from "three/webgpu";
 import { finestMips } from "./density.js";
-import { storedMap } from "../blocks/swap.js";
+import { storedMap, storedWebP } from "../blocks/swap.js";
 import { file, list, record, fail, refuse } from "./fields.js";
 import { applySampling, samplingOf } from "./sampling.js";
 import { readMips } from "./readback.js";
@@ -25,9 +25,9 @@ export async function writeMaps(maps: readonly Texture[], object: Object3D, maxP
   const finest = finestMips(object, maxPixels);
   const written: unknown[] = [];
   for (const map of maps) {
-    const images: number[] = [];
-    for (const mip of await readMips(map, finest.get(map) ?? 0, renderer)) images.push(files.push(await encodeWebP(mip)) - 1);
-    written.push({ images, ...samplingOf(map) });
+    // A stored map's images, which it has no texels of, store as they are.
+    const webp = storedWebP(map) ?? (await Promise.all((await readMips(map, finest.get(map) ?? 0, renderer)).map(encodeWebP)));
+    written.push({ images: webp.map((image) => files.push(image) - 1), ...samplingOf(map) });
   }
   return written;
 }

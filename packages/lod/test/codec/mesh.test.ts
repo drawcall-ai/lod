@@ -257,6 +257,23 @@ describe("mesh codec", () => {
     disposeRecursive(source);
   });
 
+  it("stores a decoded mesh's maps again as their WebP images, and refuses to bake them before they are encoded", async () => {
+    const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map: gradient(16) }));
+    const file = await encodeMeshAsync(plane, { renderer: bakeRenderer });
+    const decoded = await decodedMesh(file);
+    const images = async (bytes: Uint8Array) => {
+      const { header, files } = await unpack(bytes, (why) => {
+        throw new Error(why);
+      });
+      const [map] = Reflect.get(Object(header), "map");
+      return Reflect.get(map, "images").map((index: number) => files[index]);
+    };
+    expect(await images(await encodeMeshAsync(decoded, { renderer: bakeRenderer }))).toEqual(await images(file));
+    await expect(bakeMesh(decoded, { renderer: bakeRenderer, low: decoded, textureSize: 16 })).rejects.toThrow(/a stored map without texels until encoded/);
+    disposeRecursive(decoded);
+    disposeRecursive(plane);
+  });
+
   it("rejects a map whose mips do not halve", async () => {
     const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map: gradient(64) }));
     const { header, files } = await unpack(await encodeMeshAsync(plane, { renderer: bakeRenderer }), (why) => {

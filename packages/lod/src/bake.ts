@@ -12,7 +12,9 @@ import {
   type Renderer,
 } from "three/webgpu";
 import { mrt, vec4 } from "three/tsl";
+import { storedWebP } from "./blocks/swap.js";
 import { disposeCopies } from "./dispose.js";
+import { textureSlots } from "./textures.js";
 import type { Lod } from "./lod.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { at } from "./at.js";
@@ -73,6 +75,8 @@ export interface BakeCopy {
  * nothing in its first frame. The CPU reads the instances, so a Lod with a storage attribute is refused.
  */
 export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
+  for (const { texture } of textureSlots(root))
+    if (storedWebP(texture)) throw new Error(`@drawcall/lod: a bake draws "${texture.name}", a stored map without texels until encoded; bake from the source`);
   root.traverse((node) => {
     if (isLod(node) && [node.instanceMatrix, node.instanceColor].some((attribute) => attribute && isStorageInstanced(attribute)))
       throw new Error(`@drawcall/lod: a bake reads a Lod's instances on the CPU, but "${node.name}" has a storage instanceMatrix or instanceColor`);
