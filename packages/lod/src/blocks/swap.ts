@@ -13,17 +13,10 @@ import { formatOf, threeFormat } from "./index.js";
  */
 const swaps = new WeakMap<Texture, { renderer?: Renderer; blocks?: Promise<Texture> }>();
 
-/** The decoded images each map holds: disposing the map, as encoding it does, closes them, so no other map may hold them. */
-const owned = new WeakSet<ImageBitmap>();
-
-/**
- * A map of `mips`, a decoded mip chain, each half its predecessor's size, that `encodeMaps` replaces with blocks. Images
- * another map holds fail: share that map, as clones of its mesh do.
- */
+/** A map of `mips`, a decoded mip chain, each half its predecessor's size, that `encodeMaps` replaces with blocks. */
 export function decodedMap(mips: readonly ImageBitmap[]): Texture {
   const [base] = mips;
   if (!base) throw new Error("@drawcall/lod: a decoded map has no mips");
-  if (mips.some((mip) => owned.has(mip))) throw new Error("@drawcall/lod: another map holds these decoded images; clone its mesh, or decode the file again");
   mips.forEach((mip, m) => {
     if (mip.width !== Math.max(1, base.width >> m) || mip.height !== Math.max(1, base.height >> m))
       throw new Error(`@drawcall/lod: mip ${m} of a decoded map is not half the size of the mip before it`);
@@ -34,9 +27,6 @@ export function decodedMap(mips: readonly ImageBitmap[]): Texture {
   map.generateMipmaps = false;
   map.flipY = false;
   map.needsUpdate = true;
-  for (const mip of mips) owned.add(mip);
-  // The images are the map's alone, so they go with it, encoded or not.
-  map.addEventListener("dispose", () => mips.forEach((mip) => mip.close()));
   swaps.set(map, {});
   return map;
 }
@@ -82,6 +72,7 @@ async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   // three reads a texture's levels again only once it is marked for update.
   blocks.onUpdate = () => (blocks.mipmaps = blocks.mipmaps.map(({ width, height }) => ({ data: EMPTY, width, height })));
   swaps.set(blocks, { renderer, blocks: Promise.resolve(blocks) });
+  for (const image of images) image.close();
   map.dispose();
   return blocks;
 }

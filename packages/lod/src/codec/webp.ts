@@ -8,9 +8,9 @@ import type { Mip } from "../mips.js";
  * bytes. Its chroma is subsampled, as WebP's lossy mode always is, so the channels of a packed map such as ORM blur into
  * each other at texel scale.
  *
- * An impostor's object-space normals on foliage are off by about 14° a texel on average, BC7's by 6°, and its atlases
- * take four fifths of BC7's bytes. Encoded to blocks by a Lod and lit, it renders within about 1 dB of blocks of its
- * exact atlases (2 dB on an atlas already at 49 dB); lossless normals would cost more bytes than BC7.
+ * An impostor's atlases use it too: their object-space normals on foliage, which turn from texel to texel, come out
+ * further off than BC7 would leave them, yet lit they render close to blocks of the exact atlases, and lossless normals
+ * would take more bytes than BC7.
  */
 const QUALITY = 90;
 

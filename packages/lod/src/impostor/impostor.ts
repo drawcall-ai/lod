@@ -55,9 +55,8 @@ export interface Impostor {
   specular?: [number, number, number, number];
   /**
    * One per entry in `maps`. An ImpostorMesh's textures share these texels and images, so they stay in memory while the
-   * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images make one
-   * ImpostorMesh and are closed once a Lod loading it encodes them or the last mesh sharing its material is disposed
-   * (see `decodeImpostorAsync`).
+   * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images until a Lod
+   * encodes them (see `decodeImpostorAsync`).
    */
   layers: ImpostorLayer[];
 }
@@ -130,8 +129,6 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
     const images = isImage(layer[0]);
     layer.forEach((level: unknown, m: number) => {
       const side = size >> m;
-      if (images && isImage(level) && level.width === 0)
-        fail("its decoded images are spent: a decoded impostor makes one ImpostorMesh, so clone that mesh or decode again");
       if (images ? !isImage(level) || level.width !== side || level.height !== side : !(level instanceof Uint8Array) || level.length !== side * side * 4)
         fail(`mip level ${m} must be ${images ? `an open ${side}² ImageBitmap` : `a Uint8Array of ${side * side * 4} bytes`}`);
     });

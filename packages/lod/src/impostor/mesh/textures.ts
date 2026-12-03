@@ -1,10 +1,11 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, SRGBColorSpace, type Texture } from "three/webgpu";
 import { decodedMap } from "../../blocks/swap.js";
 import { at } from "../../at.js";
-import { isTexels, type Impostor, type ImpostorLayer } from "../impostor.js";
+import { isTexels, validateImpostor, type Impostor, type ImpostorLayer } from "../impostor.js";
 
-/** `impostor`'s atlases as textures, one per map: an ImpostorMaterial's, freed with it. */
+/** `impostor`'s atlases as textures, one per map: an ImpostorMaterial's, freed with it. Throws unless `impostor` is usable. */
 export function impostorTextures(impostor: Impostor): Texture[] {
+  validateImpostor(impostor);
   return impostor.layers.map((layer, i) => {
     const texture = layerTexture(layer, impostor.size);
     const map = at(impostor.maps, i);
