@@ -32,6 +32,7 @@ import { plan } from "./world/plan.ts";
 import { manager } from "./loading.ts";
 import { props } from "./world/props.ts";
 import { roads } from "./world/roads.ts";
+import { TerrainMesh } from "./world/terrain-mesh.ts";
 import { trees } from "./world/trees.ts";
 
 /** The default seed's plan is cached: planning takes seconds. */
@@ -108,8 +109,8 @@ const content = Promise.all([
 ]);
 // Let cache discovery start before constructing the ground on this thread.
 await new Promise<void>((resolve) => setTimeout(resolve, 0));
-if (drawTerrain) {
-  const ground = world.terrain.mesh(terrain(textures, land));
+const ground = drawTerrain ? new TerrainMesh(world.terrain, terrain(textures, land)) : undefined;
+if (ground) {
   // Opaque foliage and buildings can occlude the ground.
   ground.renderOrder = 1;
   scene.add(ground);
@@ -203,7 +204,9 @@ function frame(dt: number): void {
   headset?.follow(camera);
   sun.update(camera, focus, clearance());
   // the height Lods choose levels at: a headset's eye's, drawn into its layer, else the canvas's
-  corn.update(camera, pipeline.renderer.getOutputRenderTarget()?.height ?? innerHeight);
+  const height = pipeline.renderer.getOutputRenderTarget()?.height ?? innerHeight;
+  corn.update(camera, height);
+  ground?.update(camera, height);
   for (const tiles of planted) tiles.update(camera.position);
   pipeline.render();
 }

@@ -1,7 +1,7 @@
 import { HERO_VARIANT, BLOCK, plantTurn, type Plant } from "../../../public/corn-plant/layout.ts";
 import * as THREE from "three/webgpu";
 import seedrandom from "seedrandom";
-import type { NearTile, TileCluster } from "../near-tiles.ts";
+import { tileKey, type NearTile, type TileCluster } from "../near-tiles.ts";
 import type { Range } from "../scatter.ts";
 import { axes, type Field, type Plan } from "../plan.ts";
 import type { Terrain } from "../terrain.ts";
@@ -115,12 +115,19 @@ export interface PlantRange {
   reach: number;
 }
 
+/** The edge of the buckets the tiles are found by, in metres. */
+const BUCKET = 48;
+
 /** The field tiles near the camera, written into a slot of each plant variant's range; the hero plant is left out. */
 export class FieldTiles {
   private readonly matrix = new THREE.Matrix4();
   private readonly position = new THREE.Vector3();
   private readonly turn = new THREE.Quaternion();
   private readonly one = new THREE.Vector3(1, 1, 1);
+  /** The tiles by the bucket their centre lies in (see `tileKey`): fields hold tens of thousands. */
+  private readonly buckets = new Map<number, number[]>();
+  /** The buckets that hold tiles lie within these, along x and z. */
+  private readonly bounds = { min: new THREE.Vector2(Infinity, Infinity), max: new THREE.Vector2(-Infinity, -Infinity) };
 
   constructor(
     private readonly tiles: Tile[],
@@ -129,15 +136,30 @@ export class FieldTiles {
     private readonly hero: { tile: number; plant: number },
     /** Per plant variant, its instances. */
     private readonly variants: readonly PlantRange[],
-  ) {}
+  ) {
+    tiles.forEach(({ centre }, t) => {
+      const at = new THREE.Vector2(Math.floor(centre.x / BUCKET), Math.floor(centre.z / BUCKET));
+      this.bounds.min.min(at);
+      this.bounds.max.max(at);
+      const key = tileKey(at.x, at.y);
+      const bucket = this.buckets.get(key);
+      if (bucket) bucket.push(t);
+      else this.buckets.set(key, [t]);
+    });
+  }
 
   /** The tiles whose centres lie within `reach` of `eye`, nearest first. */
   near(eye: THREE.Vector3, reach: number): NearTile[] {
     const near: NearTile[] = [];
-    this.tiles.forEach((tile, t) => {
-      const distance = tile.centre.distanceTo(eye);
-      if (distance < reach) near.push({ tile: t, distance });
-    });
+    const { min, max } = this.bounds;
+    for (let j = Math.max(min.y, Math.floor((eye.z - reach) / BUCKET)); j <= Math.min(max.y, Math.floor((eye.z + reach) / BUCKET)); j++)
+      for (let i = Math.max(min.x, Math.floor((eye.x - reach) / BUCKET)); i <= Math.min(max.x, Math.floor((eye.x + reach) / BUCKET)); i++)
+        for (const t of this.buckets.get(tileKey(i, j)) ?? []) {
+          const tile = this.tiles[t];
+          if (!tile) throw new Error(`no corn tile ${t}`);
+          const distance = tile.centre.distanceTo(eye);
+          if (distance < reach) near.push({ tile: t, distance });
+        }
     return near.sort((a, b) => a.distance - b.distance);
   }
 

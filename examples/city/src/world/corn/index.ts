@@ -17,7 +17,13 @@ import { TOP } from "../../../public/corn-plant/block/shapes.ts";
 const ROOM = 128;
 const RAMP = 2;
 const LEAD = 0.5;
-const FLAT_PIXELS = 60;
+/**
+ * The height on screen (px) below which a canopy block draws its flat level, its far bake on a plane, which lacks the
+ * shading of the ridged canopy nearer: switched at a larger height, the blocks show as a staircase of lighter squares.
+ */
+const FLAT_PIXELS = 20;
+/** The height on screen (px) below which a wall draws its far bake. */
+const WALL_FAR_PIXELS = 60;
 const BLOCK_RADIUS = Math.hypot(BLOCK / 2, TOP - 1.2, BLOCK / 2);
 
 const eye = new THREE.Vector3();
@@ -129,7 +135,7 @@ export class Corn extends THREE.Object3D {
       if (kind === "wall") {
         const far = lod.levels[2];
         if (!far) throw new Error(`${lod.name} needs a far level`);
-        far.maxPixels = Math.min(FLAT_PIXELS, rising.maxPixels * (1 - Lod.fade));
+        far.maxPixels = Math.min(WALL_FAR_PIXELS, rising.maxPixels * (1 - Lod.fade));
         continue;
       }
       if (!ridged || !flat) throw new Error(`${lod.name} needs ridged and flat levels`);

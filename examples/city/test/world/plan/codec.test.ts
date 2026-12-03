@@ -5,6 +5,7 @@ import { BufferGeometry, MeshBasicMaterial } from "three/webgpu";
 import { plan } from "../../../src/world/plan.ts";
 import { decode, encode } from "../../../src/world/plan/codec.ts";
 import { roadShapes } from "../../../src/world/roads.ts";
+import { TerrainMesh } from "../../../src/world/terrain-mesh.ts";
 
 const shape = ({ index, attributes, boundingBox }: BufferGeometry) => [index?.array, Object.values(attributes).map(({ array }) => array), boundingBox];
 
@@ -19,6 +20,6 @@ test("cached plans preserve placements and road geometry without warm generation
   const roads = (world: typeof original) => Object.values(roadShapes(world)).map(shape);
   assert.ok(isDeepStrictEqual(roads(restored), roads(original)), "Cached road geometry differs");
   regenerated.mock.restore();
-  const ground = (world: typeof original) => shape(world.terrain.mesh(new MeshBasicMaterial()).geometry);
+  const ground = (world: typeof original) => shape(new TerrainMesh(world.terrain, new MeshBasicMaterial()).geometry);
   assert.ok(isDeepStrictEqual(ground(restored), ground(original)), "The cached heights draw other ground");
 });
