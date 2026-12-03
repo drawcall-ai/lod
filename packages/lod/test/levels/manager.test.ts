@@ -217,13 +217,14 @@ it(
 );
 
 it.each([
-  { when: "before its compile starts", compiled: ["canvas"] },
-  { when: "while its compile uploads textures", compiled: [] },
-  { when: "while its draws compile", compiled: ["target"] },
+  { when: "before its compile starts", again: false },
+  { when: "while its compile uploads textures", again: false },
+  { when: "while its draws compile", again: false },
+  { when: "while its draws compile", again: true },
 ])(
-  "keeps a Lod loading when the render target it compiles for is disposed $when",
+  "keeps a Lod loading when the render target it compiles for is disposed $when (drawn into again: $again)",
   { timeout: GPU_TIMEOUT },
-  async ({ when, compiled }) => {
+  async ({ when, again }) => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     map.needsUpdate = true;
     const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
@@ -233,19 +234,34 @@ it.each([
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     const scene = new Scene().add(lod);
     const target = new RenderTarget(32, 32, { samples: 4 });
+    const draw = (into: RenderTarget | null) => {
+      renderer.setRenderTarget(into);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+    };
+    /** Whether the target was disposed, and whether it still is: drawing into it again makes it anew. */
     let disposed = false;
+    let dead = false;
     const dispose = () => {
       target.dispose();
-      disposed = true;
+      disposed = dead = true;
     };
-    const targets: string[] = [];
+    /** Compiles started for the target while it was disposed: none may, as each would make it anew. */
+    let revived = 0;
     const compile = renderer.compileAsync.bind(renderer);
     vi.spyOn(renderer, "compileAsync").mockImplementation((...args) => {
       const into = renderer.getRenderTarget();
-      targets.push(into === target ? "target" : into === null ? "canvas" : "other");
+      if (into === target && dead) revived++;
       const started = compile(...args);
-      // Once the draw's compile started for the target, before three creates its pipeline.
-      if (when === "while its draws compile" && into === target) dispose();
+      if (when === "while its draws compile" && into === target) {
+        // Once the draw's compile started for the target, before three creates its pipeline.
+        dispose();
+        if (again)
+          setTimeout(() => {
+            draw(target);
+            dead = false;
+          });
+      }
       return started;
     });
     const initTexture = renderer.initTexture.bind(renderer);
@@ -254,11 +270,6 @@ it.each([
       initTexture(texture);
       if (texture === map && when === "while its compile uploads textures") dispose();
     });
-    const draw = (into: RenderTarget | null) => {
-      renderer.setRenderTarget(into);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-    };
     try {
       // The first render learns the renderer; the next ask for the level, which compiles for the target once loaded.
       draw(target);
@@ -276,10 +287,11 @@ it.each([
         expect(lod.pending).toBe(false);
       });
       expect(lod.error).toBeUndefined();
-      expect(targets).toEqual(compiled);
+      expect(revived).toBe(0);
     } finally {
       vi.restoreAllMocks();
       lod.dispose();
+      target.dispose();
       map.dispose();
     }
   },
