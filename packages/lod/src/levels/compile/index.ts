@@ -4,7 +4,7 @@ import { isMesh, isTexture } from "../../three.js";
 import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
 import { frame } from "./frame.js";
-import { compileMesh, sharePipelines, type CompileTarget } from "./pipelines.js";
+import { compileMesh, sharePipelines, type CompileTarget, type GeometryGroup } from "./pipelines.js";
 
 /** What a compile is for besides its context: shadow maps, and which targets were disposed. */
 export interface CompileFor {
@@ -99,7 +99,7 @@ export class Compiler {
   }
 
   /** Compile the draw of `mesh`'s groups `part` for `target`. */
-  private compileDraw(mesh: Mesh, target: CompileTarget, part: Group[], isDisposed: CompileFor["isDisposed"]): Promise<void> {
+  private compileDraw(mesh: Mesh, target: CompileTarget, part: GeometryGroup[], isDisposed: CompileFor["isDisposed"]): Promise<void> {
     const { builds } = this;
     const material = Array.isArray(mesh.material) ? mesh.material[part[0]?.materialIndex ?? 0] : mesh.material;
     const key = [
@@ -112,16 +112,22 @@ export class Compiler {
     const run = () => {
       const turn = this.turn.then(nextTask);
       this.turn = turn;
-      return turn.then(() => {
+      return turn.then(async () => {
         // Uploads and alike builds may have taken frames: a target disposed meanwhile stays disposed.
         const drawn = target.context.target;
         if (drawn && isDisposed(drawn)) return;
-        const groups = mesh.geometry.groups;
+        // A target disposed while its draw compiles leaves the pipeline without its depth format. Whatever then fails is
+        // dropped, even if the target was drawn into again since: no draw uses this pipeline, and a draw into the target
+        // makes it anew in that frame.
+        let disposed = false;
+        const onDispose = () => void (disposed = true);
+        drawn?.addEventListener("dispose", onDispose);
         try {
-          mesh.geometry.groups = part;
-          return compileMesh(this.renderer, mesh, target);
+          await compileMesh(this.renderer, mesh, part, target);
+        } catch (error) {
+          if (!disposed) throw error;
         } finally {
-          mesh.geometry.groups = groups;
+          drawn?.removeEventListener("dispose", onDispose);
         }
       });
     };
@@ -145,9 +151,6 @@ export class Compiler {
  * time than a texture of the same size and its mipmaps.
  */
 const FRAME_UPLOAD = 16 * 2 ** 20;
-
-/** A draw's range of a geometry, as three's groups hold it. */
-type Group = Mesh["geometry"]["groups"][number];
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
