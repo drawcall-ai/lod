@@ -46,13 +46,13 @@
   },
   "peerDependencies": {
     "@drawcall/cache": "^0.10.1",
-    "@drawcall/glts": "^7.1.0",
+    "@drawcall/glts": "^7.2.0",
     "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
     "@babel/core": "^7.29.13",
     "@drawcall/cache": "^0.10.1",
-    "@drawcall/glts": "^7.1.0",
+    "@drawcall/glts": "^7.2.0",
     "@drawcall/lod": "link:",
     "@typegpu/gl": "^0.12.9",
     "@typegpu/three": "^0.12.2",

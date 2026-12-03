@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@drawcall/cache": "^0.10.1",
-    "@drawcall/glts": "^7.1.0",
+    "@drawcall/glts": "^7.2.0",
     "@drawcall/lod": "workspace:*",
     "@typegpu/three": "^0.12.2",
     "fflate": "^0.8.3",
