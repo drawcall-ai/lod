@@ -7,9 +7,9 @@ import { has } from "../levels/draw.js";
 import type { DrawnInstances } from "../levels/fade.js";
 import type { PreparedLevel } from "../levels/manager.js";
 import { refreshWind } from "../wind/index.js";
+import type { InstanceLists } from "./lists.js";
 import { levelOrder } from "./opaque-sort.js";
 import { freeMesh, levelMeshes, partsOf, type LevelMeshes, type Part } from "./meshes.js";
-import type { InstanceLists } from "./lists.js";
 import type { IndirectDraw } from "./rows.js";
 import type { InstanceShape } from "./shape.js";
 

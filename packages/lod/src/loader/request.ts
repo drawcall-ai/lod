@@ -9,13 +9,13 @@ import { loaderPathURL } from "./url.js";
 // What a CachedLodLoader is asked for, normalised.
 
 /**
- * Levels derived from the source, finest first. In browsers each derived level is built when it first loads; in Node
- * every level is built with the ladder. A level without `maxPixels` gets the default `LodLevel.maxPixels` describes;
- * an impostor's is `texelPixels` of its bake when Node described the ladder, which bakes it first, else `framePixels`
- * of its resolution. An impostor's `maxPixels` also sizes its bake, and a simplified or baked level's the maps it stores
- * with its own materials: those keep the texels it shows up to that height, without it all of them. `maxPixels: Infinity`
- * on the first level, unless it is an impostor, draws it at any height in place of the source; no stored level fetches
- * the source.
+ * Levels derived from the source, finest first. In browsers each derived level is built when it loads and the cache
+ * lacks it; in Node every level is built with the ladder. A level without `maxPixels` gets the default
+ * `LodLevel.maxPixels` describes; an impostor's is `texelPixels` of its bake when Node described the ladder, which
+ * bakes it first, else `framePixels` of its resolution. An impostor's `maxPixels` also sizes its bake, and a simplified
+ * or baked level's the maps it stores with its own materials: those keep the texels it shows up to that height, without
+ * it all of them. `maxPixels: Infinity` on the first level, unless it is an impostor, draws it at any height in place
+ * of the source; no stored level fetches the source.
  */
 export type LodLevelRequest =
   | ({

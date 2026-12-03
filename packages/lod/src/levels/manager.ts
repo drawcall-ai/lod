@@ -340,7 +340,7 @@ export class LodLevelLoadManager {
     this.usage.use(used);
     if (this.progress < 1 || !this.compiles.idle()) return;
     let unloaded = 0;
-    const giveBack: (() => void)[] = [];
+    const unloads: (() => void)[] = [];
     for (const [level, { object }] of this.loads) {
       const { unload } = this.levelAt(level);
       // A level ready to join is skipped too: an arrival may have ended since `join` read its progress.
@@ -351,7 +351,7 @@ export class LodLevelLoadManager {
         this.remove(level);
         unloaded |= 1 << level;
       }
-      giveBack.push(() => unload(object));
+      unloads.push(() => unload(object));
     }
     if (unloaded !== 0) {
       this.loaded &= ~unloaded;
@@ -360,7 +360,7 @@ export class LodLevelLoadManager {
       this.changed();
     }
     // Last, once the Lod is consistent without them: an `unload` may throw.
-    callEach(giveBack);
+    callEach(unloads);
   }
 
   /**
