@@ -10,7 +10,9 @@ interface Pipelines {
 const isPipelines = (value: unknown): value is Pipelines =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "getForRender") === "function";
 
-/** Per mesh, why a pipeline of its draws failed, until its compile throws it. */
+/** Per mesh `compileMesh` compiles now, how many of its compiles run. */
+const compiling = new Map<Object3D, number>();
+/** Per mesh `compileMesh` compiles, why a pipeline of its draws failed, until its compile throws it. */
 const failures = new WeakMap<Object3D, unknown>();
 
 /**
@@ -41,7 +43,11 @@ export function sharePipelines(renderer: Renderer): void {
     // failure waits for the compile of the mesh drawn (see `compileMesh`).
     const drawn: unknown = Reflect.get(object, "object");
     if (!isObject3D(drawn)) throw new Error("Lod: three's render object draws no object");
-    promises.push(ready.catch((error: unknown) => void failures.set(drawn, error)));
+    promises.push(
+      ready.catch((error: unknown) => {
+        if (compiling.has(drawn)) failures.set(drawn, error);
+      }),
+    );
     return pipeline;
   };
 }
@@ -139,7 +145,15 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
     mesh.frustumCulled = false;
     mesh.visible = true;
     mesh.children = [];
-    return startCompile(renderer, context.depth, outside, () => renderer.compileAsync(mesh, camera, scene)).then(() => {
+    const compile = startCompile(renderer, context.depth, outside, () => renderer.compileAsync(mesh, camera, scene));
+    // compileAsync asks for its draws' pipelines only after it first awaits, so they are asked for from here on.
+    compiling.set(mesh, (compiling.get(mesh) ?? 0) + 1);
+    const ended = () => {
+      const left = (compiling.get(mesh) ?? 0) - 1;
+      if (left > 0) compiling.set(mesh, left);
+      else compiling.delete(mesh);
+    };
+    return compile.finally(ended).then(() => {
       if (!failures.has(mesh)) return;
       const error = failures.get(mesh);
       failures.delete(mesh);
