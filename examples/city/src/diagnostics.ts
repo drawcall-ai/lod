@@ -18,6 +18,8 @@ interface App {
   lods: Lod[];
   nearTiles: NearTiles[];
   kinds: { name: string; roots: Object3D[] }[];
+  /** The parts scripts can hide by name (see main.ts). */
+  parts: { name: string; roots: Object3D[] }[];
   playback: { time: number };
   frame(): void;
   resume(): void;
@@ -80,11 +82,18 @@ export function diagnostics(app: App) {
     loadStages: app.loadStages,
     keys: tour.keys.map(({ name, time }) => ({ name, time })),
     loading,
-    /** Whether a headset presents the city (see headset.ts). */
-    presenting: () => pipeline.renderer.xr.isPresenting,
+    /** Whether a headset shows the city, compiled for its layer (see Pipeline.showing). */
+    showing: () => pipeline.showing,
     /** Ends the headset's session, if one runs. */
     async leave() {
       await pipeline.renderer.xr.getSession()?.end();
+    },
+    /** Hides the parts named, and shows the rest, outside a headset's session (see Pipeline). */
+    hide(hidden: string[]) {
+      if (pipeline.renderer.xr.isPresenting) throw new Error("Leave VR first: a headset's compile leaves out what is hidden");
+      for (const name of hidden)
+        if (!app.parts.some((part) => part.name === name)) throw new Error(`No part ${name}: ${app.parts.map((part) => part.name).join(", ")}`);
+      for (const { name, roots } of app.parts) for (const root of roots) root.visible = !hidden.includes(name);
     },
     async seek(time: number) {
       stopLoop();

@@ -8,6 +8,16 @@ import * as THREE from "three/webgpu";
 export const NEAREST = 0.0002;
 
 /**
+ * The share of the session's recommended resolution, along each axis, that each eye draws at: on a Quest 3, 1344 ×
+ * 1408 pixels instead of 1680 × 1760, softer but at about two thirds (0.64) of the pixels' cost. Levels are chosen at
+ * these pixels.
+ */
+const SCALE = 0.8;
+
+/** What this file uses of XRGPUBinding, which no typings declare. */
+declare const XRGPUBinding: { prototype: { createProjectionLayer(init: { colorFormat: string; scaleFactor?: number }): XRProjectionLayer } };
+
+/**
  * Immersive VR in a browser whose WebXR renders with WebGPU (XRGPUBinding), as a Meta Quest's does. The headset looks
  * from wherever the tour or free flight puts the camera: a rig stands there, turned to the camera's heading (its pitch
  * is left to the wearer's head), and the camera takes the head's pose on it.
@@ -39,11 +49,20 @@ export class Headset {
   /** Starts a session; call it from a user gesture. */
   async enter(): Promise<void> {
     const session = await this.xr.requestSession("immersive-vr", { requiredFeatures: ["webgpu"] });
+    // three r187 makes a WebGPU session's projection layer without a scale factor (XRManager._initWebGPUSession,
+    // which reads no setFramebufferScaleFactor): while it does, the layer is made at SCALE.
+    const { prototype } = XRGPUBinding;
+    const create = prototype.createProjectionLayer;
+    prototype.createProjectionLayer = function (init) {
+      return create.call(this, { ...init, scaleFactor: SCALE });
+    };
     try {
       await this.renderer.xr.setSession(session);
     } catch (error) {
       await session.end();
       throw error;
+    } finally {
+      prototype.createProjectionLayer = create;
     }
     // The layer's fixed foveation at its most: the edges of each eye's view, which the lenses blur anyway, shade at a
     // fraction of the rate.

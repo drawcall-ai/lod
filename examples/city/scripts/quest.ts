@@ -1,14 +1,19 @@
 // Runs the city in VR in the browser of a Meta Quest attached over USB (adb): serves the example to the headset's
 // localhost, opens it in the Quest browser, drives the page over the browser's DevTools, and at each key of the tour
 // enters VR, waits for the view's levels to arrive and reports the frame rate and the GPU time of a frame as the
-// headset's compositor logs them, with a screenshot of the headset's view in .artifacts/<out>/.
+// headset's compositor logs them, and the memory the browser holds, with a screenshot of the headset's view in
+// .artifacts/<out>/.
 //
-//   pnpm --filter @drawcall/lod-example-city quest [--keys=1,5] [--seconds=8] [--out=quest]
+//   pnpm --filter @drawcall/lod-example-city quest [--keys=1,5] [--seconds=8] [--query=quality=0.3] [--hide=trees,roads]
+//     [--out=quest]
 //
 // `fps` and `gpu` are the medians of VrApi's FPS= and App= over --seconds: three's timestamp queries miss most of a
-// headset's render passes. While it runs, the proximity sensor is off so the headset presents without being worn, and
-// the guardian paused: a headset lying on a desk sits outside its boundary, which the system then draws on the same
-// GPU. Both come back on at the end. Needs adb and Meta's `metavr` CLI (npm @meta-quest/hzdb).
+// headset's render passes. `browser` is the proportional memory (PSS) of the browser's processes, which on a Quest
+// holds the page's GPU memory too, and `free` what the headset has left (MemAvailable), both in MiB. --query adds page
+// URL parameters, and --hide hides parts of the city (see `parts` in main.ts) to measure what they cost. While it
+// runs, the proximity sensor is off so the headset presents without being worn, and the guardian paused: a headset
+// lying on a desk sits outside its boundary, which the system then draws on the same GPU. Both come back on at the
+// end. Needs adb and Meta's `metavr` CLI (npm @meta-quest/hzdb).
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -35,6 +40,7 @@ async function until<T>(get: () => Promise<T | null | false>, ms: number, what: 
 const out = resolve(root, ".artifacts", flag("out") ?? "quest") + "/";
 const seconds = Number(flag("seconds") ?? 8);
 const only = flag("keys")?.split(",").map(Number);
+const hidden = flag("hide")?.split(",") ?? [];
 await mkdir(out, { recursive: true });
 
 const { server, url } = await serve(5180);
@@ -45,7 +51,7 @@ try {
   metavr("device", "wake");
   adb("shell", "am broadcast -a com.oculus.vrpowermanager.prox_close");
   adb("shell", "setprop debug.oculus.guardian_pause 1");
-  const page = await openTab(`http://localhost:${port}/`);
+  const page = await openTab(`http://localhost:${port}/?${flag("query") ?? ""}`);
   try {
     await measure(page);
   } finally {
@@ -76,22 +82,25 @@ async function measure(page: Page): Promise<void> {
     "the city to load",
   );
   const keys = await page.evaluate(() => window.city.keys);
+  await page.evaluate((names) => window.city.hide(names), hidden);
   for (const [i, key] of keys.entries()) {
     if (only && !only.includes(i + 1)) continue;
     await page.evaluate(() => window.city.leave());
-    await until(async () => !(await page.evaluate(() => window.city.presenting())), 10_000, "the session to end");
     await page.evaluate((t) => window.city.seek(t), key.time);
     // a trusted click: a session starts only from a user gesture
     await page.click("#vr", { force: true });
-    await until(() => allowImmersive(page), 30_000, "the page to enter VR");
+    await until(() => shown(page), 120_000, "the headset to show the city");
     // the levels the eyes' view wants that the canvas's did not then arrive
     const settled = await quiet(page, 60_000);
     adb("logcat", "-c");
     await new Promise((r) => setTimeout(r, seconds * 1000));
     const { fps, gpu } = compositor();
+    const { browser, free } = memory();
     const name = `${String(i + 1).padStart(2, "0")}-${key.name.replace(/\s+/g, "-")}`;
     metavr("capture", "screenshot", "-o", `${out}${name}.png`);
-    console.log(`${name.padEnd(24)} ${fps.toFixed(0).padStart(3)} fps  gpu ${gpu.toFixed(1)} ms${settled ? "" : "  (levels still loading)"}`);
+    console.log(
+      `${name.padEnd(24)} ${fps.toFixed(0).padStart(3)} fps  gpu ${gpu.toFixed(1)} ms  browser ${browser.toFixed(0)} MiB  free ${free.toFixed(0)} MiB${settled ? "" : "  (levels still loading)"}`,
+    );
   }
   await page.evaluate(() => window.city.leave());
 }
@@ -109,6 +118,22 @@ function compositor(): { fps: number; gpu: number } {
     return value;
   };
   return { fps: median(/FPS=(\d+)/), gpu: median(/App=([\d.]+)ms/) };
+}
+
+/** The proportional memory (PSS) of the browser's processes, and the memory the headset has available, in MiB. */
+function memory(): { browser: number; free: number } {
+  const pids = adb("shell", "ps -A -o PID,NAME")
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .flatMap(([pid, name]) => (pid && name?.startsWith(BROWSER) ? [pid] : []));
+  const kib = (pattern: RegExp, text: string) => {
+    const value = pattern.exec(text)?.[1];
+    if (value === undefined) throw new Error(`no ${pattern.source} in ${text.slice(0, 200)}`);
+    return Number(value);
+  };
+  if (pids.length === 0) throw new Error(`no ${BROWSER} process`);
+  const browser = pids.reduce((sum, pid) => sum + kib(/TOTAL PSS:\s+(\d+)/, adb("shell", `dumpsys meminfo ${pid}`)), 0);
+  return { browser: browser / 1024, free: kib(/MemAvailable:\s+(\d+)/, adb("shell", "cat /proc/meminfo")) / 1024 };
 }
 
 /**
@@ -151,9 +176,9 @@ async function quiet(page: Page, ms: number): Promise<boolean> {
   return false;
 }
 
-/** Whether the page presents in VR, answering the prompt to allow it, which the browser shows the first time. */
-async function allowImmersive(page: Page): Promise<boolean> {
-  if (await page.evaluate(() => window.city.presenting())) return true;
-  if (/\) Allow$/m.test(metavr("ui", "actions"))) metavr("ui", "tap", "--text", "Allow", "--exact");
+/** Whether a headset shows the city, answering the prompt to allow VR, which the browser shows the first time. */
+async function shown(page: Page): Promise<boolean> {
+  if (await page.evaluate(() => window.city.showing())) return true;
+  if (/\) Allow\s*$/m.test(metavr("ui", "actions"))) metavr("ui", "tap", "--text", "Allow", "--exact");
   return false;
 }
