@@ -112,7 +112,8 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
     const turn = t3.uniform(0, d.u32);
     const x0 = t3.uniform(0, d.f32);
     const z0 = t3.uniform(0, d.f32);
-    // The slot as TSL reads it too, where @types/three types t3.uniform's node as of no type.
+    // The slot, a TSL uniform that the TypeGPU passes read through fromTSL: @types/three 0.187 types t3.uniform's node as
+    // unknown, which TSL cannot multiply.
     const slotNode = uniform(0, "uint");
     const slot = t3.fromTSL(slotNode, d.u32);
 
