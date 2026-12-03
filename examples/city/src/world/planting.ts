@@ -113,8 +113,8 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
     const x0 = t3.uniform(0, d.f32);
     const z0 = t3.uniform(0, d.f32);
     // The slot as TSL reads it too, where @types/three types t3.uniform's node as of no type.
-    const slotIndex = uniform(0, "uint");
-    const slot = t3.fromTSL(slotIndex, d.u32);
+    const slotNode = uniform(0, "uint");
+    const slot = t3.fromTSL(slotNode, d.u32);
 
     const growsAt = (x: number, z: number): boolean => {
       "use gpu";
@@ -165,7 +165,7 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
       if (!color) return [plant];
       // in TSL, as `color` is: each instance coloured where the planting placed it
       const paint = Fn(() => {
-        const at = uint(start).add(slotIndex.mul(count)).add(instanceIndex);
+        const at = uint(start).add(slotNode.mul(count)).add(instanceIndex);
         // a mat4 is four vec4 columns, its fourth the translation
         const place = storage(matrices, "vec4", matrices.count * 4)
           .toReadOnly()
@@ -226,7 +226,7 @@ export function planter(plan: Plan, scatter: Scatter, renderer: THREE.Renderer) 
         turn.node.value = Math.imul(key, 0x9e3779b1) >>> 0;
         x0.node.value = i * tile;
         z0.node.value = j * tile;
-        slotIndex.value = at;
+        slotNode.value = at;
         passes ??= planted.flatMap(({ planting, spots, range }) => pass(planting, spots, range));
         void renderer.compute(passes);
         const origins = originBox(i, j);

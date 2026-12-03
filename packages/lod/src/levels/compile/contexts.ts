@@ -30,8 +30,7 @@ export interface ShadowMap {
 /** What `renderer` rendering `scene` with `camera` is now: a camera's render context, or a shadow map. */
 export function renderNow(renderer: Renderer, scene: Scene, camera: Camera): { context: RenderContext } | { shadow: ShadowMap } | null {
   const active = renderer.getRenderTarget();
-  // A compile, outside renders, prepares draws at depth 0.
-  const depth = Math.max(callDepth(renderer), 0);
+  const depth = callDepth(renderer);
   if (inShadowMap(scene)) {
     const material = scene.overrideMaterial;
     return active && material ? { shadow: { camera, scene, target: active, overrideMaterial: material, depth } } : null;

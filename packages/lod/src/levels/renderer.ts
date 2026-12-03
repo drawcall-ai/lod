@@ -17,10 +17,9 @@ export function callDepth(renderer: Renderer): number {
 
 /**
  * Whether `renderer` is rendering or compiling now, as it is while it updates what it draws; not while an app calls
- * `update` itself or another renderer draws. A compile is told by r187's `_compilationPromises`, which no public API
- * shows.
+ * `update` itself or another renderer draws. r187 counts a compile's depth as a render's.
  */
-export const busy = (renderer: Renderer): boolean => callDepth(renderer) >= 0 || Reflect.get(renderer, "_compilationPromises") != null;
+export const busy = (renderer: Renderer): boolean => callDepth(renderer) >= 0;
 
 /**
  * The target `renderer` draws into now: its render target, else its output target, as a headset's layer is while a

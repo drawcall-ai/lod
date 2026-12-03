@@ -133,23 +133,23 @@ export class InstanceLists {
 }
 
 /**
- * Set `lists`' frustum to `camera`'s in the space of `space`, a world matrix, and return it. A stereo camera's is the
- * frustum its eyes see together, where three r187 gives it its first eye's. Its eyes, as a headset's, look the same way
- * side by side and differ in their outer sides: the first eye's frustum with the last eye's right side holds both.
+ * Set `lists`' frustum to `camera`'s in the space of `space`, a world matrix, and return it. A headset's camera, as
+ * three r187 makes it, is a stereo camera of two eyes with its left eye's pose and projection: its frustum is the one
+ * both eyes see. The eyes look the same way side by side and differ in their outer sides, so the left eye's frustum
+ * with the right eye's right side holds both. Any other camera, stereo ones included, culls with its own frustum.
  */
 export function frustumIn(lists: CameraLists, camera: Camera, space: Matrix4): Frustum {
-  const eyes = isArrayCamera(camera) ? camera.cameras : [];
-  const first = eyes[0];
-  const last = eyes.at(-1);
-  if (!first || !last || first === last) return frustumOf(lists.frustum, camera, space);
-  const [right] = frustumOf(lists.frustum, first, space).planes;
-  const [lastRight] = frustumOf(lastFrustum, last, space).planes;
-  if (!right || !lastRight) throw new Error("Lod: three's frustum has no planes");
-  right.copy(lastRight);
+  const [left, right, ...more] = isArrayCamera(camera) ? camera.cameras : [];
+  const headset = left && right && more.length === 0 && left.projectionMatrix.equals(camera.projectionMatrix) && left.matrixWorld.equals(camera.matrixWorld);
+  if (!headset) return frustumOf(lists.frustum, camera, space);
+  const [leftRight] = frustumOf(lists.frustum, left, space).planes;
+  const [rightRight] = frustumOf(rightFrustum, right, space).planes;
+  if (!leftRight || !rightRight) throw new Error("Lod: three's frustum has no planes");
+  leftRight.copy(rightRight);
   return lists.frustum;
 }
 
-const lastFrustum = new Frustum();
+const rightFrustum = new Frustum();
 
 /** Set `frustum` to `camera`'s in the space of `space`, and return it. Its first plane is the right side. */
 function frustumOf(frustum: Frustum, camera: Camera, space: Matrix4): Frustum {

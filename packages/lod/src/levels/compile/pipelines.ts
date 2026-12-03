@@ -153,8 +153,8 @@ const isRenderContexts = (value: unknown): value is RenderContexts =>
 /**
  * Run `compile`, which starts a compileAsync with the renderer set up for the draws it compiles, so that it prepares
  * them for renders `depth` deep and each of their builds puts `outside` back as it ends. Mirrors three r187 (0.187.0):
- * compileAsync begins its precompilation state, `_precompilationState`, and takes its render context, as a render of
- * its own at depth 0, with the first `_renderContexts.get` of its synchronous start. The draws it queues copy that
+ * compileAsync begins its precompilation state, `_precompilationState`, and takes its render context, as a render
+ * one deeper than the renderer is, with the first `_renderContexts.get` of its synchronous start. The draws it queues copy that
  * state, and once built each puts back the target and MRT it names: those active as compileAsync started, the
  * compile's own rather than the renderer's outside it. Only that call is given `depth` and its state `outside`;
  * renders the compile starts meanwhile take their own. A compile that ends without that call, on a three that no

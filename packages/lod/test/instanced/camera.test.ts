@@ -46,24 +46,37 @@ describe("a Lod's cameras", { timeout: GPU_TIMEOUT }, () => {
     }
   });
 
-  it("draws for a stereo camera what either eye sees, though its own frustum is its first eye's, as three gives an XR camera", async () => {
+  it("draws for a headset's stereo camera what either eye sees, though three gives it its left eye's frustum", async () => {
     // Eyes 2 apart looking down -z; the instance is right of the left eye's frustum, inside the right eye's.
     const lod = lodOf([{ object: box("source") }], [new Matrix4().makeTranslation(6.5, 0, -10)]);
     const eyes = [-1, 1].map((x, i) => {
       const eye = new PerspectiveCamera(60, 1, 0.1, 1e5);
+      // in the renderer's clip space already, so that the stereo camera copies its projection as three draws with it
+      eye.coordinateSystem = renderer.coordinateSystem;
+      eye.updateProjectionMatrix();
       eye.position.x = x;
       eye.viewport = new Vector4(i * SIZE, 0, SIZE, SIZE);
       eye.updateMatrixWorld();
       return eye;
     });
-    const [left] = eyes;
-    const stereo = new ArrayCamera(eyes);
-    stereo.position.copy(must(left).position);
-    stereo.projectionMatrix.copy(must(left).projectionMatrix);
-    stereo.projectionMatrixInverse.copy(must(left).projectionMatrixInverse);
+    /** A stereo camera of the eyes with the left eye's pose and the projection `projection` makes. */
+    const stereoOf = (projection: (stereo: ArrayCamera) => void) => {
+      const stereo = new ArrayCamera(eyes);
+      stereo.coordinateSystem = renderer.coordinateSystem;
+      stereo.position.copy(must(eyes[0]).position);
+      projection(stereo);
+      return stereo;
+    };
+    // as three r187 makes a headset's: the left eye's projection
+    const headset = stereoOf((stereo) => stereo.projectionMatrix.copy(must(eyes[0]).projectionMatrix));
+    // one an app gives a frustum of its own, a narrow one here
+    const own = stereoOf((stereo) => stereo.projectionMatrix.makePerspective(-0.1, 0.1, 0.1, -0.1, 1, 1e5, renderer.coordinateSystem));
     try {
-      await renderSorted(lod, stereo);
-      expect(await distances(lod, stereo)).toEqual([[10]]);
+      await renderSorted(lod, headset);
+      expect(await distances(lod, headset)).toEqual([[10]]);
+      // seeing no instance, it draws no level
+      await renderSorted(lod, own);
+      expect(drawnMeshes(lod).map((mesh) => mesh.visible)).toEqual([false]);
     } finally {
       lod.dispose();
     }
