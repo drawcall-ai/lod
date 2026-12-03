@@ -1,10 +1,13 @@
 import {
   AmbientLight,
+  ArrayCamera,
   BackSide,
   BoxGeometry,
   Color,
   DataTexture,
   DirectionalLight,
+  DoubleSide,
+  EquirectangularReflectionMapping,
   Group,
   Matrix4,
   Mesh,
@@ -15,6 +18,7 @@ import {
   PointLight,
   Scene,
   Vector3,
+  Vector4,
   type Object3D,
 } from "three/webgpu";
 import { vec3 } from "three/tsl";
@@ -30,6 +34,7 @@ import { isStandardNode } from "../../../src/three.js";
 import { GPU_TIMEOUT, bakeRenderer, render as draw, renderer } from "../../renderer.js";
 import { must } from "../../must.js";
 import { lodOf } from "../../instances.js";
+import { drawnMeshes } from "../../instanced/fixture.js";
 
 const SIZE = 96;
 
@@ -140,6 +145,55 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
       const fake = windowColor(await render(lod, eye, window));
       expect(distance(real, fake)).toBeLessThan(12);
       expect(distance(fake, windowColor(await render(instanced, eye, window)))).toBeLessThan(2);
+    }
+  });
+
+  it("leaves a headset's fragment stage the instance's placement to the vertex stage, for a coloured, double-sided, shadowed level", async () => {
+    const rooms = interior();
+    const baked = await bakeMesh(house().add(rooms), { low: box(), textureSize: 32, interior: rooms, renderer: bakeRenderer });
+    baked.traverse((node) => {
+      if (node instanceof Mesh) for (const material of [node.material].flat()) material.side = DoubleSide;
+    });
+    const lod = lodOf([{ object: house() }, { object: baked }], [new Matrix4()], { colors: [new Color(1, 0.8, 0.6)] });
+    lod.forceLevel = 1;
+    lod.traverse((node) => (node.receiveShadow = true));
+    const sun = new DirectionalLight(0xffffff, 3);
+    sun.position.set(2, 6, 4);
+    sun.castShadow = true;
+    // three draws an ArrayCamera's eyes into their viewports, as it draws a headset's.
+    const eyes = [0, 32].map((x) => {
+      const eye = new PerspectiveCamera(40, 1, 0.1, 50);
+      eye.position.set(0, 1, 8);
+      eye.updateMatrixWorld();
+      eye.viewport = new Vector4(x, 0, 32, 64);
+      return eye;
+    });
+    const camera = new ArrayCamera(eyes);
+    camera.position.set(0, 1, 8);
+    camera.updateMatrixWorld();
+    camera.projectionMatrix.copy(must(eyes[0]).projectionMatrix);
+    const scene = new Scene().add(lod, sun, new AmbientLight());
+    // image-based light, which lights the rooms' walls by their normals too
+    const sky = new DataTexture(new Uint8Array(4 * 4 * 2).fill(200), 4, 2);
+    sky.mapping = EquirectangularReflectionMapping;
+    sky.needsUpdate = true;
+    scene.environment = sky;
+    renderer.shadowMap.enabled = true;
+    try {
+      // The first render tells the Lod its renderer, and draws nothing of it.
+      for (let i = 0; i < 2; i++) await draw(scene, camera);
+      const mesh = must(drawnMeshes(lod).find((drawn) => drawn.material instanceof InteriorMappingMaterial));
+      const { fragmentShader } = await renderer.debug.getShaderAsync(scene, camera, mesh);
+      // The rooms' ray and normals come from the vertex stage: the fragment stage neither reads the instance, which
+      // would pass its index on in varyings, of the 16 inputs a Quest takes, nor inverts its matrix.
+      expect(must(fragmentShader)).not.toContain("lodInstanceMatrices");
+      const inputs = must(must(fragmentShader).match(/fn main\(([^{]*)\)/)?.[1]);
+      // the eye's index alone
+      expect(inputs.match(/: u32/g)).toHaveLength(1);
+    } finally {
+      renderer.shadowMap.enabled = false;
+      lod.dispose();
+      sky.dispose();
     }
   });
 
