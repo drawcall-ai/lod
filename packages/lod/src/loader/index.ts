@@ -350,8 +350,8 @@ interface SharedLevel {
 }
 
 /**
- * A level whose object `make` makes, once for every load until all are unloaded, and `free` frees then. A load that
- * fails counts as none, so a later one makes the object anew.
+ * A level whose object `make` makes once, shared by every load until all are given back, and `free` frees then. A
+ * load that fails counts as none, so a later one makes the object anew.
  */
 function shared(make: () => Promise<Object3D>, free: (object: Object3D) => void): SharedLevel {
   let made: Promise<Object3D> | undefined;

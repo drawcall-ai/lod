@@ -83,11 +83,11 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
     if (isLod(node)) lods.push(node);
   });
   // Gives back each level 0 a load made, and lets go of its hold, once the copy no longer draws it.
-  const handBacks: (() => void)[] = [];
-  const giveBack = () => callEach(handBacks.splice(0));
+  const giveBacks: (() => void)[] = [];
+  const giveAllBack = () => callEach(giveBacks.splice(0));
   try {
     // Every load settles first, so that each one made is given back.
-    const settled = await Promise.allSettled(lods.map((lod) => levelZeroOf(lod, handBacks)));
+    const settled = await Promise.allSettled(lods.map((lod) => levelZeroOf(lod, giveBacks)));
     const sources = settled.map((result) => {
       if (result.status === "rejected") throw result.reason;
       return result.value;
@@ -103,7 +103,7 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
   } catch (error) {
     // Throws `error`, with whatever giving back throws.
     callEach([
-      giveBack,
+      giveAllBack,
       () => {
         throw error;
       },
@@ -115,16 +115,16 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
     root: copy,
     dispose: () => {
       disposeCopies(copy);
-      giveBack();
+      giveAllBack();
     },
   };
 }
 
 /**
  * `lod`'s level 0 object: its own while it is loaded, else what the level's load makes, with what gives it back noted in
- * `handBacks`.
+ * `giveBacks`.
  */
-async function levelZeroOf(lod: Lod, handBacks: (() => void)[]): Promise<Object3D> {
+async function levelZeroOf(lod: Lod, giveBacks: (() => void)[]): Promise<Object3D> {
   const level = at(lod.levels, 0);
   if (level.object) return level.object;
   const { load, unload, hold } = level;
@@ -135,7 +135,7 @@ async function levelZeroOf(lod: Lod, handBacks: (() => void)[]): Promise<Object3
     release?.();
     throw error;
   });
-  handBacks.push(
+  giveBacks.push(
     () => unload?.(object),
     () => release?.(),
   );

@@ -15,7 +15,7 @@ import { LevelHeights } from "./load.js";
  * meshes are made from, never in the scene.
  *
  * Objects you give, and those a load without an `unload` makes, are yours to dispose, as a three Mesh never disposes
- * its geometry or material; a Lod frees only what it made of them, and hands each object a load made back to `unload`
+ * its geometry or material; a Lod frees only what it made of them, and gives each object a load made back to `unload`
  * once it no longer draws it. CachedLodLoader frees its own (see `CachedLodLoader.loadAsync`).
  */
 export interface LodLevel {
@@ -28,7 +28,7 @@ export interface LodLevel {
    */
   load?: () => Promise<Object3D>;
   /**
-   * Takes back an object `load` made from whoever ran the load: a Lod once it no longer draws it, as it unloads the
+   * Is given back an object `load` made by whoever ran the load: a Lod once it no longer draws it, as it unloads the
    * level (see `Lod.unloadAfter`) or is disposed, or a bake once its copy is disposed. The GPU buffers a Lod drew the
    * object's geometries with go only once those geometries are disposed.
    */

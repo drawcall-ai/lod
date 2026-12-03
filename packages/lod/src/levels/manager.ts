@@ -330,9 +330,9 @@ export class LodLevelLoadManager {
   /**
    * The counterpart of `join`, which changes the loaded levels as it does.
    * Unload each level with an `unload` out of use for `unloadAfter` ms (see `usage`), the cameras now needing the levels
-   * of `needed` (see `levelsInUse`): its meshes leave the Lod, which hands the object its load made to `unload`. What
-   * draws stays as it is: nothing unloads while a level fades in, as the fade draws the levels loaded before it, nor
-   * while a background compile, which may compile a level that no camera wants, runs.
+   * of `needed` (see `levelsInUse`): its meshes leave the Lod, which gives the object its load made back to `unload`.
+   * What draws stays as it is: nothing unloads while a level fades in, as the fade draws the levels loaded before it,
+   * nor while a background compile, which may compile a level that no camera wants, runs.
    */
   private unloadUnused(needed: number): void {
     // A camera draws a missing level's stand-in this update too, before it tells what it drew.
@@ -394,9 +394,9 @@ export class LodLevelLoadManager {
   }
 
   /**
-   * Stop loading, then `release` what the Lod made of its levels, hand each object a load made to its level's `unload`
-   * and let go of what it holds of them (see `LodLevel.hold`), once nothing preparing, compiling or loading still uses
-   * them. What the levels gave or loaded is not freed here: it is whoever made it's.
+   * Stop loading, then `release` what the Lod made of its levels, give each object a load made back to its level's
+   * `unload` and let go of what it holds of them (see `LodLevel.hold`), once nothing preparing, compiling or loading
+   * still uses them. What the levels gave or loaded is not freed here: it is whoever made it's.
    */
   dispose(release: () => void): void {
     this.disposed = true;

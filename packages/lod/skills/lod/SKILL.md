@@ -92,7 +92,7 @@ A page that misses, for a load the plugin could not see, builds the level each t
 
 ## Place, share and dispose levels
 
-Load an asset once and build a `Lod` per spatial region from its levels, each with its own placements and colours; clone a `Lod` for a further copy with its own attributes. Reuse the loaded levels across Lods; adjust each Lod's resolved thresholds through its `levels`. Lods made from the same levels share geometry, materials, textures and deferred loads. Disposing a `Lod` frees only what it made of its levels: objects you give, and those a load without an `unload` makes, are yours to dispose once every Lod drawing them is disposed; with an `unload`, each object a load made goes back to it, where you free it. `CachedLodLoader` frees what it loaded, and the renderer it baked with, once every Lod made from its levels has let go of them.
+Load an asset once and build a `Lod` per spatial region from its levels, each with its own placements and colours; clone a `Lod` for a further copy with its own attributes. Reuse the loaded levels across Lods; adjust each Lod's resolved thresholds through its `levels`. Lods made from the same levels share geometry, materials, textures and deferred loads. Disposing a `Lod` frees only what it made of its levels: objects you give, and those a load without an `unload` makes, are yours to dispose once every Lod drawing them is disposed; with an `unload`, each object a load made is given back to it: free it once every load of it has been given back, counting loads and unloads where Lods share one object. `CachedLodLoader` frees what it loaded, and the renderer it baked with, once every Lod made from its levels has let go of them.
 
 Use the loader's `onLevel` option for application effects and shadow settings, `castShadow` and `shadowSide` included. Put source generation and its materials in the asset so that the same URL also loads correctly outside the LOD host.
 
@@ -197,7 +197,7 @@ if (failed) throw failed.error;
 // The last render drew the complete frame: capture it.
 ```
 
-Levels a Lod stops drawing unload after `lod.unloadAfter` ms and load again when a camera needs them, `CachedLodLoader`'s included: a level no Lod still has loaded is fetched again, decoded and its textures encoded to GPU blocks again. Lower `unloadAfter` where memory is tight, such as a headset's, down to the bound its doc gives, and raise it, up to `Infinity`, where reloads hitch. A level of your own unloads only with an `unload` that takes back what its `load` made. Unloading runs in a Lod's updates, so a Lod no render updates keeps its levels: dispose the Lods the camera has left far behind.
+Levels a Lod stops drawing unload after `lod.unloadAfter` ms and load again when a camera needs them, `CachedLodLoader`'s included: a level no Lod still has loaded is fetched again, decoded and its textures encoded to GPU blocks again. Lower `unloadAfter` where memory is tight, such as a headset's, down to the bound its doc gives, and raise it, up to `Infinity`, where reloads hitch. Unloading runs in a Lod's updates, so a Lod no render updates keeps its levels: dispose the Lods the camera has left far behind.
 
 ## Choose levels for plants
 
