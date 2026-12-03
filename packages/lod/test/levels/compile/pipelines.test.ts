@@ -13,29 +13,59 @@ it("gives a compile's own render context alone its depth, puts back the renderer
   try {
     renderer.setRenderTarget(target);
     // The compile's own context, then one a render it starts takes, as a scene's onBeforeRender may render elsewhere.
-    const compiled = startCompile(renderer, 1, outside, () => {
-      const compile = renderer.compileAsync(mesh, camera, new Scene());
-      contexts.get(null, null, 0);
-      return compile;
-    });
+    let took: unknown = null;
+    const compiled = startCompile(
+      renderer,
+      1,
+      outside,
+      () => {
+        const compile = renderer.compileAsync(mesh, camera, new Scene());
+        contexts.get(null, null, 0);
+        return compile;
+      },
+      (context) => (took = context),
+    );
     renderer.setRenderTarget(null);
     expect(get.mock.calls.slice(0, 2)).toEqual([
       [target, null, 1, camera],
       [null, null, 0],
     ]);
+    expect(took).toBe(get.mock.results[0]?.value);
     expect(contexts.get).toBe(get);
     await compiled;
     // Its draws, built after it started, put back the state outside it rather than the target it compiled for.
     expect(renderer.getRenderTarget()).toBeNull();
     // A three whose compile takes no context as it starts fails loudly.
-    await expect(startCompile(renderer, 1, outside, async () => {})).rejects.toThrow(/r187/);
+    await expect(
+      startCompile(
+        renderer,
+        1,
+        outside,
+        async () => {},
+        () => {},
+      ),
+    ).rejects.toThrow(/r187/);
     // One that fails before it takes one fails with its own error.
     const failure = new Error("test compile failure");
-    await expect(startCompile(renderer, 1, outside, () => Promise.reject(failure))).rejects.toBe(failure);
+    await expect(
+      startCompile(
+        renderer,
+        1,
+        outside,
+        () => Promise.reject(failure),
+        () => {},
+      ),
+    ).rejects.toBe(failure);
     expect(contexts.get).toBe(get);
     // On a lost device it compiles nothing, and that is all.
     Reflect.set(renderer, "_isDeviceLost", true);
-    await startCompile(renderer, 1, outside, async () => {});
+    await startCompile(
+      renderer,
+      1,
+      outside,
+      async () => {},
+      () => {},
+    );
   } finally {
     Reflect.set(renderer, "_isDeviceLost", false);
     vi.restoreAllMocks();

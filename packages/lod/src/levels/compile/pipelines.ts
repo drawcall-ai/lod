@@ -1,5 +1,4 @@
 import type { Material, Mesh, Object3D, Renderer } from "three/webgpu";
-import { isObject3D } from "../../three.js";
 import type { RenderContext } from "./contexts.js";
 import { frame } from "./frame.js";
 
@@ -10,10 +9,15 @@ interface Pipelines {
 const isPipelines = (value: unknown): value is Pipelines =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "getForRender") === "function";
 
-/** Per mesh `compileMesh` compiles now, how many of its compiles run. */
-const compiling = new Map<Object3D, number>();
-/** Per mesh `compileMesh` compiles, why a pipeline of its draws failed, until its compile throws it. */
-const failures = new WeakMap<Object3D, unknown>();
+/** A compile `compileMesh` runs: its mesh, the render context it compiles for once taken, and why a pipeline failed. */
+interface Compiling {
+  mesh: Object3D;
+  context: unknown;
+  failure: { error: unknown } | null;
+}
+
+/** The compiles `compileMesh` runs now. */
+const compiling = new Set<Compiling>();
 
 /**
  * r187 caches a pipeline before it finishes, but a compile reusing it receives none of its promises. Share that
@@ -39,13 +43,13 @@ export function sharePipelines(renderer: Renderer): void {
       const clear = () => pending.delete(pipeline);
       void ready.then(clear, clear);
     }
-    // three's compileAsync may yield a frame before it handles a draw's pipelines, so their promises never reject: the
-    // failure waits for the compile of the mesh drawn (see `compileMesh`).
+    // three's compileAsync may yield a frame before it handles a draw's pipelines, so their promises never reject: a
+    // failure goes to the compile of the draw's mesh and render context, which throws it once it ends (see `compileMesh`).
     const drawn: unknown = Reflect.get(object, "object");
-    if (!isObject3D(drawn)) throw new Error("Lod: three's render object draws no object");
+    const context: unknown = Reflect.get(object, "context");
     promises.push(
       ready.catch((error: unknown) => {
-        if (compiling.has(drawn)) failures.set(drawn, error);
+        for (const compile of compiling) if (compile.mesh === drawn && compile.context === context) compile.failure = { error };
       }),
     );
     return pipeline;
@@ -150,20 +154,20 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
     // A level's draws, not the scene's background, which a shadow map never draws.
     scene.background = null;
     scene.backgroundNode = null;
-    const compile = startCompile(renderer, context.depth, outside, () => renderer.compileAsync(mesh, camera, scene));
-    // compileAsync asks for its draws' pipelines only after it first awaits, so they are asked for from here on.
-    compiling.set(mesh, (compiling.get(mesh) ?? 0) + 1);
-    const ended = () => {
-      const left = (compiling.get(mesh) ?? 0) - 1;
-      if (left > 0) compiling.set(mesh, left);
-      else compiling.delete(mesh);
-    };
-    return compile.finally(ended).then(() => {
-      if (!failures.has(mesh)) return;
-      const error = failures.get(mesh);
-      failures.delete(mesh);
-      throw error;
-    });
+    const own: Compiling = { mesh, context: null, failure: null };
+    compiling.add(own);
+    const compile = startCompile(
+      renderer,
+      context.depth,
+      outside,
+      () => renderer.compileAsync(mesh, camera, scene),
+      (taken) => (own.context = taken),
+    );
+    return compile
+      .finally(() => compiling.delete(own))
+      .then(() => {
+        if (own.failure) throw own.failure.error;
+      });
   } finally {
     scene.background = background;
     scene.backgroundNode = backgroundNode;
@@ -186,7 +190,8 @@ const isRenderContexts = (value: unknown): value is RenderContexts =>
 
 /**
  * Run `compile`, which starts a compileAsync with the renderer set up for the draws it compiles, so that it prepares
- * them for renders `depth` deep and each of their builds puts `outside` back as it ends.
+ * them for renders `depth` deep and each of their builds puts `outside` back as it ends. `took` is given the render
+ * context it compiles for.
  *
  * Mirrors three r187 (0.187.0): compileAsync begins its precompilation state, `_precompilationState`, and takes its
  * render context, as a render one deeper than the renderer is, with the first `_renderContexts.get` of its synchronous
@@ -197,7 +202,13 @@ const isRenderContexts = (value: unknown): value is RenderContexts =>
  * A compile that ends without that call, on a three that no longer makes it, fails once it ends, having compiled for
  * the wrong depth. No public API compiles for a depth other than 0 or a target other than the active one.
  */
-export function startCompile(renderer: Renderer, depth: number, outside: Outside, compile: () => Promise<void>): Promise<void> {
+export function startCompile(
+  renderer: Renderer,
+  depth: number,
+  outside: Outside,
+  compile: () => Promise<void>,
+  took: (context: unknown) => void,
+): Promise<void> {
   const contexts: unknown = Reflect.get(renderer, "_renderContexts");
   if (!isRenderContexts(contexts)) throw new Error("Lod: three's renderer keeps no render contexts");
   const own = Object.hasOwn(contexts, "get");
@@ -213,7 +224,9 @@ export function startCompile(renderer: Renderer, depth: number, outside: Outside
     const state: unknown = Reflect.get(renderer, "_precompilationState");
     if (typeof state !== "object" || state === null) throw new Error("Lod: three's compileAsync began no precompilation state (lod mirrors three r187)");
     Object.assign(state, { outputRenderTarget: outside.target, activeCubeFace: outside.cubeFace, activeMipmapLevel: outside.mipLevel, outputMRT: outside.mrt });
-    return get.call(contexts, target, mrt, depth, camera);
+    const context = get.call(contexts, target, mrt, depth, camera);
+    took(context);
+    return context;
   };
   let result: Promise<void>;
   try {

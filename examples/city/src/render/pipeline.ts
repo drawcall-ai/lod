@@ -17,9 +17,9 @@ import { context, renderOutput, texture } from "three/tsl";
  */
 export class Pipeline {
   /**
-   * What the last frame drew: the scene pass, its shadow maps and the output pass. three
-   * counts an indirect draw (every level of a Lod) at all the instances it has
-   * room for, not those the GPU selected.
+   * What the last frame drew: the scene pass, its shadow maps and the output pass, as three
+   * counts it, which leaves out indirect draws (every level of a Lod): the HUD counts their
+   * instances per level.
    */
   readonly drawn = { calls: 0, triangles: 0 };
   /** Sum of GPU pass durations (ms), or null without timers. Passes can overlap, so this is not frame latency. */
