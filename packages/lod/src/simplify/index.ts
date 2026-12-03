@@ -25,7 +25,8 @@ export interface SimplifyOptions {
  * levels stay as they are), and of an InstancedMesh the geometry its instances share, which then
  * becomes one mesh of all its instances, a single draw however many there are. Its size grows with
  * their count. A hidden InstancedMesh, and a node that is no mesh, line, points, sprite, LOD or
- * group, such as a light, becomes a group of its children, so the copy lights nothing.
+ * container (group, scene or plain Object3D), such as a light, becomes a group of its children,
+ * so the copy lights nothing.
  * Materials (and so textures) are the originals, shared with `object`.
  * Other meshes that share a geometry share the simplified one. Morph targets are dropped.
  * ImpostorMeshes and hidden meshes keep their geometry. Skinned meshes and Lods are refused:

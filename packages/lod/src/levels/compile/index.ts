@@ -116,22 +116,25 @@ export class Compiler {
         // Uploads and alike builds may have taken frames: a target disposed meanwhile stays disposed.
         const drawn = target.context.target;
         if (drawn && isDisposed(drawn)) return;
-        // Disposed while it compiles, even if drawn into again since, the target leaves the pipeline no depth format: a
-        // draw into it again compiles in its frame, so the failure is dropped.
-        let lost = false;
-        const onDispose = () => void (lost = true);
+        // A target disposed while its draw compiles leaves the pipeline without its depth format. Whatever then fails is
+        // dropped, even if the target was drawn into again since: no draw uses this pipeline, and a draw into the target
+        // makes it anew in that frame.
+        let disposed = false;
+        const onDispose = () => void (disposed = true);
         drawn?.addEventListener("dispose", onDispose);
         const groups = mesh.geometry.groups;
         let compiled: Promise<void>;
         try {
           mesh.geometry.groups = part;
           compiled = compileMesh(this.renderer, mesh, target);
+        } catch (error) {
+          compiled = Promise.reject(error);
         } finally {
           mesh.geometry.groups = groups;
         }
         return compiled
           .catch((error: unknown) => {
-            if (!lost) throw error;
+            if (!disposed) throw error;
           })
           .finally(() => drawn?.removeEventListener("dispose", onDispose));
       });
