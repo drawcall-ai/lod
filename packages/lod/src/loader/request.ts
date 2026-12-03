@@ -28,12 +28,12 @@ export type LodLevelRequest =
       type: "baked";
       maxPixels?: number;
       textureSize?: number;
-      /** Room geometry for window baking, as an asset URL relative to the source. */
-      interior?: string;
+      /** Room geometry for window baking: an asset URL relative to the source, or an inline function as `source` is. */
+      interior?: string | LodSource;
     } & (
       | {
-          /** Authored low shell to bake onto, as an asset URL relative to the source. */
-          low: string;
+          /** Authored low shell to bake onto: an asset URL relative to the source, or an inline function as `source` is. */
+          low: string | LodSource;
           ratio?: never;
         }
       | { low?: never; ratio?: number }
@@ -46,7 +46,7 @@ export function inferredImpostor(level: LodLevelRequest): level is Extract<LodLe
   return level.type === "impostor" && level.maxPixels === undefined;
 }
 
-/** Make a fresh source, including resources the loader can dispose, each time the ladder needs one. */
+/** Make a fresh source, low shell or interior, including resources the loader can dispose, each time the ladder needs one. */
 export type LodSource = (context: { loader: CachedLodLoader; manager: LoadingManager }) => Object3D | Promise<Object3D>;
 
 /**
@@ -65,7 +65,8 @@ export type Ladder = ReturnType<typeof normalize>;
  */
 export function normalize(request: LodRequest, path: string, publicPath: (url: string) => string) {
   const url = request.source ? path || "./" : loaderPathURL(request.url, path);
-  const levels = structuredClone(request.levels);
+  // A copy of each level's fields, which the caller may replace; levels may hold functions, which cannot be cloned.
+  const levels = request.levels.map((level) => ({ ...level }));
   levels.forEach((level, position) => {
     if (level.maxPixels !== Infinity) return;
     if (position > 0) throw new Error(`CachedLodLoader: only the first level can have maxPixels Infinity, not level ${position + 1}`);

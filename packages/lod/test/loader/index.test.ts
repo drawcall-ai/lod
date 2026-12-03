@@ -119,6 +119,32 @@ describe("CachedLodLoader", () => {
     expect(load).toHaveBeenCalledTimes(4);
   }, 120_000);
 
+  it("bakes onto a low shell and rooms made inline, as an inline source is", async () => {
+    const made = vi.fn();
+    const request: LodRequest = {
+      source: () => house().add(interior()),
+      levels: [
+        {
+          type: "baked",
+          low: () => {
+            made("low");
+            return box();
+          },
+          interior: () => {
+            made("interior");
+            return interior();
+          },
+          textureSize: 32,
+          maxPixels: 100,
+        },
+      ],
+    };
+    const baked = await (await new CachedLodLoader().loadAsync(request))[1]?.load?.();
+    expect(made.mock.calls.flat().sort()).toEqual(["interior", "low"]);
+    if (!(baked instanceof Mesh) || !(baked.material instanceof InteriorMappingMaterial)) throw new Error("Expected baked windows");
+    expect(baked.material.rooms?.boxes).toHaveLength(1);
+  }, 120_000);
+
   it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
     const { manager, load } = sourceFixture(() => {
       const map = new DataTexture(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]), 2, 1);

@@ -27,7 +27,8 @@ import { isInstancedMesh, isLOD, isMesh, isSkinnedMesh } from "../three.js";
 
 // The file format of a stored level: a static hierarchy's geometry, its materials and their maps.
 
-const arrays: Record<string, TypedArrayConstructor> = {
+/** The typed arrays an attribute is stored as, by name. */
+export const arrays: Record<string, TypedArrayConstructor> = {
   Int8Array,
   Uint8Array,
   Uint8ClampedArray,
@@ -38,7 +39,8 @@ const arrays: Record<string, TypedArrayConstructor> = {
   Float32Array,
   Float64Array,
 };
-const containers: Record<string, new () => Object3D> = { Scene, Group, Object3D };
+/** The node types a stored level holds beside meshes, by type. */
+export const containers: Record<string, new () => Object3D> = { Scene, Group, Object3D };
 
 /** The significant bits a float attribute holds, of its 24: each value moves by at most 2^-17 of its magnitude. */
 const BITS = 18;
@@ -92,7 +94,7 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
     };
   }
   function node(value: Object3D): Record<string, unknown> {
-    if (isLOD(value) || isSkinnedMesh(value) || isInstancedMesh(value) || !["Mesh", "Group", "Scene", "Object3D"].includes(value.type))
+    if (isLOD(value) || isSkinnedMesh(value) || isInstancedMesh(value) || !(value.type === "Mesh" || Object.hasOwn(containers, value.type)))
       refuse(`a ${value.type}; a stored level holds static meshes and groups`);
     if (value.matrixAutoUpdate) value.updateMatrix();
     const geometry = isMesh(value) ? value.geometry : undefined;
@@ -219,8 +221,9 @@ export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
 }
 
 /**
- * The box and sphere three computes from the positions, stored so decode does not walk them; null without positions. They
- * bound the positions before the filter, which may move a vertex out of them by 2^-17 of its coordinates.
+ * The box and sphere three computes from the positions, stored so decode does not walk them; null without positions or
+ * with zero of them, as a geometry simplified away has. They bound the positions before the filter, which may move a
+ * vertex out of them by 2^-17 of its coordinates.
  */
 function bounds(geometry: BufferGeometry): number[] | null {
   if (!geometry.getAttribute("position")) return null;
@@ -228,5 +231,6 @@ function bounds(geometry: BufferGeometry): number[] | null {
   geometry.computeBoundingSphere();
   const { boundingBox: box, boundingSphere: sphere } = geometry;
   if (!box || !sphere) refuse("a geometry without bounds");
+  if (box.isEmpty()) return null;
   return [...box.min.toArray(), ...box.max.toArray(), ...sphere.center.toArray(), sphere.radius];
 }

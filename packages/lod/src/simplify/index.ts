@@ -4,6 +4,7 @@ import { MeshoptSimplifier } from "meshoptimizer";
 import { detailed } from "../source/detail.js";
 import { isImpostorMesh, isLod, isMesh, isSkinnedMesh } from "../three.js";
 import { cardMaterials, decimateCards } from "./cards.js";
+import { storable } from "./storable.js";
 
 // A simplified copy of a source: its geometry decimated, drawn with the source's materials.
 
@@ -21,11 +22,13 @@ export interface SimplifyOptions {
 /**
  * A copy of `object` with the geometry of every mesh drawn at full detail decimated by
  * meshoptimizer to about `ratio` of its triangles: of a nested LOD only level 0 (its other
- * levels stay as they are), of an InstancedMesh the geometry its instances share. Materials (and
- * so textures) are the originals, shared with `object`. Meshes that share a geometry
- * share the simplified one. Morph targets are dropped. ImpostorMeshes and hidden meshes
- * stay as they are. Skinned meshes and Lods are refused: simplify a Lod's source and
- * build a new Lod of it.
+ * levels stay as they are), and of an InstancedMesh the geometry its instances share, which then
+ * becomes one mesh of all its instances, a single draw however many there are. Its size grows with
+ * their count. A hidden InstancedMesh, and a node that draws nothing, such as a light, becomes a
+ * group of its children. Materials (and so textures) are the originals, shared with `object`.
+ * Other meshes that share a geometry share the simplified one. Morph targets are dropped.
+ * ImpostorMeshes and hidden meshes keep their geometry. Skinned meshes and Lods are refused:
+ * simplify a Lod's source and build a new Lod of it.
  *
  * Per material group it preserves UV and normal seams; if that cannot reach the target it
  * lets seams collapse, and as a last resort ignores topology (meshopt's sloppy mode).
@@ -46,7 +49,7 @@ export async function simplify(object: Object3D, { ratio = 0.5 }: SimplifyOption
   });
   const copy = object.clone(true);
   decimateTree(copy, ratio, new Map());
-  return copy;
+  return storable(copy);
 }
 
 /**

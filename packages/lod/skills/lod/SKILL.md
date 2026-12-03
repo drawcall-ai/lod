@@ -57,7 +57,7 @@ trees.instanceMatrix.needsUpdate = true;
 scene.add(trees);
 ```
 
-Supply authored low shells and baking interiors as asset URLs on a baked level; both resolve relative to the source asset as ordinary URLs, so a query-only value replaces the source's whole query. For a variant of the same script, repeat the source's generation parameters, for example the source URL plus `&part=low`. Use a baked shell when you need to transfer the source’s surface detail onto simpler geometry. If an authored exterior already has the materials and silhouette you want up close, it can be the source itself. A baking interior supplies room structure behind the windows. Author the shell, source and interior in the same coordinate system.
+Supply authored low shells and baking interiors on a baked level as inline functions, written as `source` is, or as asset URLs, which resolve relative to the source asset as ordinary URLs, so a query-only value replaces the source's whole query. For a variant of the same script, repeat the source's generation parameters, for example the source URL plus `&part=low`. Use a baked shell when you need to transfer the source’s surface detail onto simpler geometry. If an authored exterior already has the materials and silhouette you want up close, it can be the source itself. A baking interior supplies room structure behind the windows. Author the shell, source and interior in the same coordinate system.
 
 ## Give a .glts asset its own levels
 
@@ -141,7 +141,9 @@ const object = new Lod([{ load: loadDetailedMesh, maxPixels: Infinity, box: sour
 scene.add(object);
 ```
 
-A level fades in over the coarser one drawn in its place once it arrives. A Lod loads every level its instances' bounds can need for a camera (see above). Levels are drawn as instanced meshes, so a level may not contain a three `LOD`, an `InstancedMesh` other than an `ImpostorMesh`, or lines, points and sprites. The resources a deferred load uses must stay alive until it finishes.
+Any object in the source's space can replace level 0 of a `CachedLodLoader` ladder, such as the source merged into a few draws by @drawcall/mesh: `new Lod([{ object }, ...levels.slice(1)])`. The derived levels keep their thresholds, and the object stays in memory, whereas the source loads only while a camera needs it. A part of level 0 that the coarser levels leave out disappears where they take over; to keep it, split it off into a Lod of its own over the same placements, with a ladder of its own.
+
+A level fades in over the coarser one drawn in its place once it arrives. A Lod loads every level its instances' bounds can need for a camera (see above). Levels are drawn as instanced meshes, so a level may not contain a three `LOD`, an `InstancedMesh` other than an `ImpostorMesh`, or lines, points and sprites; a simplified level merges a source's `InstancedMesh` into one mesh. The resources a deferred load uses must stay alive until it finishes.
 
 For direct preparation and storage outside `CachedLodLoader`, combine `simplify`, `bakeMesh`, or `bakeImpostor` with the corresponding codecs and drawing objects. Bakes and the codecs that encode their maps take a renderer made with `createBakeRenderer`, never the application's: a bake throws on a renderer not set up for bakes. `encodeImpostorAsync` stores maps as GPU blocks of one format, and a device samples either BC7 or ASTC 4x4: store a file of each and load the one the device's adapter samples. Use `ImpostorMesh` directly when copies stay distant throughout their lifetime. For external detail systems, combine an empty near level with a coarse representation and ask `lod.getLevelAt(index, camera)` where to supply detail.
 

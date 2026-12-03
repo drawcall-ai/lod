@@ -101,9 +101,9 @@ class SessionLoader extends BrowserCachedLodLoader {
     await this.scripts.dispose();
   }
 
-  protected override async makeSource(make: LodSource): Promise<Object3D> {
+  protected override async make(inline: LodSource): Promise<Object3D> {
     await installPage();
-    return super.makeSource(make);
+    return super.make(inline);
   }
 
   /**
