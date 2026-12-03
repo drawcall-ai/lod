@@ -35,25 +35,36 @@ export async function encodeWebP({ data, width, height }: Mip): Promise<Uint8Arr
   return new Uint8Array(await encode({ data: own, width, height, colorSpace: "srgb" }));
 }
 
+/** The size of the WebP image `bytes` holds, read from its header; undefined unless it is one. */
+export function webpSize(bytes: Uint8Array): { width: number; height: number } | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.length >= 30 && tag(0) === "RIFF" && tag(8) === "WEBP") {
+    const u24 = (at: number) => view.getUint16(at, true) + ((bytes[at + 2] ?? 0) << 16);
+    // The canvas of an extended image, the frame of a lossy one, the packed 14-bit sizes of a lossless one.
+    if (tag(12) === "VP8X") return { width: u24(24) + 1, height: u24(27) + 1 };
+    if (tag(12) === "VP8 ") return { width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
+    if (tag(12) === "VP8L") {
+      const bits = view.getUint32(21, true);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    }
+  }
+  return undefined;
+}
+
 /**
- * `use` of the images of `chains`, each chain's in order: the texels `encodeWebP` stored, as they are, straight alpha
- * and no colour conversion. An image that does not decode fails through `fail`. A failed decode, or a failing `use`,
- * closes every image decoded, which is all that holds their memory until collected.
+ * The images of `chain`, in order: the texels `encodeWebP` stored, as they are, straight alpha and no colour conversion.
+ * If one does not decode, the rest are closed, which is all that holds their memory until collected.
  */
-export async function withDecodedWebPs<T>(
-  chains: readonly (readonly Uint8Array[])[],
-  use: (images: ImageBitmap[][]) => T,
-  fail: (why: string, cause: unknown) => never,
-): Promise<T> {
+export async function decodeWebPs(chain: readonly Uint8Array[]): Promise<ImageBitmap[]> {
   if (typeof createImageBitmap === "undefined")
     throw new Error("@drawcall/lod: decoding stored maps needs createImageBitmap, a browser's or @drawcall/webgpu's");
-  const settled = await Promise.all(chains.map((chain) => Promise.allSettled(chain.map(decodeWebP))));
-  try {
-    return use(settled.map((chain) => chain.map((result) => (result.status === "fulfilled" ? result.value : fail("an image does not decode", result.reason)))));
-  } catch (error) {
-    for (const chain of settled) for (const result of chain) if (result.status === "fulfilled") result.value.close();
-    throw error;
-  }
+  const settled = await Promise.allSettled(chain.map(decodeWebP));
+  const images = settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const failed = settled.find((result) => result.status === "rejected");
+  if (!failed) return images;
+  for (const image of images) image.close();
+  throw new Error("@drawcall/lod: a stored map's image does not decode", { cause: failed.reason });
 }
 
 function decodeWebP(bytes: Uint8Array): Promise<ImageBitmap> {

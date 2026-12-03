@@ -1,12 +1,13 @@
-import { AmbientLight, CompressedTexture, DirectionalLight, IcosahedronGeometry, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from "three/webgpu";
+import { AmbientLight, DirectionalLight, IcosahedronGeometry, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
-import { encodeMaps } from "../../src/blocks/swap.js";
+import { encodeMapsAsync } from "../../src/blocks/swap.js";
 import { bakeImpostor } from "../../src/impostor/bake/index.js";
 import { pack, unpack } from "../../src/codec/container.js";
-import { decodeImpostorAsync, encodeImpostorAsync, storedTexelPixels } from "../../src/impostor/codec.js";
+import { decodeImpostorAsync, encodeImpostorAsync } from "../../src/impostor/codec.js";
 import { texelPixels, type Impostor, type ImpostorMap } from "../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer } from "../renderer.js";
+import { must } from "../must.js";
 
 /** An atlas of smooth gradients, as baked maps are, `size` square with `frames` per side. */
 function make(maps: ImpostorMap[], size = 64, frames = 8): Impostor {
@@ -29,7 +30,7 @@ function make(maps: ImpostorMap[], size = 64, frames = 8): Impostor {
 }
 
 describe("impostor codec", () => {
-  it("decodes the metadata as encoded and every map's levels as images", async () => {
+  it("decodes the metadata as encoded and every map's levels as their WebP images, which encode again as they are", async () => {
     const source = make(["base", "normalDepth", "orm", "emissive"]);
     source.specular = [0.03, 0.06, 0.08, 1];
     const { layers: _, ...meta } = source;
@@ -39,18 +40,16 @@ describe("impostor codec", () => {
     const decoded = await decodeImpostorAsync(padded.subarray(17));
     const { layers, ...decodedMeta } = decoded;
     expect(decodedMeta).toEqual(meta);
-    expect(layers.map((layer) => layer.map((level) => level instanceof ImageBitmap && level.width))).toEqual(Array(4).fill([64, 32, 16, 8]));
-    // A decoded impostor holds images, which only a bake's texels encode from.
-    await expect(encodeImpostorAsync(decoded)).rejects.toThrow(/encode a baked impostor/);
+    expect(layers.map((layer) => ("webp" in layer ? layer.webp.length : 0))).toEqual([4, 4, 4, 4]);
+    expect(await encodeImpostorAsync(decoded)).toEqual(file);
   });
 
-  it("reads the texel size without decoding the maps, as Node does without createImageBitmap", async () => {
+  it("decodes without createImageBitmap, as Node does: its images decode only as they encode", async () => {
     const source = make(["base", "normalDepth", "orm"]);
     const file = await encodeImpostorAsync(source);
     vi.stubGlobal("createImageBitmap", undefined);
     try {
-      expect(await storedTexelPixels(file)).toBe(texelPixels(source));
-      await expect(decodeImpostorAsync(file)).rejects.toThrow(/needs createImageBitmap/);
+      expect(texelPixels(await decodeImpostorAsync(file))).toBe(texelPixels(source));
     } finally {
       vi.unstubAllGlobals();
     }
@@ -67,41 +66,27 @@ describe("impostor codec", () => {
     await expect(decodeImpostorAsync(await pack({ ...meta, version: 4 }, []))).rejects.toThrow(/unsupported version 4; bake it again/);
   });
 
-  it("closes the images it decoded when another fails to decode", async () => {
+  it("fails to encode a map whose image does not decode, closing the images of it that did", { timeout: GPU_TIMEOUT }, async () => {
     const { header, files } = await unpack(await encodeImpostorAsync(make(["base", "normalDepth", "orm"])), (why) => {
       throw new Error(why);
     });
-    files[1] = new Uint8Array(16);
+    // Its header stays: the file decodes, and the image does not.
+    files[1] = must(files[1]).slice(0, 40);
+    const mesh = new ImpostorMesh(await decodeImpostorAsync(await pack(header, files)));
     const close = vi.spyOn(ImageBitmap.prototype, "close");
     try {
-      await expect(decodeImpostorAsync(await pack(header, files))).rejects.toThrow(/Invalid impostor file: an image does not decode/);
-      expect(close).toHaveBeenCalledTimes(files.length - 1);
+      await expect(encodeMapsAsync(mesh, renderer)).rejects.toThrow(/a stored map's image does not decode/);
+      // The other mips of the failed map; the other maps close theirs as they encode in their turns.
+      expect(close).toHaveBeenCalledTimes(files.length / 3 - 1);
     } finally {
       close.mockRestore();
+      mesh.dispose();
     }
   });
 
-  it("closes a decoded impostor's images as encodeMaps encodes them, so only clones of that mesh draw on", { timeout: GPU_TIMEOUT }, async () => {
-    const decoded = await decodeImpostorAsync(await encodeImpostorAsync(make(["base", "normalDepth", "orm"])));
-    const mesh = new ImpostorMesh(decoded);
-    const other = new ImpostorMesh(decoded);
-    await encodeMaps(mesh, renderer);
-    await expect(encodeMaps(other, renderer)).rejects.toThrow(/no open image bitmaps/);
-    other.dispose();
-    expect(mesh.material.textures.every((texture) => texture instanceof CompressedTexture)).toBe(true);
-    expect(decoded.layers.flat().every((image) => image instanceof ImageBitmap && image.width === 0)).toBe(true);
-    expect(() => new ImpostorMesh(decoded)).toThrow(/must be an open 64² ImageBitmap/);
-    // A Lod draws a level's copies as clones, which share its material and so need no images.
-    const clone = mesh.clone();
-    expect(clone.material).toBe(mesh.material);
-    clone.dispose();
-    mesh.dispose();
-  });
-
-  it("lights a decoded impostor as its bake, drawn as images and encoded to blocks alike", { timeout: GPU_TIMEOUT }, async () => {
+  it("lights a decoded impostor, encoded to blocks, as its bake", { timeout: GPU_TIMEOUT }, async () => {
     const source = new Mesh(new IcosahedronGeometry(1, 3), new MeshStandardMaterial({ color: 0xc08060, roughness: 0.4 }));
     const baked = await bakeImpostor(source, bakeRenderer, { frames: 8, resolution: 64 });
-    const file = await encodeImpostorAsync(baked);
     const camera = new PerspectiveCamera(35, 1, 0.1, 50);
     camera.position.set(2, 1.5, 4);
     camera.lookAt(0, 0, 0);
@@ -118,21 +103,18 @@ describe("impostor codec", () => {
       }
     };
     const expected = await draw(new ImpostorMesh(baked));
-    const asImages = await draw(new ImpostorMesh(await decodeImpostorAsync(file)));
-    const encoded = new ImpostorMesh(await decodeImpostorAsync(file));
-    await encodeMaps(encoded, renderer);
-    const asBlocks = await draw(encoded);
-    for (const image of [asImages, asBlocks]) {
-      let sum = 0;
-      let covered = 0;
-      for (let i = 0; i < image.length; i += 4) {
-        if (!image[i + 3] && !expected[i + 3]) continue;
-        covered++;
-        for (let c = 0; c < 3; c++) sum += Math.abs((image[i + c] ?? 0) - (expected[i + c] ?? 0));
-      }
-      expect(covered).toBeGreaterThan(200);
-      // WebP, and blocks of it, hold texels within a few levels; a wrong colour space or normal decode moves them by tens.
-      expect(sum / covered / 3).toBeLessThan(3);
+    const encoded = new ImpostorMesh(await decodeImpostorAsync(await encodeImpostorAsync(baked)));
+    await encodeMapsAsync(encoded, renderer);
+    const image = await draw(encoded);
+    let sum = 0;
+    let covered = 0;
+    for (let i = 0; i < image.length; i += 4) {
+      if (!image[i + 3] && !expected[i + 3]) continue;
+      covered++;
+      for (let c = 0; c < 3; c++) sum += Math.abs((image[i + c] ?? 0) - (expected[i + c] ?? 0));
     }
+    expect(covered).toBeGreaterThan(200);
+    // Blocks of WebP hold texels within a few levels; a wrong colour space or normal decode moves them by tens.
+    expect(sum / covered / 3).toBeLessThan(3);
   });
 });

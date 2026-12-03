@@ -40,14 +40,14 @@ import { lodOf } from "../../instances.js";
 const bake = (object: Object3D, layout: Impostor["layout"] = "full") => bakeImpostor(object, bakeRenderer, { layout, resolution: 32 });
 
 /** Mip level `m` of the base layer. */
-const base = (impostor: Impostor, m = 0) => {
+const base = (impostor: Impostor<Uint8Array[]>, m = 0) => {
   const level = impostor.layers[0]?.[m];
-  if (!(level instanceof Uint8Array)) throw new Error(`no base level ${m}`);
+  if (!level) throw new Error(`no base level ${m}`);
   return level;
 };
 
 /** Share of atlas texels with any coverage. */
-const coverage = (impostor: Impostor) => {
+const coverage = (impostor: Impostor<Uint8Array[]>) => {
   const level = base(impostor);
   let covered = 0;
   for (let i = 3; i < level.length; i += 4) if (level[i] !== 0) covered++;
@@ -55,7 +55,7 @@ const coverage = (impostor: Impostor) => {
 };
 
 /** Mean red of base mip level `m`, each texel weighted by its coverage, which averaging the level above keeps. */
-const red = (impostor: Impostor, m: number) => {
+const red = (impostor: Impostor<Uint8Array[]>, m: number) => {
   const level = base(impostor, m);
   let sum = 0;
   let covered = 0;
@@ -70,9 +70,9 @@ const red = (impostor: Impostor, m: number) => {
  * Per frame of mip level `m` (`frames` square cells), the texel at the cell's centre:
  * the frame's direction, its coverage, decoded normal and front share.
  */
-const centres = (impostor: Impostor, m: number) => {
+const centres = (impostor: Impostor<Uint8Array[]>, m: number) => {
   const [colour, normalDepth, orm] = [0, 1, 2].map((i) => impostor.layers[i]?.[m]);
-  if (!(colour instanceof Uint8Array && normalDepth instanceof Uint8Array && orm instanceof Uint8Array)) throw new Error(`no level ${m}`);
+  if (!colour || !normalDepth || !orm) throw new Error(`no level ${m}`);
   const size = impostor.size >> m;
   const cell = size / impostor.frames;
   return Array.from({ length: impostor.frames ** 2 }, (_, f) => {
@@ -239,7 +239,7 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
     const card = (alphaTest: number) => new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map, alphaTest, side: DoubleSide }));
     const [solid, needles] = await Promise.all([bake(card(0), "hemi"), bake(card(0.5), "hemi")]);
     // Summed coverage: partial texels count by their share.
-    const cover = (impostor: Impostor, m: number) => base(impostor, m).reduce((sum, v, i) => (i % 4 === 3 ? sum + v : sum), 0);
+    const cover = (impostor: Impostor<Uint8Array[]>, m: number) => base(impostor, m).reduce((sum, v, i) => (i % 4 === 3 ? sum + v : sum), 0);
     for (const m of [0, 2]) {
       expect(cover(needles, m) / cover(solid, m)).toBeGreaterThan(0.15);
       expect(cover(needles, m) / cover(solid, m)).toBeLessThan(0.35);

@@ -17,13 +17,16 @@ import {
   RepeatWrapping,
   Scene,
   SRGBColorSpace,
+  Texture,
   type Material,
 } from "three/webgpu";
 import { color } from "three/tsl";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { disposeRecursive } from "../../src/dispose.js";
 import { pack, unpack } from "../../src/codec/container.js";
 import { decodeMeshAsync, encodeMeshAsync } from "../../src/codec/mesh.js";
+import { decodeWebPs } from "../../src/codec/webp.js";
+import { encodeMapsAsync } from "../../src/blocks/swap.js";
 import { readMips } from "../../src/codec/readback.js";
 import { sizeOf } from "../../src/textures.js";
 import { finestMips } from "../../src/codec/density.js";
@@ -31,7 +34,7 @@ import { Foliage, foliage } from "../../src/foliage.js";
 import { mipmaps } from "../../src/mips.js";
 import { bakeMesh } from "../../src/baked/index.js";
 import { InteriorMappingMaterial } from "../../src/baked/interior/material.js";
-import { bakeRenderer, GPU_TIMEOUT, render } from "../renderer.js";
+import { bakeRenderer, GPU_TIMEOUT, render, renderer } from "../renderer.js";
 import { box } from "../box.js";
 import { house, interior } from "../house.js";
 import { must } from "../must.js";
@@ -54,6 +57,24 @@ function psnr(pixels: ArrayLike<number>, reference: ArrayLike<number>): number {
   let squared = 0;
   for (let i = 0; i < pixels.length; i++) squared += ((pixels[i] ?? 0) - (reference[i] ?? 0)) ** 2;
   return 10 * Math.log10((255 ** 2 * pixels.length) / squared);
+}
+
+/** Map `index` of the mesh file `bytes` as a texture of the images it stores, sampled as `like` is. */
+async function storedImages(bytes: Uint8Array, like: Texture, index = 0): Promise<Texture> {
+  const { header, files } = await unpack(bytes, (why) => {
+    throw new Error(why);
+  });
+  const maps: unknown = Reflect.get(Object(header), "map");
+  const images: unknown = Array.isArray(maps) ? Reflect.get(Object(maps[index]), "images") : undefined;
+  if (!Array.isArray(images)) throw new Error(`no map ${index}`);
+  const mips = await decodeWebPs(images.map((i: unknown) => must(files[Number(i)])));
+  const texture = new Texture(mips[0]);
+  Reflect.set(texture, "mipmaps", mips);
+  texture.generateMipmaps = false;
+  texture.flipY = false;
+  texture.colorSpace = like.colorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 const decodedMesh = async (bytes: Uint8Array): Promise<Mesh> => {
@@ -100,7 +121,8 @@ describe("mesh codec", () => {
       [16 * Math.SQRT2, 16],
       [Infinity, 64],
     ] as const) {
-      const decoded = await decodedMesh(await encodeMeshAsync(plane, { renderer: bakeRenderer, maxPixels }));
+      const file = await encodeMeshAsync(plane, { renderer: bakeRenderer, maxPixels });
+      const decoded = await decodedMesh(file);
       const restored = standard(decoded.material);
       expect(restored).not.toBe(material);
       expect(Object.getPrototypeOf(restored)).toBe(MeshStandardMaterial.prototype);
@@ -122,7 +144,9 @@ describe("mesh codec", () => {
       expect([sizeOf(stored).width, stored.wrapS, stored.anisotropy, stored.colorSpace]).toEqual([size, RepeatWrapping, 4, SRGBColorSpace]);
       // Within WebP's loss of the level the GPU would sample there.
       const level = Math.log2(64 / size);
-      const [read] = await readMips(stored, 0, bakeRenderer);
+      const images = await storedImages(file, stored);
+      const [read] = await readMips(images, 0, bakeRenderer);
+      images.dispose();
       const [expected] = mipmaps({ data: Uint8ClampedArray.from(map.image.data ?? []), width: 64, height: 64 }, true).slice(level);
       expect(psnr(must(read).data, must(expected).data)).toBeGreaterThan(35);
       disposeRecursive(decoded);
@@ -133,8 +157,11 @@ describe("mesh codec", () => {
   it("keeps a cut-out's alpha exactly and the colour under it", async () => {
     const map = gradient(16, 8);
     const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map, alphaTest: 0.5 }));
-    const decoded = await decodedMesh(await encodeMeshAsync(plane, { renderer: bakeRenderer }));
-    const [read] = await readMips(must(standard(decoded.material).map), 0, bakeRenderer);
+    const file = await encodeMeshAsync(plane, { renderer: bakeRenderer });
+    const decoded = await decodedMesh(file);
+    const images = await storedImages(file, must(standard(decoded.material).map));
+    const [read] = await readMips(images, 0, bakeRenderer);
+    images.dispose();
     const pixels = must(read).data;
     const original = must(map.image.data);
     for (let i = 3; i < pixels.length; i += 4) expect(pixels[i]).toBe(original[i]);
@@ -230,21 +257,14 @@ describe("mesh codec", () => {
     disposeRecursive(source);
   });
 
-  it("rejects a map whose mips do not halve, closing every image it decoded", async () => {
+  it("rejects a map whose mips do not halve", async () => {
     const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map: gradient(64) }));
     const { header, files } = await unpack(await encodeMeshAsync(plane, { renderer: bakeRenderer }), (why) => {
       throw new Error(why);
     });
     const [map] = Reflect.get(Object(header), "map");
-    const images: unknown[] = Reflect.get(map, "images");
-    images.reverse();
-    const close = vi.spyOn(ImageBitmap.prototype, "close");
-    try {
-      await expect(decodeMeshAsync(await pack(header, files))).rejects.toThrow(/Invalid mesh file \(invalid mip chain\)/);
-      expect(close).toHaveBeenCalledTimes(images.length);
-    } finally {
-      close.mockRestore();
-    }
+    Reflect.get(map, "images").reverse();
+    await expect(decodeMeshAsync(await pack(header, files))).rejects.toThrow(/Invalid mesh file \(invalid mip chain\)/);
     disposeRecursive(plane);
   });
 
@@ -267,6 +287,7 @@ describe("mesh codec", () => {
       };
       for (const original of [building, cutout]) {
         const restored = await decodedMesh(await encodeMeshAsync(original, { renderer: bakeRenderer }));
+        await encodeMapsAsync(restored, renderer);
         expect(restored.material instanceof InteriorMappingMaterial).toBe(original.material instanceof InteriorMappingMaterial);
         const before = await drawn(original);
         expect(psnr(await drawn(restored), before)).toBeGreaterThan(35);

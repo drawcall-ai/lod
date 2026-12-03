@@ -51,10 +51,17 @@ describe("validateImpostor", () => {
     expect(() => validateImpostor(change === null ? null : { ...valid, ...change })).toThrow(error);
   });
 
-  it("accepts decoded images of each level's size in place of texels", async () => {
-    const images = () => Promise.all([16, 8, 4].map((size) => createImageBitmap(new ImageData(size, size))));
-    const layers = await Promise.all([0, 1, 2].map(images));
-    expect(() => validateImpostor({ ...valid, layers })).not.toThrow();
-    expect(() => validateImpostor({ ...valid, layers: layers.map((layer) => [layer[0], ...chain(bytes).slice(1)]) })).toThrow(/level 1 must be an open 8²/);
+  it("accepts stored WebP images, one per level of its size, in place of texels", () => {
+    // The header of a `side`² WebP image, which is all validation reads.
+    const webp = (side: number) => {
+      const bytes = new Uint8Array(30);
+      bytes.set(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8X"));
+      bytes.set([side - 1, 0, 0, side - 1, 0, 0], 24);
+      return bytes;
+    };
+    const layer = (sides: number[]) => ({ webp: sides.map(webp) });
+    expect(() => validateImpostor({ ...valid, layers: [0, 1, 2].map(() => layer([16, 8, 4])) })).not.toThrow();
+    expect(() => validateImpostor({ ...valid, layers: [0, 1, 2].map(() => layer([16])) })).toThrow(/mip chain of 3 levels/);
+    expect(() => validateImpostor({ ...valid, layers: [0, 1, 2].map(() => layer([16, 16, 4])) })).toThrow(/level 1 must be a WebP image of 8² texels/);
   });
 });

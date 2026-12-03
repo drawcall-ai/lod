@@ -4,8 +4,8 @@ import type { CacheEntry, CacheEntryOptions, Input } from "@drawcall/cache";
 import { at } from "../at.js";
 import { createBakeRenderer } from "../bake.js";
 import { disposeRecursive } from "../dispose.js";
-import { storedTexelPixels } from "../impostor/codec.js";
-import { framePixels } from "../impostor/impostor.js";
+import { decodeImpostorAsync } from "../impostor/codec.js";
+import { framePixels, texelPixels } from "../impostor/impostor.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isObject3D, rejectSkinned } from "../three.js";
@@ -140,7 +140,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
           if (level.type === "empty") return { ...shared(async () => context.arrive(new Group(), index), unload), maxPixels, box: new Box3(), hold };
           const loads = shared(async () => {
             const bytes = await this.levelBytes(ladder, index, context.take(), context.takeDescribed(index));
-            return context.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
+            return context.arrive(await decodeLevel(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
           }, unload);
           return { ...loads, maxPixels, box: box.clone(), hold };
         }),
@@ -168,7 +168,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       for (const [position, level] of ladder.levels.entries()) {
         if (level.type === "empty") continue;
         const bytes = await this.store(ladder, position + 1, source);
-        if (!stored && inferredImpostor(level)) texels.push(await storedTexelPixels(readLevel(bytes).payload));
+        if (!stored && inferredImpostor(level)) texels.push(texelPixels(await decodeImpostorAsync(readLevel(bytes).payload)));
       }
     }
     if (stored) return readShape(stored);
@@ -177,11 +177,6 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     if (texels.length) shape.texels = texels;
     await entry.save(encodeShape(shape), { dependencies: this.inputs() });
     return shape;
-  }
-
-  /** Decode a level's stored bytes into its object. */
-  protected decode(...args: Parameters<typeof decodeLevel>): Promise<Object3D> {
-    return decodeLevel(...args);
   }
 
   /** Store derived level `index`, built from `source` unless stored: what Node does for every level. */

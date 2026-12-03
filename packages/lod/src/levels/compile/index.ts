@@ -63,7 +63,7 @@ export class Compiler {
     for (const texture of new Set(textureSlots(object).map(({ texture }) => texture)))
       await this.paced(() => {
         const known = memory.textures;
-        // Measured before it uploads: a texture may drop its bytes once uploaded (see encodeMaps).
+        // Measured before it uploads: a texture may drop its bytes once uploaded (see encodeMapsAsync).
         const bytes = bytesOf(texture);
         renderer.initTexture(texture);
         return memory.textures === known ? 0 : bytes;

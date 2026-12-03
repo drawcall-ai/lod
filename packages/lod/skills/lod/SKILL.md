@@ -130,7 +130,7 @@ grass.boundingBox = bounds;
 
 Pass levels in finest-to-coarsest order. An empty object can be a deliberate culled level. A ladder needs measurable bounds.
 
-Describe a deferred representation with a load function, bounds and a transition height. The function returns the object already placed in the Lod's space; the bounds cover it in that same space, including its children. For a cached impostor, decode the atlas within the load function and return an `ImpostorMesh` with the intended draw settings: a Lod closes a decoded impostor's images once it encodes them, so make further copies as clones of that mesh, never a second `ImpostorMesh` of the same decoded impostor.
+Describe a deferred representation with a load function, bounds and a transition height. The function returns the object already placed in the Lod's space; the bounds cover it in that same space, including its children. For a cached impostor, decode the atlas and return an `ImpostorMesh` with the intended draw settings.
 
 Here, `loadDetailedMesh` loads the detailed object, `sourceBox` describes its bounds in the Lod's space, and `coarseMesh` is already available.
 
@@ -145,7 +145,7 @@ Any object in the source's space can replace level 0 of a `CachedLodLoader` ladd
 
 A level fades in over the coarser one drawn in its place once it arrives. A Lod loads every level its instances' bounds can need for a camera (see above). Levels are drawn as instanced meshes, so a level may not contain a three `LOD`, an `InstancedMesh` other than an `ImpostorMesh`, or lines, points and sprites; a simplified level merges a source's `InstancedMesh` into one mesh. The resources a deferred load uses must stay alive until it finishes.
 
-For direct preparation and storage outside `CachedLodLoader`, combine `simplify`, `bakeMesh`, or `bakeImpostor` with the corresponding codecs and drawing objects. Bakes, and `encodeMeshAsync` for a mesh with maps, take a renderer made with `createBakeRenderer`, never the application's: a bake throws on a renderer not set up for bakes. The codecs store maps as WebP images, alike for every device: give a decoded level to a Lod as its `load`, and the Lod encodes them to GPU blocks on its renderer's device as it arrives; a decoded level given as its `object`, or drawn outside a Lod, keeps them uncompressed, at four times the memory. Use `ImpostorMesh` directly when copies stay distant throughout their lifetime. For external detail systems, combine an empty near level with a coarse representation and ask `lod.getLevelAt(index, camera)` where to supply detail.
+For direct preparation and storage outside `CachedLodLoader`, combine `simplify`, `bakeMesh`, or `bakeImpostor` with the corresponding codecs and drawing objects. Bakes, and `encodeMeshAsync` for a mesh with maps, take a renderer made with `createBakeRenderer`, never the application's: a bake throws on a renderer not set up for bakes. The codecs store maps as WebP images, alike for every device: a Lod encodes the maps of a decoded level given as its `load` to GPU blocks on its renderer's device as it arrives, one map at a time. Maps that no one encodes draw nothing, so give `encodeMapsAsync` a decoded level given as its `object`, or drawn outside a Lod, before its renderer draws it. Use `ImpostorMesh` directly when copies stay distant throughout their lifetime. For external detail systems, combine an empty near level with a coarse representation and ask `lod.getLevelAt(index, camera)` where to supply detail.
 
 ## Prepare assets that survive transitions
 

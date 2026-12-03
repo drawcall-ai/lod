@@ -1,3 +1,5 @@
+import { webpSize } from "../codec/webp.js";
+
 /** Which part of the view sphere the atlas covers. */
 export type ImpostorLayout = "hemi" | "full";
 
@@ -17,13 +19,13 @@ export type ImpostorMap = (typeof MAPS)[number];
 
 /**
  * One map's mip chain, `size >> level` square, from `size` down to one texel per frame (`frames` square): RGBA8 texels
- * as baked, or images as decoded (see `decodeImpostorAsync`). The levels below level 0 average its bake's samples
+ * as baked, or WebP images as stored (see `decodeImpostorAsync`). The levels below level 0 average its bake's samples
  * exactly (see `bakeImpostor`), not its 8-bit texels.
  */
-export type ImpostorLayer = Uint8Array[] | ImageBitmap[];
+export type ImpostorLayer = Uint8Array[] | { webp: Uint8Array[] };
 
 /**
- * A baked octahedral impostor: plain data, its atlases texels or decoded images, no GPU resources.
+ * A baked octahedral impostor: plain data, its atlases texels or WebP images, no GPU resources.
  *
  * The atlas is `frames x frames` cells of `size / frames` pixels each. Cell (col, row)
  * holds the view from `frameDirection(layout, frames, col, row)` and starts at pixel
@@ -33,7 +35,7 @@ export type ImpostorLayer = Uint8Array[] | ImageBitmap[];
  * Depth is `0.5 + 0.5 * dot(p - centre, viewDirection) / boundingRadius(box)`, so 1 is
  * toward the camera that baked the frame and 0 is away from it.
  */
-export interface Impostor {
+export interface Impostor<Layer extends ImpostorLayer = ImpostorLayer> {
   version: 5;
   layout: ImpostorLayout;
   /** frames per atlas side */
@@ -54,11 +56,10 @@ export interface Impostor {
    */
   specular?: [number, number, number, number];
   /**
-   * One per entry in `maps`. An ImpostorMesh's textures share these texels and images, so they stay in memory while the
-   * impostor is referenced, a baked impostor's ready for `encodeImpostorAsync`; a decoded impostor's images until a Lod
-   * encodes them (see `decodeImpostorAsync`).
+   * One per entry in `maps`, texels as baked or WebP images as stored, which stay in memory while the impostor is
+   * referenced, ready for `encodeImpostorAsync`. An ImpostorMesh's textures share a baked impostor's texels.
    */
-  layers: ImpostorLayer[];
+  layers: Layer[];
 }
 
 export function boxCentre(b: Impostor["box"]): [number, number, number] {
@@ -101,11 +102,14 @@ export function texelPixels(impostor: Pick<Impostor, "size" | "frames" | "box" |
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isBox = (v: unknown): v is Impostor["box"] => Array.isArray(v) && v.length === 6 && v.every(isNumber);
-// Node has no ImageBitmap until @drawcall/webgpu installs one.
-const isImage = (v: unknown): v is ImageBitmap => typeof ImageBitmap !== "undefined" && v instanceof ImageBitmap;
+/** Whether `bytes` hold a `side`² WebP image. */
+function isSquare(bytes: Uint8Array, side: number): boolean {
+  const size = webpSize(bytes);
+  return size?.width === side && size.height === side;
+}
 
-/** Whether `layer`, of a valid impostor, holds texels as baked rather than decoded images. */
-export const isTexels = (layer: ImpostorLayer): layer is Uint8Array[] => layer[0] instanceof Uint8Array;
+/** Whether `layer` holds texels as baked rather than WebP images as stored. */
+export const isTexels = (layer: ImpostorLayer): layer is Uint8Array[] => Array.isArray(layer);
 
 /** How many mip levels each layer has: from `size` down to one texel per frame. */
 export const mipLevels = ({ size, frames }: Pick<Impostor, "size" | "frames">): number => Math.log2(size / frames) + 1;
@@ -125,12 +129,13 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
   if (!Array.isArray(layers) || layers.length !== maps.length) fail("one layer per map");
   const levels = mipLevels({ size, frames });
   for (const layer of layers) {
-    if (!Array.isArray(layer) || layer.length !== levels) fail(`every layer must be a mip chain of ${levels} levels`);
-    const images = isImage(layer[0]);
-    layer.forEach((level: unknown, m: number) => {
+    const webp: unknown = typeof layer === "object" && layer !== null && "webp" in layer ? layer.webp : undefined;
+    const chain: unknown = webp ?? layer;
+    if (!Array.isArray(chain) || chain.length !== levels) fail(`every layer must be a mip chain of ${levels} levels`);
+    chain.forEach((level: unknown, m: number) => {
       const side = size >> m;
-      if (images ? !isImage(level) || level.width !== side || level.height !== side : !(level instanceof Uint8Array) || level.length !== side * side * 4)
-        fail(`mip level ${m} must be ${images ? `an open ${side}² ImageBitmap` : `a Uint8Array of ${side * side * 4} bytes`}`);
+      if (!(level instanceof Uint8Array) || (webp ? !isSquare(level, side) : level.length !== side * side * 4))
+        fail(`mip level ${m} must be ${webp ? `a WebP image of ${side}² texels` : `a Uint8Array of ${side * side * 4} bytes`}`);
     });
   }
 }

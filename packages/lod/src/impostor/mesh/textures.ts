@@ -1,11 +1,10 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, SRGBColorSpace, type Texture } from "three/webgpu";
-import { decodedMap } from "../../blocks/swap.js";
+import { storedMap } from "../../blocks/swap.js";
 import { at } from "../../at.js";
-import { isTexels, validateImpostor, type Impostor, type ImpostorLayer } from "../impostor.js";
+import { isTexels, type Impostor, type ImpostorLayer } from "../impostor.js";
 
-/** `impostor`'s atlases as textures, one per map: an ImpostorMaterial's, freed with it. Throws unless `impostor` is usable. */
+/** `impostor`'s atlases as textures, one per map: an ImpostorMaterial's, freed with it. */
 export function impostorTextures(impostor: Impostor): Texture[] {
-  validateImpostor(impostor);
   return impostor.layers.map((layer, i) => {
     const texture = layerTexture(layer, impostor.size);
     const map = at(impostor.maps, i);
@@ -18,11 +17,11 @@ export function impostorTextures(impostor: Impostor): Texture[] {
 }
 
 /**
- * A `size`² texture of `layer`'s levels, which end at one texel per frame: a decoded layer's images as a decoded map,
- * which a Lod encodes to blocks as it draws it (see `encodeMaps`), a baked layer's texels as they are.
+ * A `size`² texture of `layer`'s levels, which end at one texel per frame: a stored layer's WebP images as a stored map,
+ * which draws once encoded to blocks (see `encodeMapsAsync`), a baked layer's texels as they are.
  */
 function layerTexture(layer: ImpostorLayer, size: number): Texture {
-  if (!isTexels(layer)) return decodedMap(layer);
+  if (!isTexels(layer)) return storedMap(layer.webp);
   const mipmaps = layer.map((data, m) => ({ data, width: size >> m, height: size >> m }));
   const texture = new DataTexture(layer[0], size, size);
   texture.mipmaps = mipmaps;

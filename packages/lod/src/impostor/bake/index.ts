@@ -64,11 +64,11 @@ export interface BakeImpostorOptions {
  * three's default specular adds the object's mean specular (see `Impostor.specular`).
  * Custom lighting behavior is not baked; the resulting surface is lit at draw time.
  */
-export function bakeImpostor(object: Object3D, renderer: Renderer, options: BakeImpostorOptions = {}): Promise<Impostor> {
+export function bakeImpostor(object: Object3D, renderer: Renderer, options: BakeImpostorOptions = {}): Promise<Impostor<Uint8Array[]>> {
   return inTurn(renderer, () => bake(object, renderer, options));
 }
 
-async function bake(object: Object3D, renderer: Renderer, options: BakeImpostorOptions): Promise<Impostor> {
+async function bake(object: Object3D, renderer: Renderer, options: BakeImpostorOptions): Promise<Impostor<Uint8Array[]>> {
   checkBakeRenderer(renderer, "bakeImpostor");
   const copy = await sourceForBake(object);
   try {
@@ -79,7 +79,7 @@ async function bake(object: Object3D, renderer: Renderer, options: BakeImpostorO
 }
 
 /** Bake `source`, a copy of the object that the bake may move and change. */
-async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImpostorOptions): Promise<Impostor> {
+async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImpostorOptions): Promise<Impostor<Uint8Array[]>> {
   const layout = options.layout ?? "full";
   const frames = options.frames ?? (layout === "hemi" ? 12 : 16);
   const resolution = options.resolution ?? 128;
@@ -166,7 +166,7 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
       return layer;
     }),
   );
-  const impostor: Impostor = { version: 5, layout, frames, size: cell * frames, box, halfSize, maps, layers };
+  const impostor: Impostor<Uint8Array[]> = { version: 5, layout, frames, size: cell * frames, box, halfSize, maps, layers };
   const [top] = mips;
   if (!top) throw new Error("bakeImpostor: no mip levels");
   if (baked.specular) impostor.specular = meanSpecular(baked.specular, top);

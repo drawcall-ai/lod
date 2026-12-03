@@ -1,44 +1,35 @@
 import { pack, unpack } from "../codec/container.js";
-import { encodeWebP, withDecodedWebPs } from "../codec/webp.js";
-import { isTexels, mipLevels, texelPixels, validateMeta, validateImpostor, type Impostor, type ImpostorMeta } from "./impostor.js";
+import { encodeWebP } from "../codec/webp.js";
+import { isTexels, mipLevels, validateMeta, validateImpostor, type Impostor, type ImpostorMeta } from "./impostor.js";
 
-/** Serializes a baked `impostor`: every field but the layers as JSON, then each map's mip levels as WebP images. */
+/** Serializes `impostor`: every field but the layers as JSON, then each map's mip levels as WebP images. */
 export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Array> {
   validateImpostor(impostor);
   const { layers, ...meta } = impostor;
-  if (!layers.every(isTexels)) throw new Error("encodeImpostorAsync: encode a baked impostor; this one holds decoded images");
   const images: Uint8Array[] = [];
   // One at a time: libwebp's WebAssembly encodes synchronously, on one thread.
-  for (const layer of layers)
+  for (const layer of layers) {
+    if (!isTexels(layer)) {
+      images.push(...layer.webp);
+      continue;
+    }
     for (const [m, data] of layer.entries()) {
       const side = impostor.size >> m;
       images.push(await encodeWebP({ data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: side, height: side }));
     }
+  }
   return pack(meta, images);
 }
 
 /**
- * Parses a file written by `encodeImpostorAsync`; needs `createImageBitmap`, a browser's or @drawcall/webgpu's. Its
- * layers hold their decoded images. A Lod that loads an ImpostorMesh of it as a level's `load` replaces its atlases with
- * GPU blocks encoded on its renderer, which alone then draws them, and closes the images: draw copies as clones of that
- * mesh, and decode the file again for other draw settings.
+ * Parses a file written by `encodeImpostorAsync`. Its layers hold the WebP images as stored, which an ImpostorMesh of it
+ * draws once they are encoded to GPU blocks: by a Lod that loads it as a level's `load`, else by `encodeMapsAsync`.
  */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
   const { meta, layers } = await read(bytes);
-  return withDecodedWebPs(
-    layers,
-    (images) => {
-      const impostor: unknown = { ...meta, layers: images };
-      validateImpostor(impostor);
-      return impostor;
-    },
-    fail,
-  );
-}
-
-/** `texelPixels` of the impostor `bytes` holds, read without decoding its maps, which Node may have no decoder for. */
-export async function storedTexelPixels(bytes: Uint8Array): Promise<number> {
-  return texelPixels((await read(bytes)).meta);
+  const impostor: unknown = { ...meta, layers: layers.map((webp) => ({ webp })) };
+  validateImpostor(impostor);
+  return impostor;
 }
 
 /** The metadata of the impostor `bytes` holds, and its maps' encoded images, each map's levels. */

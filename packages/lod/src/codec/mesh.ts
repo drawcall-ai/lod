@@ -143,8 +143,9 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
 }
 
 /**
- * The hierarchy `encodeMeshAsync` stored, with materials and maps of its own. Its maps hold their images' texels; a Lod
- * that loads it as a level's `load` replaces them with GPU blocks encoded on its renderer, which alone then draws them.
+ * The hierarchy `encodeMeshAsync` stored, with materials and maps of its own. Its maps hold their WebP images, which
+ * draw once encoded to GPU blocks on a renderer, which alone then draws them: by a Lod that loads it as a level's
+ * `load`, else by `encodeMapsAsync`.
  */
 export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
   const { header, files } = await unpack(input, fail);
@@ -195,7 +196,7 @@ export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
       return geometry;
     }),
   );
-  const maps = await readMaps(meta.map, files);
+  const maps = readMaps(meta.map, files);
   const materials = list(meta.material).map((value) => readMaterial(value, maps, files));
   const material = (value: unknown): Material => materials[integer(value)] ?? fail("missing material");
   function node(value: unknown): Object3D {

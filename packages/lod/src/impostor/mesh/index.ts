@@ -14,7 +14,7 @@ import {
 import { setFadeSource } from "../../levels/fade.js";
 import { sameClass } from "../../three.js";
 import { copyWind } from "../../wind/index.js";
-import { boundingRadius, type Impostor } from "../impostor.js";
+import { boundingRadius, validateImpostor, type Impostor } from "../impostor.js";
 import { ImpostorMaterial } from "./material.js";
 
 export interface ImpostorMeshOptions {
@@ -59,8 +59,7 @@ const sphere = new Sphere();
  * source was baked), set with `setMatrixAt`, and instance colours with `setColorAt`.
  * Lighting, fog, shadows and colour go through three's MeshStandardNodeMaterial; a clone
  * shares its material, and with it its textures and its shader. Clone one mesh rather
- * than make another of the same impostor, which uploads the impostor's textures again. A
- * decoded impostor's images close once a Lod encodes them (see `decodeImpostorAsync`).
+ * than make another of the same impostor, which uploads the impostor's textures again.
  *
  * It draws nothing of an instance into a directional light's shadow map whose texels are
  * wider than the instance. Like an InstancedMesh, it is culled by `boundingSphere`,
@@ -84,14 +83,15 @@ export class ImpostorMesh extends Mesh<PlaneGeometry, ImpostorMaterial> {
   readonly placement = new Matrix4();
   private disposed = false;
 
-  constructor(impostor: Impostor, count = 1, options: ImpostorMeshOptions = {}, material = new ImpostorMaterial(impostor, shadingOf(options))) {
-    if (material.impostor !== impostor) throw new Error("ImpostorMesh: the material draws another impostor");
+  constructor(impostor: Impostor, count = 1, options: ImpostorMeshOptions = {}, material?: ImpostorMaterial) {
+    validateImpostor(impostor);
+    if (material && material.impostor !== impostor) throw new Error("ImpostorMesh: the material draws another impostor");
     // The card is built in the shader; the geometry carries the source's bounds so
     // culling and raycasting see the real object.
     const geometry = new PlaneGeometry(1, 1);
     geometry.boundingBox = new Box3().setFromArray(impostor.box);
     geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new Sphere());
-    super(geometry, material.acquire());
+    super(geometry, (material ?? new ImpostorMaterial(impostor, shadingOf(options))).acquire());
     this.impostor = impostor;
     this.options = options;
     this.count = count;

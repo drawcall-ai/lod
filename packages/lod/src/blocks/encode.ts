@@ -8,31 +8,34 @@ import type { BlockFormat } from "./index.js";
 const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
 
 /**
- * `mips`, a mip chain, as blocks of `format` encoded on `device`, one level each; closes the images. Maps encode one at a
- * time, so a map waiting its turn holds only its images, not their texels on the GPU too.
+ * Run `job` in its turn among `device`'s encodes to `format`, which run one at a time, so that only one map's texels
+ * are decoded at once however many maps wait; `job` encodes a mip chain of images with the encode it is given.
  */
-export async function encodeImages(device: GPUDevice, format: BlockFormat, mips: readonly ImageBitmap[]): Promise<Uint8Array[]> {
+export async function encodeInTurn<T>(
+  device: GPUDevice,
+  format: BlockFormat,
+  job: (encode: (mips: readonly ImageBitmap[]) => Promise<Uint8Array[]>) => Promise<T>,
+): Promise<T> {
+  const encoder = await encoderOf(device, format);
+  return inOrder(encoder, () => job((mips) => encodeChain(device, encoder, mips)));
+}
+
+/** `mips`, a mip chain, as blocks encoded by `encoder`, one level each, through an RGBA8 texture on `device`. */
+async function encodeChain(device: GPUDevice, encoder: Encoder, mips: readonly ImageBitmap[]): Promise<Uint8Array[]> {
+  const [base] = mips;
+  if (!base) throw new Error("@drawcall/lod: a map has no mips");
+  const chain = device.createTexture({
+    size: [base.width, base.height],
+    format: "rgba8unorm",
+    mipLevelCount: mips.length,
+    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
   try {
-    const encoder = await encoderOf(device, format);
-    return await inOrder(encoder, async () => {
-      const [base] = mips;
-      if (!base) throw new Error("@drawcall/lod: a map has no mips");
-      const chain = device.createTexture({
-        size: [base.width, base.height],
-        format: "rgba8unorm",
-        mipLevelCount: mips.length,
-        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      });
-      try {
-        mips.forEach((source, mipLevel) => device.queue.copyExternalImageToTexture({ source }, { texture: chain, mipLevel }, [source.width, source.height]));
-        const { levels } = await encoder.encodeMipChainFromTexture(chain);
-        return levels.map(({ data }) => data);
-      } finally {
-        chain.destroy();
-      }
-    });
+    mips.forEach((source, mipLevel) => device.queue.copyExternalImageToTexture({ source }, { texture: chain, mipLevel }, [source.width, source.height]));
+    const { levels } = await encoder.encodeMipChainFromTexture(chain);
+    return levels.map(({ data }) => data);
   } finally {
-    for (const mip of mips) mip.close();
+    chain.destroy();
   }
 }
 

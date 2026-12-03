@@ -106,7 +106,7 @@ it("stores a load under its served path when the process has a document, as a he
   expect(await saved()).toEqual(entries);
 });
 
-it("builds a binary glTF's levels, which a fresh process decodes, installing page APIs only to decode", { timeout: 120_000 }, async () => {
+it("builds a binary glTF's levels, which a fresh process decodes without installing page APIs", { timeout: 120_000 }, async () => {
   const request: LodRequest = {
     url: "/quad.glb",
     levels: [
@@ -115,13 +115,14 @@ it("builds a binary glTF's levels, which a fresh process decodes, installing pag
     ],
   };
   expect(await new CachedLodLoader().loadAsync(request)).toHaveLength(3);
-  // Reading only stored levels installs no page APIs, until a level's WebP maps need createImageBitmap.
+  // Reading stored levels installs no page APIs: their WebP maps decode only as a renderer encodes them.
   const script = `
     import { CachedLodLoader } from ${JSON.stringify(new URL("../../dist/node.js", import.meta.url).href)};
     const levels = await new CachedLodLoader().loadAsync(${JSON.stringify(request)});
     if ("createImageBitmap" in globalThis) throw new Error("installed page APIs to read stored levels");
-    const level = await levels[1].load();
-    if (!level.getObjectByProperty("isMesh", true)) throw new Error("no mesh");
+    const [mesh, impostor] = await Promise.all([levels[1].load(), levels[2].load()]);
+    if (!mesh.getObjectByProperty("isMesh", true) || !impostor.isMesh) throw new Error("no mesh");
+    if ("createImageBitmap" in globalThis) throw new Error("installed page APIs to decode stored levels");
   `;
   await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, timeout: 60_000 });
 });
