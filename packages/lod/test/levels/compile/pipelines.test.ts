@@ -12,9 +12,17 @@ it("gives a compile's own render context alone its depth, puts back the renderer
   const outside: Outside = { target: null, cubeFace: 0, mipLevel: 0, mrt: null };
   try {
     renderer.setRenderTarget(target);
-    const compiled = startCompile(renderer, 1, outside, () => renderer.compileAsync(mesh, camera, new Scene()));
+    // The compile's own context, then one a render it starts takes, as a scene's onBeforeRender may render elsewhere.
+    const compiled = startCompile(renderer, 1, outside, () => {
+      const compile = renderer.compileAsync(mesh, camera, new Scene());
+      contexts.get(null, null, 0);
+      return compile;
+    });
     renderer.setRenderTarget(null);
-    expect(get.mock.calls[0]).toEqual([target, null, 1, camera]);
+    expect(get.mock.calls.slice(0, 2)).toEqual([
+      [target, null, 1, camera],
+      [null, null, 0],
+    ]);
     expect(contexts.get).toBe(get);
     await compiled;
     // Its draws, built after it started, put back the state outside it rather than the target it compiled for.

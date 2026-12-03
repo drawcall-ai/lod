@@ -157,8 +157,9 @@ const isRenderContexts = (value: unknown): value is RenderContexts =>
  * its own at depth 0, with the first `_renderContexts.get` of its synchronous start. The draws it queues copy that
  * state, and once built each puts back the target and MRT it names: those active as compileAsync started, the
  * compile's own rather than the renderer's outside it. Only that call is given `depth` and its state `outside`;
- * renders the compile starts meanwhile take their own. A compile that ends without that call, on a three that no longer makes it, fails rather than compiling
- * for the wrong depth. No public API compiles for a depth other than 0 or a target other than the active one.
+ * renders the compile starts meanwhile take their own. A compile that ends without that call, on a three that no
+ * longer makes it, fails once it ends, having compiled for the wrong depth. No public API compiles for a depth other
+ * than 0 or a target other than the active one.
  */
 export function startCompile(renderer: Renderer, depth: number, outside: Outside, compile: () => Promise<void>): Promise<void> {
   const contexts: unknown = Reflect.get(renderer, "_renderContexts");

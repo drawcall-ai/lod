@@ -165,8 +165,10 @@ it(
       await eventually(() => expect([...done]).toEqual([4]));
       release();
       await Promise.all(levels);
-      // Each material builds once at most: three may also find the first's build for the second, alike one.
-      for (const material of alike) expect(builds.mock.calls.filter(([builder]) => builder.material === material).length).toBeLessThanOrEqual(1);
+      // Each material builds once at most, and one at least: three may also find the first's build for the second, alike one.
+      const counts = alike.map((material) => builds.mock.calls.filter(([builder]) => builder.material === material).length);
+      for (const count of counts) expect(count).toBeLessThanOrEqual(1);
+      expect(counts.reduce((sum, count) => sum + count, 0)).toBeGreaterThanOrEqual(1);
     } finally {
       release();
       vi.restoreAllMocks();

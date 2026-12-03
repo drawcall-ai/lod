@@ -39,11 +39,11 @@ export class Compiler {
    */
   private readonly builds = new Map<string, Promise<void>>();
   /**
-   * The last compile's start. three's compileAsync holds the renderer's precompilation state across the microtasks of
-   * a draw's build, and a compileAsync started meanwhile takes and clears that state. Each compile starts in a task of
-   * its own, where no other holds it.
+   * The task the last compile begins in. three's compileAsync holds the renderer's precompilation state across the
+   * microtasks of a draw's build, and a compileAsync begun meanwhile takes and clears that state. Each compile begins
+   * in a task of its own, where no other holds it.
    */
-  private started = Promise.resolve();
+  private turn = Promise.resolve();
 
   constructor(private readonly renderer: Renderer) {
     sharePipelines(renderer);
@@ -53,8 +53,9 @@ export class Compiler {
    * Prepare the same target and MRT as the camera's draw, even if normal rendering has since restored the canvas, and
    * the shadow maps of `compileFor`, for each mesh that casts. r187 uploads a texture synchronously inside initTexture,
    * and creates a pipeline it meets while rendering synchronously, so each texture and draw is prepared here first.
-   * Textures upload paced across frames (see `paced`); every draw then compiles at once, as do the draws of every
-   * other level the renderer prepares, so their pipelines are created side by side.
+   * Textures upload paced across frames (see `paced`); every draw then compiles, each beginning a task after the last
+   * (see `turn`), as do the draws of every other level the renderer prepares, and their pipelines are created side by
+   * side.
    */
   async compileAsync(object: Object3D, context: RenderContext, { shadows, isDisposed }: CompileFor): Promise<void> {
     const { renderer } = this;
@@ -108,9 +109,9 @@ export class Compiler {
       target.overrideMaterial ? target.overrideMaterial.uuid : "camera",
       target.context.depth,
     ].join(" ");
-    const start = () => {
-      const turn = this.started.then(nextTask);
-      this.started = turn;
+    const run = () => {
+      const turn = this.turn.then(nextTask);
+      this.turn = turn;
       return turn.then(() => {
         // Uploads and alike builds may have taken frames: a target disposed meanwhile stays disposed.
         const drawn = target.context.target;
@@ -125,7 +126,7 @@ export class Compiler {
       });
     };
     const alike = builds.get(key);
-    const own = alike ? alike.then(start) : start();
+    const own = alike ? alike.then(run) : run();
     const settled = own.then(
       () => {},
       () => {},

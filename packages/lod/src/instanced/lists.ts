@@ -143,13 +143,13 @@ export function frustumIn(lists: CameraLists, camera: Camera, space: Matrix4): F
   const last = eyes.at(-1);
   if (!first || !last || first === last) return frustumOf(lists.frustum, camera, space);
   const [right] = frustumOf(lists.frustum, first, space).planes;
-  const [lastRight] = frustumOf(lastEye, last, space).planes;
+  const [lastRight] = frustumOf(lastFrustum, last, space).planes;
   if (!right || !lastRight) throw new Error("Lod: three's frustum has no planes");
   right.copy(lastRight);
   return lists.frustum;
 }
 
-const lastEye = new Frustum();
+const lastFrustum = new Frustum();
 
 /** Set `frustum` to `camera`'s in the space of `space`, and return it. Its first plane is the right side. */
 function frustumOf(frustum: Frustum, camera: Camera, space: Matrix4): Frustum {

@@ -78,8 +78,8 @@ export class Headset {
   }
 }
 
-const leftEye = new THREE.Vector3();
-const rightEye = new THREE.Vector3();
+const leftAt = new THREE.Vector3();
+const rightAt = new THREE.Vector3();
 
 /**
  * Gives `stereo` the pose and projection of one frustum around both eyes', where three r187 gives it its left eye's:
@@ -97,7 +97,7 @@ function unite(stereo: THREE.ArrayCamera, near: number, far: number): void {
   const outerRight = (r[8] + 1) / r[0];
   const top = (l[9] + 1) / l[5];
   const bottom = (l[9] - 1) / l[5];
-  const between = leftEye.setFromMatrixPosition(left.matrixWorld).distanceTo(rightEye.setFromMatrixPosition(right.matrixWorld));
+  const between = leftAt.setFromMatrixPosition(left.matrixWorld).distanceTo(rightAt.setFromMatrixPosition(right.matrixWorld));
   const back = between / (outerRight - outerLeft);
   const aside = -back * outerLeft;
   left.matrixWorld.decompose(stereo.position, stereo.quaternion, stereo.scale);
