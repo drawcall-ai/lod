@@ -12,26 +12,28 @@ const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
  * time, so a map waiting its turn holds only its images, not their texels on the GPU too.
  */
 export async function encodeImages(device: GPUDevice, format: BlockFormat, mips: readonly ImageBitmap[]): Promise<Uint8Array[]> {
-  const encoder = await encoderOf(device, format);
-  return inOrder(encoder, async () => {
-    const [base] = mips;
-    if (!base) throw new Error("@drawcall/lod: a map has no mips");
-    const chain = device.createTexture({
-      size: [base.width, base.height],
-      format: "rgba8unorm",
-      mipLevelCount: mips.length,
-      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  try {
+    const encoder = await encoderOf(device, format);
+    return await inOrder(encoder, async () => {
+      const [base] = mips;
+      if (!base) throw new Error("@drawcall/lod: a map has no mips");
+      const chain = device.createTexture({
+        size: [base.width, base.height],
+        format: "rgba8unorm",
+        mipLevelCount: mips.length,
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      try {
+        mips.forEach((source, mipLevel) => device.queue.copyExternalImageToTexture({ source }, { texture: chain, mipLevel }, [source.width, source.height]));
+        const { levels } = await encoder.encodeMipChainFromTexture(chain);
+        return levels.map(({ data }) => data);
+      } finally {
+        chain.destroy();
+      }
     });
-    try {
-      mips.forEach((source, mipLevel) => device.queue.copyExternalImageToTexture({ source }, { texture: chain, mipLevel }, [source.width, source.height]));
-      const { levels } = await encoder.encodeMipChainFromTexture(chain);
-      return levels.map(({ data }) => data);
-    } finally {
-      // The copies took the images' texels as they were queued.
-      for (const mip of mips) mip.close();
-      chain.destroy();
-    }
-  });
+  } finally {
+    for (const mip of mips) mip.close();
+  }
 }
 
 /** Each encoder's encodes, run one at a time: an encoder reads back through staging buffers of its own. */
