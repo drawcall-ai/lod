@@ -226,6 +226,14 @@ it.each([
   map.needsUpdate = true;
   const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
   const target = new RenderTarget(32, 32, { samples: 4 });
+  /** Whether the target was disposed at all. */
+  let wasDisposed = false;
+  /** Whether it is disposed since it was last drawn into. */
+  let disposed = false;
+  const dispose = () => {
+    target.dispose();
+    wasDisposed = disposed = true;
+  };
   // Runs once the target asked for the level: before its compile starts.
   const load = async () => {
     if (at === "start") dispose();
@@ -239,14 +247,6 @@ it.each([
     renderer.setRenderTarget(into);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
-  };
-  /** Whether the target was disposed at all. */
-  let wasDisposed = false;
-  /** Whether it is disposed since it was last drawn into. */
-  let disposed = false;
-  const dispose = () => {
-    target.dispose();
-    wasDisposed = disposed = true;
   };
   /** Compiles started for the target while disposed: none may, as each would make it anew. */
   let revived = 0;

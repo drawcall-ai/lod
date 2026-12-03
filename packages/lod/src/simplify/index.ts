@@ -21,17 +21,17 @@ export interface SimplifyOptions {
 
 /**
  * A copy of `object` with the geometry of every mesh drawn at full detail decimated by
- * meshoptimizer to about `ratio` of its triangles. Drawn at full detail are `object` itself, each
- * visible child of a node drawn at full detail, and of a LOD drawn at full detail its level 0,
- * shown or not; its other levels keep their geometry. Of an InstancedMesh it decimates the
- * geometry its instances share, which then becomes one mesh of all its instances, a single draw
- * however many there are. Its size grows with their count. An InstancedMesh not drawn at full
+ * meshoptimizer to about `ratio` of its triangles. Drawn at full detail are `object` itself, of a
+ * LOD drawn at full detail only its level 0, shown or not (its other levels keep their geometry),
+ * and of any other node drawn at full detail each visible child. Of an InstancedMesh it decimates
+ * the geometry its instances share, which then becomes one mesh of all its instances, a single
+ * draw however many there are. Its size grows with their count. An InstancedMesh not drawn at full
  * detail becomes a group of its children, as does a node that is no mesh, line, points, sprite,
  * LOD or container (group, scene or plain Object3D), such as a light: the copy lights nothing.
  * Materials (and so textures) are the originals, shared with `object`. Other meshes that share a
- * geometry share the simplified one. Morph targets are dropped. ImpostorMeshes and meshes not
- * drawn at full detail keep their geometry. Skinned meshes and Lods are refused: simplify a Lod's
- * source and build a new Lod of it.
+ * geometry share the simplified one. Morph targets are dropped. ImpostorMeshes and other meshes
+ * not drawn at full detail keep their geometry. Skinned meshes and Lods are refused: simplify a
+ * Lod's source and build a new Lod of it.
  *
  * Per material group it preserves UV and normal seams; if that cannot reach the target it
  * lets seams collapse, and as a last resort ignores topology (meshopt's sloppy mode).
