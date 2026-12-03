@@ -22,8 +22,8 @@ export interface LodLevel {
   /** The level's object: yours to dispose. */
   object?: Object3D;
   /**
-   * Makes the level's object, yours to dispose. A Lod runs it once while the level stays loaded, and again after
-   * `unload` took the object back. A load shared across several Lods runs in each: to share one object, memoize it, or,
+   * Makes the level's object, yours to dispose. A Lod runs it once while the level stays loaded, and again after it
+   * gave the object back to `unload`. A load shared across several Lods runs in each: to share one object, memoize it, or,
    * with an `unload`, count its loads and unloads and make it anew once all were unloaded.
    */
   load?: () => Promise<Object3D>;

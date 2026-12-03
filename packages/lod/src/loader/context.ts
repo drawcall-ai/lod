@@ -63,7 +63,7 @@ export class LodLoadContext {
     }
   }
 
-  /** Free `object`, a level object loaded, which every Lod that loaded it has unloaded. */
+  /** Free `object`, a level object loaded, which everything that loaded it, a Lod or a bake, has given back. */
   unload(object: Object3D): void {
     if (!this.loaded.delete(object)) throw new Error("CachedLodLoader: unloaded a level object it does not hold");
     disposeRecursive(object);
