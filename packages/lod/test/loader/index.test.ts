@@ -4,6 +4,7 @@ import { box } from "../box.js";
 import { house, interior } from "../house.js";
 import {
   BoxGeometry,
+  CompressedTexture,
   DataTexture,
   Group,
   Loader,
@@ -13,6 +14,7 @@ import {
   PerspectiveCamera,
   Scene,
   SphereGeometry,
+  Texture,
   WebGPURenderer,
   type Object3D,
 } from "three/webgpu";
@@ -21,7 +23,9 @@ import { Lod } from "../../src/lod.js";
 import { InteriorMappingMaterial } from "../../src/baked/interior/material.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { CachedLodLoader } from "../../src/loader/index.js";
-import { GPU_TIMEOUT, eventually, nextLevel, render, renderLod } from "../renderer.js";
+import { GPU_TIMEOUT, eventually, nextLevel, render, renderLod, renderer } from "../renderer.js";
+import { encodeMaps } from "../../src/blocks/swap.js";
+import { bakeCopy } from "../../src/bake.js";
 import type { LodLevelRequest, LodRequest } from "../../src/loader/request.js";
 import { drawnMeshes } from "../instanced/fixture.js";
 import { sizeOf } from "../../src/textures.js";
@@ -296,6 +300,83 @@ describe("CachedLodLoader", () => {
     const object = await source.load();
     expect(await source.load()).toBe(object);
     expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("draws the source's image maps as blocks, not maps its onLevel adds", { timeout: GPU_TIMEOUT }, async () => {
+    const added = new Texture(await createImageBitmap(new ImageData(8, 8)));
+    const { manager } = sourceFixture(async () => {
+      const map = new Texture(await createImageBitmap(new ImageData(8, 8)));
+      return new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial({ map }));
+    });
+    const loader = new CachedLodLoader(manager, {
+      onLevel: (object, index) => {
+        if (index === 0) object.traverse((node) => node instanceof Mesh && Object.assign(node.material, { emissiveMap: added }));
+      },
+    });
+    const lod = new Lod(await loader.loadAsync({ url: "/direct.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] }));
+    lod.forceLevel = 0;
+    lod.position.z = -4;
+    new Scene().add(lod);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+    try {
+      // the coarsest level that draws arrives first
+      while (!lod.levels[0]?.object) await nextLevel(lod, camera);
+      const mesh = lod.levels[0].object.getObjectByProperty("isMesh", true);
+      if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) throw new Error("Expected the source mesh");
+      expect([mesh.material.map, mesh.material.emissiveMap].map((map) => map instanceof CompressedTexture)).toEqual([true, false]);
+    } finally {
+      lod.dispose();
+    }
+  });
+
+  it("draws a reloaded source's maps as blocks again, and refuses a source that gives its material again", { timeout: GPU_TIMEOUT }, async () => {
+    let shared: MeshStandardMaterial | undefined;
+    const { manager } = sourceFixture(async (url) => {
+      const fresh = async () => new MeshStandardMaterial({ map: new Texture(await createImageBitmap(new ImageData(8, 8))) });
+      const material = url.includes("shared") ? (shared ??= await fresh()) : await fresh();
+      return new Mesh(new SphereGeometry(1, 12, 8), material);
+    });
+    const request = (url: string): LodRequest => ({ url, levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] });
+    const mapOf = (object: Object3D) => {
+      const mesh = object.getObjectByProperty("isMesh", true);
+      if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) throw new Error("Expected the source mesh");
+      return mesh.material.map;
+    };
+    for (const url of ["/fresh.glb", "/shared.glb"]) {
+      const [source] = await new CachedLodLoader(manager).loadAsync(request(url));
+      if (!source?.load || !source.unload) throw new Error("Expected a deferred source level");
+      const first = await source.load();
+      await encodeMaps(first, renderer);
+      expect(mapOf(first)).toBeInstanceOf(CompressedTexture);
+      source.unload(first);
+      if (url === "/shared.glb") {
+        await expect(source.load()).rejects.toThrow(/anew at each load/);
+        continue;
+      }
+      const second = await source.load();
+      await encodeMaps(second, renderer);
+      expect(mapOf(second)).toBeInstanceOf(CompressedTexture);
+      source.unload(second);
+    }
+  });
+
+  it("refuses to bake a drawn Lod's source level, which it draws as blocks", { timeout: GPU_TIMEOUT }, async () => {
+    const { manager } = sourceFixture(async () => {
+      const map = new Texture(await createImageBitmap(new ImageData(8, 8)));
+      return new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial({ map }));
+    });
+    const levels = await new CachedLodLoader(manager).loadAsync({ url: "/drawn.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] });
+    const [drawn, baked] = [new Lod(levels), new Lod(levels)];
+    drawn.forceLevel = 0;
+    drawn.position.z = -4;
+    new Scene().add(drawn);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+    try {
+      while (!drawn.levels[0]?.object) await nextLevel(drawn, camera);
+      await expect(bakeCopy(new Group().add(baked))).rejects.toThrow(/GPU blocks of its own/);
+    } finally {
+      for (const lod of [drawn, baked]) lod.dispose();
+    }
   });
 
   it("makes a level anew at the next load after a load of it failed", async () => {

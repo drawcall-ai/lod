@@ -16,6 +16,7 @@ import { disposeCopies } from "./dispose.js";
 import type { Lod } from "./lod.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { at } from "./at.js";
+import { drawForBake } from "./blocks/swap.js";
 import { callEach } from "./each.js";
 import { instancesOf } from "./source/detail.js";
 import { isLod, isMesh, isStorageInstanced } from "./three.js";
@@ -125,9 +126,14 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
  * `giveBacks`.
  */
 async function levelZeroOf(lod: Lod, giveBacks: (() => void)[]): Promise<Object3D> {
-  const level = at(lod.levels, 0);
-  if (level.object) return level.object;
-  const { load, unload, hold } = level;
+  const object = at(lod.levels, 0).object ?? (await loadLevelZero(lod, giveBacks));
+  giveBacks.push(drawForBake(object, lod.name));
+  return object;
+}
+
+/** What `lod`'s level 0 load makes, with what gives it back noted in `giveBacks`. */
+async function loadLevelZero(lod: Lod, giveBacks: (() => void)[]): Promise<Object3D> {
+  const { load, unload, hold } = at(lod.levels, 0);
   if (!load) throw new Error(`@drawcall/lod: level 0 of the Lod "${lod.name}" has neither an object nor a load`);
   // Held while the copy draws it: the last Lod letting go of the levels would free it.
   const release = hold?.();
