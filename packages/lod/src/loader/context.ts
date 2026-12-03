@@ -59,6 +59,7 @@ export class LodLoadContext {
       return object;
     } catch (error) {
       this.loaded.delete(object);
+      closeDecoded(object);
       disposeRejected(object);
       throw error;
     }
