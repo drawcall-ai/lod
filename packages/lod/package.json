@@ -45,24 +45,24 @@
     "typegpu": "^0.12.9"
   },
   "peerDependencies": {
-    "@drawcall/cache": "^0.9.1",
-    "@drawcall/glts": "^7.1.0",
-    "three": ">=0.186.0 <0.187.0"
+    "@drawcall/cache": "^0.10.1",
+    "@drawcall/glts": "^7.2.0",
+    "three": ">=0.187.0 <0.188.0"
   },
   "devDependencies": {
     "@babel/core": "^7.29.13",
-    "@drawcall/cache": "^0.9.1",
-    "@drawcall/glts": "^7.1.0",
+    "@drawcall/cache": "^0.10.1",
+    "@drawcall/glts": "^7.2.0",
     "@drawcall/lod": "link:",
     "@typegpu/gl": "^0.12.9",
     "@typegpu/three": "^0.12.2",
     "@types/babel__core": "^7.20.5",
     "@types/node": "^24.13.6",
-    "@types/three": "^0.186.0",
+    "@types/three": "^0.187.0",
     "@vitest/browser-playwright": "4.1.11",
     "@webgpu/types": "^0.1.74",
     "playwright": "1.63.0",
-    "three": "^0.186.1",
+    "three": "^0.187.0",
     "typescript": "^5.9.3",
     "unplugin-typegpu": "^0.12.8",
     "vitest": "^4.0.17",

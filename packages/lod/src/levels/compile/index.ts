@@ -1,4 +1,5 @@
 import type { Mesh, Object3D, Renderer, Texture } from "three/webgpu";
+import { nextTask } from "../../task.js";
 import { isMesh, isTexture } from "../../three.js";
 import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
@@ -37,6 +38,12 @@ export class Compiler {
    * for the last one and finds its build cached.
    */
   private readonly builds = new Map<string, Promise<void>>();
+  /**
+   * The task the last compile begins in. three's compileAsync holds the renderer's precompilation state across the
+   * microtasks of a draw's build, and a compileAsync begun meanwhile takes and clears that state. Each compile begins
+   * in a task of its own, where no other holds it.
+   */
+  private turn = Promise.resolve();
 
   constructor(private readonly renderer: Renderer) {
     sharePipelines(renderer);
@@ -44,11 +51,11 @@ export class Compiler {
 
   /**
    * Prepare the same target and MRT as the camera's draw, even if normal rendering has since restored the canvas, and
-   * the shadow maps of `compileFor`, for each mesh that casts. r186 uploads a texture synchronously inside initTexture,
+   * the shadow maps of `compileFor`, for each mesh that casts. r187 uploads a texture synchronously inside initTexture,
    * and creates a pipeline it meets while rendering synchronously, so each texture and draw is prepared here first.
-   * Textures upload paced across frames (see `paced`); every draw then compiles at once, but for those of one
-   * multi-material mesh, as do the draws of every other level the renderer prepares, so their pipelines are created
-   * side by side.
+   * Textures upload paced across frames (see `paced`); every draw then compiles, each beginning a task after the last
+   * (see `turn`), as do the draws of every other level the renderer prepares, and their pipelines are created side by
+   * side.
    */
   async compileAsync(object: Object3D, context: RenderContext, { shadows, isDisposed }: CompileFor): Promise<void> {
     const { renderer } = this;
@@ -71,16 +78,9 @@ export class Compiler {
       if (mesh.castShadow)
         for (const { camera, target, overrideMaterial, depth } of shadows.filter((map) => map.scene === context.scene))
           targets.push({ context: { ...context, camera, target, mrt: null, cubeFace: 0, mipLevel: 0, depth }, overrideMaterial });
-      if (!Array.isArray(mesh.material)) {
-        for (const target of targets) draws.push(this.compileDraw(mesh, target, mesh.geometry.groups, isDisposed));
-        continue;
-      }
-      // r186 starts only the first material before yielding; isolate one draw so setup sees its captured target/MRT.
-      // The draws of one mesh compile in turn: with their compiles overlapping, r186 creates some of their pipelines
-      // with another draw's bind group layout, which WebGPU rejects.
-      let turn = Promise.resolve();
-      for (const target of targets)
-        for (const group of mesh.geometry.groups) draws.push((turn = turn.then(() => this.compileDraw(mesh, target, [group], isDisposed))));
+      // Each material's draw compiles on its own, so that one alike in another mesh finds its build (see `builds`).
+      const parts = Array.isArray(mesh.material) ? mesh.geometry.groups.map((group) => [group]) : [mesh.geometry.groups];
+      for (const target of targets) for (const part of parts) draws.push(this.compileDraw(mesh, target, part, isDisposed));
     }
     await Promise.all(draws);
   }
@@ -109,20 +109,24 @@ export class Compiler {
       target.overrideMaterial ? target.overrideMaterial.uuid : "camera",
       target.context.depth,
     ].join(" ");
-    const start = () => {
-      // Uploads and alike builds may have taken frames: a target disposed meanwhile stays disposed.
-      const drawn = target.context.target;
-      if (drawn && isDisposed(drawn)) return Promise.resolve();
-      const groups = mesh.geometry.groups;
-      try {
-        mesh.geometry.groups = part;
-        return compileMesh(this.renderer, mesh, target);
-      } finally {
-        mesh.geometry.groups = groups;
-      }
+    const run = () => {
+      const turn = this.turn.then(nextTask);
+      this.turn = turn;
+      return turn.then(() => {
+        // Uploads and alike builds may have taken frames: a target disposed meanwhile stays disposed.
+        const drawn = target.context.target;
+        if (drawn && isDisposed(drawn)) return;
+        const groups = mesh.geometry.groups;
+        try {
+          mesh.geometry.groups = part;
+          return compileMesh(this.renderer, mesh, target);
+        } finally {
+          mesh.geometry.groups = groups;
+        }
+      });
     };
     const alike = builds.get(key);
-    const own = alike ? alike.then(start) : start();
+    const own = alike ? alike.then(run) : run();
     const settled = own.then(
       () => {},
       () => {},
@@ -148,7 +152,7 @@ type Group = Mesh["geometry"]["groups"][number];
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
 /**
- * The bytes `texture` uploads, as three 0.186.1 uploads it: its mip levels', or its image's and the mipmaps three
+ * The bytes `texture` uploads, as three 0.187.0 uploads it: its mip levels', or its image's and the mipmaps three
  * generates from it. An uncompressed cube's image is its six faces, and its mip levels are those after the first, with
  * six images each; a compressed cube's faces carry their own mip levels, unless it has some.
  */

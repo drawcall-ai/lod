@@ -2,6 +2,7 @@ import { Frustum, Matrix4, type Camera, type Renderer, type StorageInstancedBuff
 import { has } from "../levels/draw.js";
 import type { InstanceSlots } from "../levels/fade.js";
 import { emptyLevels, type LodLevel } from "../levels/index.js";
+import { isArrayCamera } from "../three.js";
 import type { LodLiveCount } from "./clusters.js";
 import { Key } from "./key.js";
 import { Sorter, type RowValues } from "./sort.js";
@@ -131,10 +132,29 @@ export class InstanceLists {
   }
 }
 
-/** Set `lists`' frustum to `camera`'s in the space of `space`, a world matrix, and return it. */
+/**
+ * Set `lists`' frustum to `camera`'s in the space of `space`, a world matrix, and return it. A headset's camera, as
+ * three r187 makes it, is a stereo camera of two eyes with its left eye's pose and projection: its frustum is the one
+ * both eyes see. The eyes look the same way side by side and differ in their outer sides, so the left eye's frustum
+ * with the right eye's right side holds both. Any other camera, stereo ones included, culls with its own frustum.
+ */
 export function frustumIn(lists: CameraLists, camera: Camera, space: Matrix4): Frustum {
+  const [left, right, ...more] = isArrayCamera(camera) ? camera.cameras : [];
+  const headset = left && right && more.length === 0 && left.projectionMatrix.equals(camera.projectionMatrix) && left.matrixWorld.equals(camera.matrixWorld);
+  if (!headset) return frustumOf(lists.frustum, camera, space);
+  const [leftEyeRight] = frustumOf(lists.frustum, left, space).planes;
+  const [rightEyeRight] = frustumOf(rightFrustum, right, space).planes;
+  if (!leftEyeRight || !rightEyeRight) throw new Error("Lod: three's frustum has no planes");
+  leftEyeRight.copy(rightEyeRight);
+  return lists.frustum;
+}
+
+const rightFrustum = new Frustum();
+
+/** Set `frustum` to `camera`'s in the space of `space`, and return it. Its first plane is the right side. */
+function frustumOf(frustum: Frustum, camera: Camera, space: Matrix4): Frustum {
   projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(space);
-  return lists.frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
+  return frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
 }
 
 /**

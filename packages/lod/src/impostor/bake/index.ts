@@ -55,10 +55,7 @@ export interface BakeImpostorOptions {
  * `renderer` must be one made for bakes: make one with `createBakeRenderer`, as CachedLodLoader
  * does for itself and a .glts script that bakes does too. Such a renderer is initialised,
  * clears to transparent black and only when told to (`autoClear = false`), and has no MRT
- * and no XR session; the bake throws otherwise. Nor may its canvas be a square of a frame's size (resolution ×
- * supersample): three r186 applies a target's viewport only when it differs from the
- * canvas's, and would draw that frame over the whole target. Bakes on one renderer run
- * one at a time.
+ * and no XR session; the bake throws otherwise. Bakes on one renderer run one at a time.
  *
  * Each frame is an orthographic look at the bounding-box centre, rendered once at the top
  * mip level's size; every smaller level averages the same samples. The object's materials are

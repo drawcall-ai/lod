@@ -48,8 +48,8 @@ export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> 
 export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private gltf: GLTFLoader | undefined;
   /**
-   * The renderer this loader bakes with, made at its first bake. Its own, not the app's: a canvas the size of a bake
-   * frame would draw that frame over the whole target (see `bakeImpostor`).
+   * The renderer this loader bakes with, made at its first bake. Its own, not the app's: a bake needs one that clears
+   * only when told to, with no MRT and no XR session (see `bakeImpostor`).
    */
   private renderer: Promise<WebGPURenderer> | undefined;
   /** How many ladders it described whose loads are not yet freed. */

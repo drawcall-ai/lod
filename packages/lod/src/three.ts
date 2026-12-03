@@ -7,9 +7,11 @@ import {
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
   MeshToonNodeMaterial,
+  type ArrayCamera,
   type BatchedMesh,
   type Box3,
   type BufferAttribute,
+  type Camera,
   type Color,
   type CompressedTexture,
   type InstancedMesh,
@@ -51,6 +53,7 @@ export const isSprite = (node: Object3D): boolean => flag(node, "isSprite");
 export const isGLTSScene = (node: Object3D): node is GLTSScene => isScene(node) && "source" in node && Object.hasOwn(node, "dispose");
 export const isImpostorMesh = (node: Object3D): node is ImpostorMesh => flag(node, "isImpostorMesh");
 export const isLod = (node: Object3D): node is Lod => flag(node, "isLod");
+export const isArrayCamera = (camera: Camera): camera is ArrayCamera => flag(camera, "isArrayCamera");
 /** three's LOD and this package's Lod. */
 export const isLOD = (
   node: Object3D,

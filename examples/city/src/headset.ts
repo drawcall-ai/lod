@@ -69,9 +69,7 @@ export class Headset {
     head.far = camera.far;
     renderer.xr.updateCamera(head);
     const stereo = renderer.xr.getCamera();
-    // three builds the projection of both eyes together in WebGL's clip depth, from -1 to 1, for a finite far plane as
-    // the camera's (setProjectionFromUnion)
-    stereo.projectionMatrix.premultiply(WEBGL_TO_WEBGPU);
+    unite(stereo, head.near, head.far);
     for (const eye of [stereo, ...stereo.cameras]) reverseDepth(eye);
     stereo.matrixWorld.decompose(camera.position, camera.quaternion, camera.scale);
     camera.updateMatrixWorld();
@@ -80,16 +78,52 @@ export class Headset {
   }
 }
 
-/** WebGL's clip depth from -1 to 1, turned to WebGPU's from 0 to 1. */
-const WEBGL_TO_WEBGPU = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+const leftAt = new THREE.Vector3();
+const rightAt = new THREE.Vector3();
+
+/**
+ * Gives `stereo` the pose and projection of one frustum around both eyes', where three r187 gives it its left eye's:
+ * from behind the eyes, where their outer sides meet, to the eyes' `near` and `far` planes, in WebGPU's clip depth. The
+ * eyes, as a headset's, look the same way side by side, with the same top and bottom. The Lods, the corn and the sun's
+ * cascades see what `camera` sees, which takes this pose and projection.
+ */
+function unite(stereo: THREE.ArrayCamera, near: number, far: number): void {
+  const [left, right] = stereo.cameras;
+  if (!left || !right) throw new Error("the session gives the headset no left and right eye");
+  const l = left.projectionMatrix.elements;
+  const r = right.projectionMatrix.elements;
+  // the tangents of the eyes' outer, top and bottom sides, alike in either clip depth
+  const outerLeft = (l[8] - 1) / l[0];
+  const outerRight = (r[8] + 1) / r[0];
+  const top = (l[9] + 1) / l[5];
+  const bottom = (l[9] - 1) / l[5];
+  const between = leftAt.setFromMatrixPosition(left.matrixWorld).distanceTo(rightAt.setFromMatrixPosition(right.matrixWorld));
+  const back = between / (outerRight - outerLeft);
+  const aside = -back * outerLeft;
+  left.matrixWorld.decompose(stereo.position, stereo.quaternion, stereo.scale);
+  stereo.translateX(aside).translateZ(back);
+  stereo.matrixWorld.compose(stereo.position, stereo.quaternion, stereo.scale);
+  stereo.matrixWorldInverse.copy(stereo.matrixWorld).invert();
+  // as wide as the eyes at their near plane, and as tall at their far one
+  const [n, f] = [near + back, far + back];
+  stereo.projectionMatrix.makePerspective(
+    near * outerLeft - aside,
+    near * outerRight + between - aside,
+    ((top * far) / f) * n,
+    ((bottom * far) / f) * n,
+    n,
+    f,
+    THREE.WebGPUCoordinateSystem,
+  );
+}
 
 /** WebGPU's clip depth from 0 at near to 1 at far, turned to 1 at near and 0 at far: the renderer's reversed depth buffer. */
 const REVERSE = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 1, 0, 0, 0, 1);
 
 /**
- * Turns `camera`'s projection, in WebGPU's clip depth, to the renderer's reversed depth, which three r186 applies to
+ * Turns `camera`'s projection, in WebGPU's clip depth, to the renderer's reversed depth, which three r187 applies to
  * every camera but the XR ones. The camera's flag makes three sort opaque draws and cull by the reversed depth, and the
- * Lods cull with it too. It is three r186's private `_reversedDepth`, since `reversedDepth` has only a getter.
+ * Lods cull with it too. It is three r187's private `_reversedDepth`, since `reversedDepth` has only a getter.
  */
 function reverseDepth(camera: THREE.PerspectiveCamera): void {
   camera.projectionMatrix.premultiply(REVERSE);

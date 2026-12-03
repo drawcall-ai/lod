@@ -15,20 +15,20 @@
     "smooth": "node --experimental-strip-types --no-warnings scripts/smooth.ts"
   },
   "dependencies": {
-    "@drawcall/cache": "^0.9.1",
-    "@drawcall/glts": "^7.1.0",
+    "@drawcall/cache": "^0.10.1",
+    "@drawcall/glts": "^7.2.0",
     "@drawcall/lod": "workspace:*",
     "@typegpu/three": "^0.12.2",
     "fflate": "^0.8.3",
     "seedrandom": "^3.0.5",
-    "three": "^0.186.1",
+    "three": "^0.187.0",
     "typegpu": "^0.12.9"
   },
   "devDependencies": {
     "@playwright/test": "^1.59.1",
     "@types/node": "^24.13.6",
     "@types/seedrandom": "^3.0.8",
-    "@types/three": "^0.186.0",
+    "@types/three": "^0.187.0",
     "@webgpu/types": "^0.1.74",
     "sharp": "^0.35.5",
     "tsx": "^4.23.15",
