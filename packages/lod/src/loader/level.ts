@@ -70,8 +70,8 @@ const MAGIC = 0x33444f4c;
 
 /**
  * `object`, the level `request` asks for, built from a source of `shape`: a mesh's maps as the images its `maxPixels`
- * shows, read with `renderer`, a bake renderer (see `encodeMeshAsync`), an impostor's atlases as WebP images
- * (see `encodeImpostorAsync`).
+ * shows, read with `renderer`, a bake renderer (see `encodeMeshAsync`); an impostor's atlases as WebP images (see
+ * `encodeImpostorAsync`).
  */
 export async function encodeLevel(object: Object3D, request: Derived, shape: Shape, renderer: () => Promise<Renderer>): Promise<Uint8Array> {
   const kind = request.type;

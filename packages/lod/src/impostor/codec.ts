@@ -19,9 +19,9 @@ export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Arra
 
 /**
  * Parses a file written by `encodeImpostorAsync`; needs `createImageBitmap`, a browser's or @drawcall/webgpu's. Its
- * layers hold their decoded images. A Lod that loads its mesh as a level's `load` replaces its atlases with GPU blocks
- * encoded on its renderer, which alone then draws them, and closes the images: draw copies as clones of that mesh, and
- * decode the file again for other draw settings.
+ * layers hold their decoded images. A Lod that loads an ImpostorMesh of it as a level's `load` replaces its atlases with
+ * GPU blocks encoded on its renderer, which alone then draws them, and closes the images: draw copies as clones of that
+ * mesh, and decode the file again for other draw settings.
  */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
   const { meta, layers } = await read(bytes);
