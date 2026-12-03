@@ -89,7 +89,7 @@ export interface LevelMeshes {
   readonly meshes: Mesh[];
   /** The meshes' indirect draws, in order. */
   readonly draws: IndirectDraw[];
-  /** Draw from the camera's draw `first` on, where `draws` were appended (see `InstanceSlots.args`). */
+  /** Draw from the camera's draw `first` on, where its Lod laid `draws` (see `InstanceSlots.args`). */
   drawFrom(first: number): void;
 }
 
@@ -104,11 +104,18 @@ export function levelMeshes(parts: readonly Part[], tint: Color, inputs: MeshInp
   };
 }
 
-/** Release `mesh`, which may never have been added, and what three keeps to draw it. */
+/**
+ * Release `mesh`, a mesh of a Lod's own, which may never have been added, and what three keeps to draw it. A plain level
+ * mesh's geometry becomes a spare: disposing it would destroy buffers other meshes draw.
+ */
 export function freeMesh(mesh: Mesh): void {
   // ImpostorMesh.dispose also destroys its instance buffers, which are the Lod's.
   if (isImpostorMesh(mesh)) mesh.material.release();
-  mesh.geometry.dispose();
+  // A geometry of its own, or one over buffers already disposed, goes now.
+  const moved = movedOf.get(mesh.geometry);
+  const pool = moved && spares.get(moved);
+  if (pool) pool.push(mesh.geometry);
+  else mesh.geometry.dispose();
   // What Object3D's dispose fires: three frees a mesh's render objects, and their bindings, only once it hears it.
   mesh.dispatchEvent({ type: "dispose" });
 }
@@ -129,7 +136,7 @@ function levelMesh({ template, placement, group }: Part, offset: () => number | 
   const { instances, bounds, box, slots, radius, layers, drawFor } = inputs;
   // An impostor card is placed in the shader; any other mesh draws its geometry moved into the instance's space, so
   // the instance matrix is all it needs.
-  const mesh = isImpostorMesh(template) ? card(template, placement, inputs) : plain(template, placement, group, instances);
+  const mesh = isImpostorMesh(template) ? card(template, placement, inputs) : plain(template, placement, group, inputs);
   setFadeSource(mesh, {
     slots,
     radius,
@@ -173,12 +180,8 @@ function levelMesh({ template, placement, group }: Part, offset: () => number | 
  * A plain mesh drawing `template`'s geometry moved by `placement`, with a geometry of its own, which its draws point
  * at their camera's indirect draws, over the moved one's buffers.
  */
-function plain(template: Mesh, placement: Matrix4, group: number, instances: DrawnInstances): Mesh {
-  const moved = placed(template.geometry, placement);
-  const geometry = new BufferGeometry();
-  geometry.index = moved.index;
-  for (const [name, attribute] of Object.entries(moved.attributes)) geometry.setAttribute(name, attribute);
-  geometry.morphAttributes = moved.morphAttributes;
+function plain(template: Mesh, placement: Matrix4, group: number, { instances }: MeshInputs): Mesh {
+  const geometry = over(placed(template.geometry, placement));
   // three's NodeMaterial multiplies a draw's colour by its varying instanceColor wherever its object has an
   // instanceColor attribute; placeInstances (see fade.ts) writes it.
   return Object.assign(new Mesh(geometry, groupMaterial(template, group)), { instanceColor: instances.colors });
@@ -236,4 +239,41 @@ function placed(geometry: BufferGeometry, placement: Matrix4): BufferGeometry {
   geometry.addEventListener("dispose", () => copy.dispose());
   known.push({ placement: placement.clone(), geometry: copy });
   return copy;
+}
+
+/**
+ * Per geometry a plain level mesh draws the buffers of, its geometries over them that no mesh draws, which the next such
+ * mesh takes. three destroys a geometry's buffers once any geometry over them is disposed, and keeps every geometry it
+ * drew, with the first mesh that drew it, until it is disposed; so they are disposed only with the geometry.
+ */
+const spares = new WeakMap<BufferGeometry, BufferGeometry[]>();
+/** Each geometry `over` made, to the geometry whose buffers it draws. */
+const movedOf = new WeakMap<BufferGeometry, BufferGeometry>();
+
+/** A geometry over `moved`'s buffers that no mesh draws: a spare, else a new one. */
+function over(moved: BufferGeometry): BufferGeometry {
+  const spare = sparesOf(moved).pop();
+  // The draw its last mesh pointed it at may be another Lod's.
+  if (spare) return spare.setIndirect(NOTHING);
+  const geometry = new BufferGeometry();
+  geometry.index = moved.index;
+  for (const [name, attribute] of Object.entries(moved.attributes)) geometry.setAttribute(name, attribute);
+  geometry.morphAttributes = moved.morphAttributes;
+  movedOf.set(geometry, moved);
+  return geometry;
+}
+
+/** The spares over `moved`'s buffers, which are disposed with it. */
+function sparesOf(moved: BufferGeometry): BufferGeometry[] {
+  const known = spares.get(moved);
+  if (known) return known;
+  const made: BufferGeometry[] = [];
+  spares.set(moved, made);
+  const drop = () => {
+    moved.removeEventListener("dispose", drop);
+    spares.delete(moved);
+    for (const geometry of made) geometry.dispose();
+  };
+  moved.addEventListener("dispose", drop);
+  return made;
 }

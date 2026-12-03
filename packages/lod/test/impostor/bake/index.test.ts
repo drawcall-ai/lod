@@ -28,6 +28,7 @@ import {
 } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import { Lod } from "../../../src/lod.js";
+import { bakeCopy } from "../../../src/bake.js";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
 import { texelPixels, type Impostor } from "../../../src/impostor/impostor.js";
 import { frameDirection } from "../../../src/impostor/octahedral.js";
@@ -329,6 +330,58 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
       disposeCopies(subject);
     }
     expect(held).toBe(0);
+  });
+
+  it("gives back the deferred level 0 it loads once baked, holding it meanwhile, a failed bake's too", { timeout: GPU_TIMEOUT }, async () => {
+    const material = new MeshStandardMaterial();
+    const box = new Box3(new Vector3(-0.5, -0.5, -0.5), new Vector3(0.5, 0.5, 0.5));
+    let held = 0;
+    const hold = () => {
+      held++;
+      return () => void held--;
+    };
+    const made: Mesh[] = [];
+    const load = async () => {
+      const mesh = new Mesh(new BoxGeometry(), material);
+      made.push(mesh);
+      return mesh;
+    };
+    const unload = vi.fn(() => expect(held).toBeGreaterThan(1));
+    const lod = new Lod([{ load, unload, hold, maxPixels: Infinity, box }]);
+    const failing = new Lod([{ load: () => Promise.reject(new Error("no source")), maxPixels: Infinity, box }]);
+    try {
+      await bake(new Group().add(lod));
+      expect(unload.mock.calls).toEqual([[made[0]]]);
+      await expect(bake(new Group().add(lod, failing))).rejects.toThrow("no source");
+      expect(unload.mock.calls).toEqual([[made[0]], [made[1]]]);
+      // The Lod's own hold alone is left.
+      expect(held).toBe(1);
+    } finally {
+      lod.dispose();
+      failing.dispose();
+    }
+  });
+
+  it("lets go of every level 0 it holds once its copy is disposed, though an unload throws", async () => {
+    const box = new Box3(new Vector3(-0.5, -0.5, -0.5), new Vector3(0.5, 0.5, 0.5));
+    let held = 0;
+    const hold = () => {
+      held++;
+      return () => void held--;
+    };
+    const failure = new Error("unload failed");
+    const unload = () => {
+      throw failure;
+    };
+    const lods = [0, 1].map(() => new Lod([{ load: async () => new Mesh(new BoxGeometry()), unload, hold, maxPixels: Infinity, box }]));
+    try {
+      const copy = await bakeCopy(new Group().add(...lods));
+      expect(() => copy.dispose()).toThrow(AggregateError);
+      // The Lods' own holds alone are left.
+      expect(held).toBe(2);
+    } finally {
+      for (const lod of lods) lod.dispose();
+    }
   });
 
   it("loads the deferred level 0 of a Lod in it, and refuses a Lod whose instances are in storage", async () => {

@@ -2,12 +2,14 @@ import {
   Box3,
   BoxGeometry,
   DataTexture,
+  DirectionalLight,
   LoadingManager,
   Mesh,
   MeshBasicNodeMaterial,
   MeshStandardMaterial,
   Object3D,
   PerspectiveCamera,
+  PlaneGeometry,
   RenderTarget,
   Scene,
   type Camera,
@@ -447,4 +449,241 @@ it("loads a Lod's level in a scene whose world matrices the app updates itself",
   } finally {
     lod.dispose();
   }
+});
+
+it(
+  "unloads a level no camera has drawn or needed for unloadAfter, handing its object back, and loads it again once needed",
+  { timeout: GPU_TIMEOUT },
+  async () => {
+    const load = vi.fn(async () => box());
+    // Frees what the load made, as CachedLodLoader does once no Lod holds it.
+    const unload = vi.fn((object: Object3D) => object.traverse((node) => node instanceof Mesh && node.geometry.dispose()));
+    const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+    const lod = new Lod([
+      { load, unload, maxPixels: Infinity, box: bounds },
+      { object: box(), maxPixels: 8 },
+    ]);
+    lod.unloadAfter = 0;
+    lod.position.z = -5;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    const scene = new Scene().add(lod);
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    try {
+      await nextLevel(lod, camera);
+      const loaded = await load.mock.results[0]?.value;
+      // The geometry the Lod drew the loaded object's buffers through, freed with them.
+      const drawn = lod.children.find((child) => child instanceof Mesh && child.geometry.index === loaded?.geometry.index);
+      const freed = vi.fn();
+      if (drawn instanceof Mesh) drawn.geometry.addEventListener("dispose", freed);
+      // A few px tall, only the coarse level draws: the source unloads once its arrival has faded in.
+      lod.position.z = -40;
+      await eventually(async () => {
+        renderer.render(scene, camera);
+        await frame();
+        expect(unload).toHaveBeenCalledOnce();
+      });
+      expect(unload).toHaveBeenCalledWith(loaded);
+      expect(lod.levels[0]?.object).toBeUndefined();
+      expect(freed).toHaveBeenCalledOnce();
+      // The coarse level, its draws laid out anew, still draws.
+      expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
+      lod.position.z = -5;
+      await nextLevel(lod, camera);
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(lod.getLevelAt(0, camera)).toBe(0);
+      expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
+    } finally {
+      lod.dispose();
+    }
+    // Disposed, the Lod hands back what it loaded again.
+    await eventually(() => expect(unload).toHaveBeenCalledTimes(2));
+    expect(unload).toHaveBeenLastCalledWith(await load.mock.results[1]?.value);
+  },
+);
+
+it("never unloads the coarsest level that draws something, nor a level without an unload", { timeout: GPU_TIMEOUT }, async () => {
+  const unload = vi.fn();
+  const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+  const lod = new Lod([
+    { load: async () => box(), maxPixels: Infinity, box: bounds },
+    { load: async () => box(), unload, maxPixels: 8, box: bounds },
+  ]);
+  lod.unloadAfter = 0;
+  lod.position.z = -5;
+  const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+  const scene = new Scene().add(lod);
+  try {
+    await eventually(async () => {
+      renderer.render(scene, camera);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(lod.levels[0]?.object).toBeDefined();
+    });
+    // Out of view, no camera needs either level.
+    lod.position.z = 500;
+    const until = performance.now() + 500;
+    while (performance.now() < until) {
+      renderer.render(scene, camera);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    expect(unload).not.toHaveBeenCalled();
+    expect(lod.levels.every(({ object }) => object !== undefined)).toBe(true);
+  } finally {
+    lod.dispose();
+  }
+});
+
+it("never loads nor unloads a level given with its object, though it has a load and an unload", { timeout: GPU_TIMEOUT }, async () => {
+  const load = vi.fn(async () => box());
+  const unload = vi.fn();
+  const lod = new Lod([{ object: box() }, { object: box(), load, unload, maxPixels: 8 }]);
+  lod.unloadAfter = 0;
+  lod.position.z = -40;
+  const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+  const scene = new Scene().add(lod);
+  try {
+    // A few px tall, then near: the given level is needed, then not.
+    for (const z of [-40, -5]) {
+      lod.position.z = z;
+      for (let frame = 0; frame < 5; frame++) {
+        renderer.render(scene, camera);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    }
+    expect(load).not.toHaveBeenCalled();
+    expect(unload).not.toHaveBeenCalled();
+  } finally {
+    lod.dispose();
+  }
+});
+
+/**
+ * Whether a Lod's source level, `cast`ing or not, unloads once a camera needs only its coarse level while a sun's shadow
+ * map would draw the source; a middle level no camera needs stays missing.
+ */
+async function unloadsUnderSun(cast: boolean): Promise<boolean> {
+  const made = () => {
+    const object = box();
+    object.traverse((node) => (node.castShadow = cast));
+    return object;
+  };
+  const unload = vi.fn();
+  const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+  const lod = new Lod([
+    { load: async () => made(), unload, maxPixels: Infinity, box: bounds },
+    { load: async () => made(), maxPixels: 9, box: bounds },
+    { object: made(), maxPixels: 8 },
+  ]);
+  lod.unloadAfter = 100;
+  lod.position.z = -5;
+  // A sun over (0, 0, -40) whose map resolves a box there in hundreds of texels, over ground that receives its shadow.
+  const sun = new DirectionalLight(0xffffff, 3);
+  sun.position.set(0, 10, -40);
+  sun.target.position.set(0, 0, -40);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.1, far: 20 });
+  sun.shadow.camera.updateProjectionMatrix();
+  const ground = new Mesh(new PlaneGeometry(8, 8).rotateX(-Math.PI / 2), new MeshStandardMaterial());
+  ground.position.set(0, -2, -40);
+  ground.receiveShadow = true;
+  const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+  const scene = new Scene().add(lod, ground, sun, sun.target);
+  renderer.shadowMap.enabled = true;
+  try {
+    await nextLevel(lod, camera);
+    // A few px tall, the camera needs only the coarse level; the shadow map resolves the source.
+    lod.position.z = -40;
+    const until = performance.now() + 500;
+    while (performance.now() < until) {
+      renderer.render(scene, camera);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return unload.mock.calls.length > 0;
+  } finally {
+    renderer.shadowMap.enabled = false;
+    lod.dispose();
+    sun.dispose();
+    ground.geometry.dispose();
+    ground.material.dispose();
+  }
+}
+
+it("keeps a level a shadow map draws loaded, though no camera needs it", { timeout: GPU_TIMEOUT }, async () => {
+  expect(await unloadsUnderSun(true)).toBe(false);
+});
+
+it("unloads a level a shadow map would pick but that casts nothing", { timeout: GPU_TIMEOUT }, async () => {
+  expect(await unloadsUnderSun(false)).toBe(true);
+});
+
+it(
+  "unloads a level from one Lod without freeing the buffers another Lod draws it with, and draws it through the same geometries again",
+  { timeout: GPU_TIMEOUT },
+  async () => {
+    const shared = box();
+    const unload = vi.fn();
+    const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+    const levels = [
+      { load: async () => shared, unload, maxPixels: Infinity, box: bounds },
+      { object: box(), maxPixels: 8 },
+    ];
+    const near = new Lod(levels);
+    const far = new Lod(levels);
+    far.unloadAfter = 0;
+    for (const lod of [near, far]) lod.position.z = -5;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    const scene = new Scene().add(near, far);
+    const buffers = new Set<unknown>();
+    shared.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      buffers.add(node.geometry.index);
+      for (const attribute of Object.values(node.geometry.attributes)) buffers.add(attribute);
+    });
+    // The geometries a Lod draws the shared object through.
+    const geometries = (lod: Lod) => lod.children.flatMap((child) => (child instanceof Mesh && buffers.has(child.geometry.index) ? [child.geometry] : []));
+    const destroyed = vi.spyOn(renderer.info, "destroyAttribute");
+    try {
+      await nextLevel(near, camera);
+      await nextLevel(far, camera);
+      const drawn = geometries(far);
+      far.position.z = -40;
+      await eventually(async () => {
+        renderer.render(scene, camera);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        expect(unload).toHaveBeenCalledOnce();
+      });
+      renderer.render(scene, camera);
+      expect(destroyed.mock.calls.filter(([attribute]) => buffers.has(attribute))).toEqual([]);
+      // Loaded again, the level draws through the geometries it drew with before.
+      far.position.z = -5;
+      await nextLevel(far, camera);
+      expect(geometries(far)).toEqual(drawn);
+    } finally {
+      destroyed.mockRestore();
+      near.dispose();
+      far.dispose();
+    }
+  },
+);
+
+it("lets go of what it holds once disposed, though an unload throws", { timeout: GPU_TIMEOUT }, async () => {
+  const released = vi.fn();
+  const failure = new Error("unload failed");
+  const lod = new Lod([
+    {
+      load: async () => box(),
+      unload: () => {
+        throw failure;
+      },
+      hold: () => released,
+      maxPixels: Infinity,
+      box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]),
+    },
+    { object: box(), maxPixels: 8 },
+  ]);
+  lod.position.z = -5;
+  new Scene().add(lod);
+  await nextLevel(lod, new PerspectiveCamera(60, 1, 0.1, 1000));
+  expect(() => lod.dispose()).toThrow(failure);
+  expect(released).toHaveBeenCalledOnce();
 });

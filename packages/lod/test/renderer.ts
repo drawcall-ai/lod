@@ -60,7 +60,7 @@ export function drawOutput(scene: Scene, camera: Camera, size: number): void {
   }
 }
 
-/** Render the scene holding this lod each frame until the lod reports the actual installation. */
+/** Render the scene holding this lod each frame until its levels change. */
 export function nextLevel(lod: Lod, camera: Camera): Promise<void> {
   return new Promise((resolve, reject) => {
     let frame = 0;

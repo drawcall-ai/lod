@@ -52,7 +52,7 @@ interface CameraBuffers {
 /** One Lod's sorts: every camera's buffers, and the passes sorting into them. */
 export class Sorter {
   private readonly cameras = new Map<Camera, CameraBuffers>();
-  private readonly draws: IndirectDraw[] = [];
+  private draws: readonly IndirectDraw[] = [];
   private drawBuffer = drawWords([]);
   private readonly counts = countsBuffer();
   /** Survivors' scaled matrices, made once survivors scale; their CPU array is dropped once a pass wrote them. */
@@ -66,10 +66,9 @@ export class Sorter {
   /** `listed` tells, as a mask, which levels have an instance list: those that draw something. */
   constructor(private readonly listed: number) {}
 
-  /** The meshes draw `draws` too, after those they have; where they start among the draws. */
-  appendDraws(draws: readonly IndirectDraw[]): number {
-    const first = this.draws.length;
-    this.draws.push(...draws);
+  /** The meshes draw `draws`, in place of those they drew. */
+  setDraws(draws: readonly IndirectDraw[]): void {
+    this.draws = draws;
     this.drawBuffer.dispose();
     this.drawBuffer = drawWords(this.draws);
     for (const buffers of this.cameras.values()) {
@@ -78,7 +77,6 @@ export class Sorter {
       this.place(buffers);
       buffers.due = true;
     }
-    return first;
   }
 
   /** Survivors' scaled matrices for `capacity` instances. */

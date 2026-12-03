@@ -1,6 +1,7 @@
 import type { Camera } from "three/webgpu";
 import { nextTask } from "../task.js";
 import type { RenderContext } from "./compile/contexts.js";
+import { has } from "./draw.js";
 import type { CameraRequests } from "./requests.js";
 
 /**
@@ -8,8 +9,8 @@ import type { CameraRequests } from "./requests.js";
  * started for, so that each compiles once per context, and the compiles still running.
  */
 export class ContextCompiles {
-  /** Per render context, the bits of the levels whose compile for it has started: a context dropped drops its bits. */
-  private readonly claimed = new WeakMap<RenderContext, number>();
+  /** Per level, the render contexts its compile has started for: a context dropped drops out. */
+  private readonly claimed: WeakSet<RenderContext>[] = [];
   /** The compiles running, each with the camera whose context it compiles for. */
   private readonly runs = new Map<Promise<void>, Camera>();
 
@@ -22,9 +23,20 @@ export class ContextCompiles {
 
   /** Mark the levels of `bits` as compiling for `context`, and answer those that were not yet. */
   claim(context: RenderContext, bits: number): number {
-    const claimed = this.claimed.get(context) ?? 0;
-    this.claimed.set(context, claimed | bits);
-    return bits & ~claimed;
+    let fresh = 0;
+    for (let level = 0; bits >>> level !== 0; level++) {
+      if (!has(bits, level)) continue;
+      const contexts = (this.claimed[level] ??= new WeakSet());
+      if (contexts.has(context)) continue;
+      contexts.add(context);
+      fresh |= 1 << level;
+    }
+    return fresh;
+  }
+
+  /** The levels of `bits` were unloaded: what compiled for them compiles again once they load again. */
+  forget(bits: number): void {
+    for (let level = 0; bits >>> level !== 0; level++) if (has(bits, level)) this.claimed[level] = new WeakSet();
   }
 
   /** Compile the loaded levels of `bits` for `context` in the background, once the render that asked for them has ended. */
@@ -42,6 +54,11 @@ export class ContextCompiles {
   running(requests: CameraRequests): boolean {
     for (const camera of this.runs.values()) if (requests.rendering(camera)) return true;
     return false;
+  }
+
+  /** Whether no compile runs. */
+  idle(): boolean {
+    return this.runs.size === 0;
   }
 
   /** The compiles running, each settling once its compile has ended. */

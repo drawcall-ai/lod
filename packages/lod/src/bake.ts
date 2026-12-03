@@ -16,6 +16,7 @@ import { disposeCopies } from "./dispose.js";
 import type { Lod } from "./lod.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { at } from "./at.js";
+import { callEach } from "./each.js";
 import { instancesOf } from "./source/detail.js";
 import { isLod, isMesh, isStorageInstanced } from "./three.js";
 
@@ -59,7 +60,10 @@ const BLACK = new Color(0x000000);
 /** A copy of what a bake draws, and what frees it once drawn. */
 export interface BakeCopy {
   readonly root: Object3D;
-  /** Free what the copy made: its InstancedMeshes' buffers and every Lod's draw state. */
+  /**
+   * Free what the copy made, its InstancedMeshes' buffers and every Lod's draw state, and give each level 0 it loaded
+   * back to the level's `unload`, letting go of its `hold`: the level may free the object then.
+   */
   dispose(): void;
 }
 
@@ -78,8 +82,16 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
   copy.traverse((node) => {
     if (isLod(node)) lods.push(node);
   });
+  // Gives back each level 0 a load made, and lets go of its hold, once the copy no longer draws it.
+  const giveBacks: (() => void)[] = [];
+  const giveAllBack = () => callEach(giveBacks.splice(0));
   try {
-    const sources = await Promise.all(lods.map(levelZeroOf));
+    // Every load settles first, so that each one made is given back.
+    const settled = await Promise.allSettled(lods.map((lod) => levelZeroOf(lod, giveBacks)));
+    const sources = settled.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
     lods.forEach((lod, i) => {
       const drawn = levelZero(lod, at(sources, i));
       // Only the root has no parent here.
@@ -88,18 +100,46 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
       else copy = drawn;
       lod.removeFromParent();
     });
+  } catch (error) {
+    // Throws `error`, with whatever giving back throws.
+    callEach([
+      giveAllBack,
+      () => {
+        throw error;
+      },
+    ]);
   } finally {
     for (const lod of lods) lod.dispose();
   }
-  return { root: copy, dispose: () => disposeCopies(copy) };
+  return {
+    root: copy,
+    dispose: () => {
+      disposeCopies(copy);
+      giveAllBack();
+    },
+  };
 }
 
-/** `lod`'s level 0 object: its own once there is one, else what the level's load makes. */
-async function levelZeroOf(lod: Lod): Promise<Object3D> {
+/**
+ * `lod`'s level 0 object: its own while it is loaded, else what the level's load makes, with what gives it back noted in
+ * `giveBacks`.
+ */
+async function levelZeroOf(lod: Lod, giveBacks: (() => void)[]): Promise<Object3D> {
   const level = at(lod.levels, 0);
   if (level.object) return level.object;
-  if (!level.load) throw new Error(`@drawcall/lod: level 0 of the Lod "${lod.name}" has neither an object nor a load`);
-  return level.load();
+  const { load, unload, hold } = level;
+  if (!load) throw new Error(`@drawcall/lod: level 0 of the Lod "${lod.name}" has neither an object nor a load`);
+  // Held while the copy draws it: the last Lod letting go of the levels would free it.
+  const release = hold?.();
+  const object = await load().catch((error: unknown) => {
+    release?.();
+    throw error;
+  });
+  giveBacks.push(
+    () => unload?.(object),
+    () => release?.(),
+  );
+  return object;
 }
 
 /**

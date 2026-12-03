@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { FADE, drawLevels, levelsToDraw } from "../../src/levels/draw.js";
-import { LevelHeights, drawnBits, levelsToLoad } from "../../src/levels/load.js";
+import { LevelHeights, drawnBits, levelsInUse, levelsToLoad } from "../../src/levels/load.js";
 
 /** The source, two levels used up to 400 and 100 px, and an empty one under 10 px. */
 const levels = (forced: number | null = null, fades = true) =>
@@ -23,6 +23,16 @@ it("wants each height's level, inside its fade its finer neighbour, and with any
   expect(levelsToLoad([at(5)], heights())).toBe(0b1000);
   expect(levelsToLoad([at(5), at(50)], heights())).toBe(0b1100);
   expect(levelsToLoad([], heights())).toBe(0);
+});
+
+it("keeps in use the levels needed, the loaded stand-in of each missing one that draws something, and the coarsest", () => {
+  const drawn = levels();
+  // Level 1 missing: level 2 draws in its place; level 3 is empty, so the coarsest that draws is level 2.
+  expect(levelsInUse(0b0011, 0b0101, drawn)).toBe(0b0111);
+  expect(levelsInUse(0b0001, 0b0111, drawn)).toBe(0b0101);
+  expect(levelsInUse(0, 0b0111, drawn)).toBe(0b0100);
+  // Nothing coarser is loaded: a missing level waits, with nothing in its place.
+  expect(levelsInUse(0b0100, 0b0001, drawn)).toBe(0b0100);
 });
 
 it("wants every level a range of heights draws, and only the forced level with one", () => {

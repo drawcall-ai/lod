@@ -25,7 +25,7 @@ export class InstanceShape {
     this.rest.copy(placed);
     this.fadeRadius = placed.radius;
     for (const input of inputs) this.envelope.union(levelBox(input));
-    // Metadata includes unloaded levels, so later arrivals cannot pass the envelope.
+    // Metadata includes levels not loaded, so later arrivals cannot pass the envelope.
     if (this.envelope.isEmpty()) return;
     this.extent = this.envelope.getSize(new Vector3()).length();
     const { center } = this.rest;

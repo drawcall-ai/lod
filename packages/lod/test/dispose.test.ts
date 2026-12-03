@@ -88,7 +88,8 @@ it("leaves given objects to whoever made them, and holds each level once per Lod
 });
 
 it("frees the draw state of every mesh a Lod draws once, its level meshes' and its sentinel's, of the source and of each copy", () => {
-  const lod = new Lod([{ object: new Mesh(new BoxGeometry(), new MeshBasicMaterial()) }]);
+  const geometry = new BoxGeometry();
+  const lod = new Lod([{ object: new Mesh(geometry, new MeshBasicMaterial()) }]);
   const copy = lod.clone();
   const meshes = [lod, copy].flatMap((drawn) => drawn.children.filter(isMesh));
   // A level mesh and a sentinel each.
@@ -105,5 +106,10 @@ it("frees the draw state of every mesh a Lod draws once, its level meshes' and i
   lod.dispose();
   copy.dispose();
   lod.dispose();
+  // A level mesh's geometry draws the level's buffers, which another Lod may still draw: it goes once they do.
+  const overLevel = new Set<object>(meshes.map((mesh) => mesh.geometry).filter((drawn) => drawn.index === geometry.index));
+  expect(overLevel.size).toBe(2);
+  expect(targets.map((target) => freed.get(target))).toEqual(targets.map((target) => (overLevel.has(target) ? undefined : 1)));
+  geometry.dispose();
   expect(targets.map((target) => freed.get(target))).toEqual(targets.map(() => 1));
 });

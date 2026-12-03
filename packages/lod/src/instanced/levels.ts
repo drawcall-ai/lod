@@ -10,6 +10,7 @@ import { refreshWind } from "../wind/index.js";
 import type { InstanceLists } from "./lists.js";
 import { levelOrder } from "./opaque-sort.js";
 import { freeMesh, levelMeshes, partsOf, type LevelMeshes, type Part } from "./meshes.js";
+import type { IndirectDraw } from "./rows.js";
 import type { InstanceShape } from "./shape.js";
 
 /** What a Lod's level meshes draw with: its shape, lists and the instances they draw. */
@@ -26,13 +27,14 @@ export interface Drawing {
  */
 export class MeshesByLevel {
   private readonly tints: Color[];
-  private readonly byLevel: Mesh[][] = [];
+  /** Per level, its meshes and their indirect draws: none while it has no object. */
+  private readonly byLevel: LevelMeshes[] = [];
   private sourceParts: readonly Part[] = [];
 
   constructor(
     /** The Lod, which holds the meshes. */
     private readonly parent: Object3D,
-    /** Its levels: a level that joins gets its object. */
+    /** Its levels: a level that joins gets its object, and one removed loses it. */
     private readonly levels: readonly ThresholdedLevel[],
     private readonly drawing: Drawing,
     /** Around every instance, survivors grown: what every level mesh is culled and boxed by. */
@@ -45,10 +47,10 @@ export class MeshesByLevel {
       const parts = object ? partsOf(object, i) : [];
       if (i === 0) this.sourceParts = parts;
       const made = this.meshesOf(parts, i);
-      drawInto(drawing.lists, made);
-      this.byLevel.push(made.meshes);
+      this.byLevel.push(made);
       for (const mesh of made.meshes) parent.add(mesh);
     });
+    this.placeDraws();
   }
 
   /** The source level's parts, which a raycast hits. */
@@ -58,12 +60,12 @@ export class MeshesByLevel {
 
   /** The meshes drawing level `level`. */
   of(level: number): readonly Mesh[] {
-    return at(this.byLevel, level);
+    return at(this.byLevel, level).meshes;
   }
 
   /** Every level's meshes. */
   all(): Mesh[] {
-    return this.byLevel.flat();
+    return this.byLevel.flatMap((made) => made.meshes);
   }
 
   /** Tint each level as Lod.debug, `debug`, has it. */
@@ -71,10 +73,15 @@ export class MeshesByLevel {
     this.levels.forEach((_, i) => at(this.tints, i).copy(tintOf(i, debug)));
   }
 
+  /** The bits of the levels whose meshes cast shadows. */
+  casting(): number {
+    return this.byLevel.reduce((bits, made, level) => (made.meshes.some((mesh) => mesh.castShadow) ? bits | (1 << level) : bits), 0);
+  }
+
   /** Show the meshes of the levels of the bits `levels`, and hide the others. */
   show(levels: number): void {
-    this.byLevel.forEach((meshes, level) => {
-      for (const mesh of meshes) mesh.visible = has(levels, level);
+    this.byLevel.forEach((made, level) => {
+      for (const mesh of made.meshes) mesh.visible = has(levels, level);
     });
   }
 
@@ -113,10 +120,10 @@ export class MeshesByLevel {
       object: staged,
       join: () => {
         level.object = object;
-        drawInto(this.drawing.lists, made);
-        this.byLevel[index] = made.meshes;
+        this.byLevel[index] = made;
         if (index === 0) this.sourceParts = parts;
         for (const mesh of made.meshes) this.parent.add(mesh);
+        this.placeDraws();
       },
       discard: () => {
         for (const mesh of made.meshes) freeMesh(mesh);
@@ -125,17 +132,40 @@ export class MeshesByLevel {
     };
   }
 
+  /**
+   * Take level `index`'s meshes out of the Lod and free them with its object, the Lod's copy: it draws nothing until it
+   * joins again.
+   */
+  remove(index: number): void {
+    const level = at(this.levels, index);
+    if (!level.object) throw new Error(`Lod: level ${index} was removed without an object`);
+    for (const mesh of this.of(index)) {
+      mesh.removeFromParent();
+      freeMesh(mesh);
+    }
+    disposeCopies(level.object);
+    level.object = undefined;
+    this.byLevel[index] = this.meshesOf([], index);
+    if (index === 0) this.sourceParts = [];
+    this.placeDraws();
+  }
+
   /** Take every mesh out of the Lod and free it. */
   dispose(): void {
-    for (const mesh of this.byLevel.flat()) {
+    for (const mesh of this.all()) {
       mesh.removeFromParent();
       freeMesh(mesh);
     }
     this.byLevel.length = 0;
   }
-}
 
-/** Let `made` draw for the cameras of `lists`, its draws appended to theirs. */
-function drawInto(lists: InstanceLists, made: LevelMeshes): void {
-  if (made.draws.length > 0) made.drawFrom(lists.appendDraws(made.draws));
+  /** Let every level's meshes draw for the cameras of the lists, from their indirect draws, in level order. */
+  private placeDraws(): void {
+    const draws: IndirectDraw[] = [];
+    for (const made of this.byLevel) {
+      made.drawFrom(draws.length);
+      draws.push(...made.draws);
+    }
+    this.drawing.lists.setDraws(draws);
+  }
 }

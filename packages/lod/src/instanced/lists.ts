@@ -77,9 +77,9 @@ export class InstanceLists {
     return this.sorter.slotsOf(camera);
   }
 
-  /** Every camera draws `draws` too, after the draws it has; where they start. */
-  appendDraws(draws: readonly IndirectDraw[]): number {
-    return this.sorter.appendDraws(draws);
+  /** Every camera draws `draws`, in place of the draws it had. */
+  setDraws(draws: readonly IndirectDraw[]): void {
+    this.sorter.setDraws(draws);
   }
 
   /** Survivors' scaled matrices for `capacity` instances. */

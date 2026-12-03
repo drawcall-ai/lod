@@ -5,8 +5,8 @@ import { disposeRejected, disposeRecursive } from "../dispose.js";
  * What one ladder's loads share: the source loaded to measure or build the ladder with, handed to the first level
  * load (the source level draws it, a build uses it, a stored level disposes it; onLevel has not changed it), the bytes
  * of the levels read or built while describing the ladder, each handed to its first load, and every level object
- * loaded. Those are freed if describing the ladder fails, else when the last Lod holding the levels is disposed (see
- * `hold`), which spends them.
+ * loaded. Those are freed if describing the ladder fails, else as `CachedLodLoader.loadAsync` says: each level object
+ * as it is unloaded the last time (see `unload`), the rest as the last hold is released (see `hold`).
  */
 export class LodLoadContext {
   /** Level bytes read or built while describing the ladder, by index: undefined where a read missed. */
@@ -61,6 +61,12 @@ export class LodLoadContext {
       disposeRejected(object);
       throw error;
     }
+  }
+
+  /** Free `object`, a level object loaded, which everything that loaded it, a Lod or a bake, has given back. */
+  unload(object: Object3D): void {
+    if (!this.loaded.delete(object)) throw new Error("CachedLodLoader: unloaded a level object it does not hold");
+    disposeRecursive(object);
   }
 
   /** Describing the ladder failed: free what it loaded. */
