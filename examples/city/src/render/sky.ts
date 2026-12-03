@@ -1,9 +1,10 @@
 import * as THREE from "three/webgpu";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { cameraProjectionMatrix, equirectUV, modelViewMatrix, normalize, positionLocal, texture, vec4 } from "three/tsl";
 
 /** The HDRI split into image-based light without its sun, and the sun as a direction and irradiance. */
 interface Sky {
-  /** The HDRI as shot, for the background. */
+  /** The HDRI as shot, in half floats; only the GPU holds its texels once uploaded. */
   background: THREE.DataTexture;
   /** Prefiltered light: the sky with the sun cut out and a ground below the horizon. */
   environment: THREE.Texture;
@@ -27,7 +28,32 @@ export async function loadSky(manager: THREE.LoadingManager, renderer: THREE.Ren
   pmrem.dispose();
   sky.dispose();
   const turn = Math.atan2(direction.z, direction.x) - azimuth;
-  return { background, environment, turn, sun: direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), turn), irradiance, horizon };
+  return { background: halfFloat(background), environment, turn, sun: direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), turn), irradiance, horizon };
+}
+
+/**
+ * The sky's image as a dome around the eye, for a renderer with reversed depth (see Pipeline). three's
+ * `scene.background` shades every pixel before the scene draws over most of them, which on a headset costs milliseconds
+ * a frame; the dome draws after everything opaque, on the far plane (depth 0), so the depth test leaves it only the
+ * pixels nothing else covered.
+ */
+export function skyDome({ background, turn }: Sky): THREE.Mesh {
+  const material = new THREE.NodeMaterial();
+  material.name = "sky";
+  material.side = THREE.BackSide;
+  material.depthWrite = false;
+  material.fog = false;
+  material.colorNode = texture(background, equirectUV(normalize(positionLocal)));
+  // the dome's directions turned as the dome is, wherever the eye is
+  const clip = cameraProjectionMatrix.mul(vec4(modelViewMatrix.mul(vec4(positionLocal, 0)).xyz, 1));
+  material.vertexNode = vec4(clip.xy, 0, clip.w);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), material);
+  dome.name = "sky";
+  dome.rotation.y = turn;
+  dome.frustumCulled = false;
+  // the last opaque draw: render order sorts within a group order (see opaqueSort)
+  dome.renderOrder = Infinity;
+  return dome;
 }
 
 /**
@@ -81,6 +107,20 @@ function removeSun(hdr: THREE.DataTexture, limit = 20) {
   texture.flipY = hdr.flipY;
   texture.needsUpdate = true;
   return { sky: texture, direction, irradiance, horizon };
+}
+
+/**
+ * `hdr` in half floats, which every GPU filters (filtering floats is optional), its texels freed once uploaded; values
+ * past 65504, the sun's core, clamp.
+ */
+function halfFloat(hdr: THREE.DataTexture): THREE.DataTexture {
+  const { data, width, height } = hdr.image;
+  if (!(data instanceof Float32Array)) throw new Error("expected a float HDR");
+  hdr.image.data = Uint16Array.from(data, (value) => THREE.DataUtils.toHalfFloat(Math.min(value, 65504)));
+  hdr.type = THREE.HalfFloatType;
+  hdr.onUpdate = () => (hdr.image = { data: null, width, height });
+  hdr.needsUpdate = true;
+  return hdr;
 }
 
 /** three's equirect lookup is u = atan2(z, x) / 2π + 0.5, v = asin(y) / π + 0.5; image rows run top down. */
