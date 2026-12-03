@@ -36,7 +36,7 @@
     "xatlas": "node --experimental-strip-types --no-warnings scripts/xatlas.ts"
   },
   "dependencies": {
-    "@drawcall/webgpu": "^0.2.1",
+    "@drawcall/webgpu": "^0.3.0",
     "@jsquash/webp": "^1.5.0",
     "fflate": "^0.8.2",
     "gputex": "^0.16.0",

@@ -41,8 +41,8 @@ export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> 
  *
  * Loads asset URLs through manager handlers, else with a GLTFLoader of its own, which decodes meshopt only: register
  * a GLTFLoader configured with Draco or KTX2 decoders for models compressed with them, and a GLTSLoader for .glts
- * sources. Impostor and interior bakes draw with a renderer of the loader's own, made at its first bake and freed with
- * what the last of the ladders it describes loaded (see `loadAsync`), or by `dispose`.
+ * sources. Impostor and interior bakes draw with a renderer of the loader's own, made at its first bake and freed
+ * once what the last of the ladders it describes loaded is freed (see `loadAsync`).
  */
 export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private gltf: GLTFLoader | undefined;
@@ -80,7 +80,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    *
    * What the levels load is freed when the last Lod holding them is disposed (see `LodLevel.hold`), which spends them:
    * a Lod made from them later throws, so call loadAsync again. Levels no Lod ever holds are never freed: they are
-   * yours until a Lod holds them. Once every ladder it described is freed, so is its bake renderer.
+   * yours until a Lod holds them. Once every ladder it described is freed, the loader frees the renderer it baked with
+   * and stays usable: a later bake makes a new one.
    */
   override async loadAsync(request: LodRequest): Promise<LodLevel[]> {
     const ladder = normalize(request, this.path, (url) => this.publicPath(this.manager.resolveURL(url)));
@@ -94,7 +95,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       () => this.source(ladder),
       this.options.onLevel,
       () => {
-        if (--this.ladders === 0) void this.freeRenderer();
+        if (--this.ladders === 0) void this.dispose();
       },
     );
     this.manager.itemStart(url);
@@ -137,7 +138,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
           if (level.type === "empty") return { load: once(async () => context.arrive(new Group(), index)), maxPixels, box: new Box3(), hold };
           const load = once(async () => {
             const bytes = await this.levelBytes(ladder, index, context.take(), context.takeDescribed(index));
-            return context.arrive(await decodeLevel(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
+            return context.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
           });
           return { load, maxPixels, box: box.clone(), hold };
         }),
@@ -184,6 +185,11 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   /** The block format the GPU this loader's levels draw on samples. */
   protected adapterFormat(): Promise<BlockFormat> {
     return adapterFormat();
+  }
+
+  /** Decode a level's stored bytes into its object. */
+  protected decode(...args: Parameters<typeof decodeLevel>): Promise<Object3D> {
+    return decodeLevel(...args);
   }
 
   /**
@@ -295,15 +301,11 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
 
   /**
    * Free the renderer this loader made for its bakes, resolving once freed; a bake under way fails. Levels it loaded
-   * stay as they are, and a later bake makes a new renderer. In Node each `loadAsync` frees what it made to load and
-   * bake with, the scenes of its GLTSLoader included, before it resolves, so there this frees nothing.
+   * stay as they are, and a later bake makes a new renderer. Runs once what the last ladder it described loaded is
+   * freed. In Node each `loadAsync` frees what it made to load and bake with, the scenes of its GLTSLoader included,
+   * before it resolves, and frees what its levels load later once they are freed, so there this frees nothing.
    */
   async dispose(): Promise<void> {
-    await this.freeRenderer();
-  }
-
-  /** Free the bake renderer, once made. */
-  private async freeRenderer(): Promise<void> {
     const renderer = this.renderer;
     this.renderer = undefined;
     // A renderer that failed to initialise failed the bake that made it.
