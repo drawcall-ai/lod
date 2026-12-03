@@ -130,7 +130,7 @@ grass.boundingBox = bounds;
 
 Pass levels in finest-to-coarsest order. An empty object can be a deliberate culled level. A ladder needs measurable bounds.
 
-Describe a deferred representation with a load function, bounds and a transition height. The function returns the object already placed in the Lod's space; the bounds cover it in that same space, including its children. For a cached impostor, decode the atlas within the load function, which runs again after the level unloads, and return an `ImpostorMesh` with the intended draw settings: a Lod closes a decoded impostor's images once it encodes them, so make further copies as clones of that mesh, never a second `ImpostorMesh` of the same decoded impostor.
+Describe a deferred representation with a load function, bounds and a transition height. The function returns the object already placed in the Lod's space; the bounds cover it in that same space, including its children. For a cached impostor, decode the atlas within the load function and return an `ImpostorMesh` with the intended draw settings: a Lod closes a decoded impostor's images once it encodes them, so make further copies as clones of that mesh, never a second `ImpostorMesh` of the same decoded impostor.
 
 Here, `loadDetailedMesh` loads the detailed object, `sourceBox` describes its bounds in the Lod's space, and `coarseMesh` is already available.
 

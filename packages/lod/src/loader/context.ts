@@ -1,4 +1,5 @@
 import type { Object3D } from "three/webgpu";
+import { closeDecoded } from "../blocks/swap.js";
 import { disposeRejected, disposeRecursive } from "../dispose.js";
 
 /**
@@ -66,7 +67,7 @@ export class LodLoadContext {
   /** Free `object`, a level object loaded, which everything that loaded it, a Lod or a bake, has given back. */
   unload(object: Object3D): void {
     if (!this.loaded.delete(object)) throw new Error("CachedLodLoader: unloaded a level object it does not hold");
-    disposeRecursive(object);
+    release(object);
   }
 
   /** Describing the ladder failed: free what it loaded. */
@@ -87,7 +88,7 @@ export class LodLoadContext {
       held = false;
       if (--this.holders > 0) return;
       this.spent = true;
-      this.free(disposeRecursive);
+      this.free(release);
     };
   };
 
@@ -100,4 +101,10 @@ export class LodLoadContext {
     this.described.clear();
     this.onFree();
   }
+}
+
+/** Free a level object the loader made, the images of its decoded maps too: it alone holds them. */
+function release(object: Object3D): void {
+  closeDecoded(object);
+  disposeRecursive(object);
 }

@@ -341,6 +341,21 @@ describe("CachedLodLoader", () => {
     expect(() => unload(again)).toThrow("unloaded more often than it was loaded");
   });
 
+  it("closes the decoded images of an impostor level that unloads before a Lod encoded them", { timeout: GPU_TIMEOUT }, async () => {
+    const { manager } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()));
+    const loader = new CachedLodLoader(manager);
+    const request: LodRequest = { url: "/unencoded.glb", levels: [{ type: "impostor" }] };
+    await (await loader.loadAsync(request))[1]?.load?.();
+    const { load: loadLevel, unload } = (await loader.loadAsync(request))[1] ?? {};
+    if (!loadLevel || !unload) throw new Error("Expected a deferred level that unloads");
+    const mesh = await loadLevel();
+    if (!(mesh instanceof ImpostorMesh)) throw new Error("Expected impostor");
+    const images = mesh.impostor.layers.flat();
+    expect(images.every((image) => image instanceof ImageBitmap && image.width > 0)).toBe(true);
+    unload(mesh);
+    expect(images.every((image) => image instanceof ImageBitmap && image.width === 0)).toBe(true);
+  });
+
   it("reads the last level of a ladder that ends drawn alongside the ladder, handing it to the level's load", async () => {
     const { manager } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()));
     const loader = new CachedLodLoader(manager);

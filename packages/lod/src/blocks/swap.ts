@@ -49,6 +49,17 @@ export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<
   await Promise.all(replaced);
 }
 
+/**
+ * Close the images of the decoded maps the materials of `object` still bind, those no encode replaced (encoding closes
+ * its own): for an object whose maps nothing else holds and none is encoding, such as a loader's level as it unloads.
+ */
+export function closeDecoded(object: Object3D): void {
+  for (const { texture } of textureSlots(object)) {
+    const mips: unknown[] = swaps.has(texture) ? texture.mipmaps : [];
+    for (const mip of mips) if (mip instanceof ImageBitmap) mip.close();
+  }
+}
+
 async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
   const mips: unknown[] = map.mipmaps;
   const images = mips.map((image) => (image instanceof ImageBitmap && image.width > 0 ? image : fail(map)));
