@@ -41,7 +41,8 @@ export type BakeMeshOptions = {
   renderer: Renderer;
   /**
    * Rooms to show through the source's glass (interior mapping): each direct child is one
-   * room, which fills its bounding box; lights are refused (lamps: emissive materials).
+   * room, which fills its bounding box; lights are refused (lamps: emissive materials, or
+   * light baked into the rooms' materials, such as a light map).
    * It sits in the source's space as a child of the source would, or where it is if it is
    * inside the source; either way it is hidden from the exterior's bake. Glass is a
    * surface that lets what is behind it show: transparent with opacity below 1, or

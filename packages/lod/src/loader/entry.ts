@@ -9,7 +9,7 @@ import { derived, inferredImpostor, type Ladder } from "./request.js";
  * What builds and lays out a stored level, and so what identifies it beside its request: bump it with any change to
  * the bytes a level or shape entry holds.
  */
-const version = "lod-level@31";
+const version = "lod-level@32";
 
 /**
  * The entry of derived level `of` of `ladder` with its maps in `format`, or of its shape, keyed by the request alone. An
