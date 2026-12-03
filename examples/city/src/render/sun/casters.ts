@@ -13,7 +13,7 @@ import { ImpostorMesh, Lod } from "@drawcall/lod";
  */
 export class Casters {
   /** Meshes that cast, with their size in metres. */
-  private readonly meshes: { mesh: THREE.Mesh; size: number }[] = [];
+  private meshes: { mesh: THREE.Mesh; size: number }[] = [];
 
   private readonly seen = new WeakSet<THREE.Mesh>();
 
@@ -22,8 +22,12 @@ export class Casters {
     this.add(root);
   }
 
-  /** Register only new draws beneath `root`, such as a Lod whose level arrived. */
+  /**
+   * Register only new draws beneath `root`, such as a Lod whose level arrived, and forget those taken out of the scene,
+   * such as an unloaded level's.
+   */
   add(root: THREE.Object3D): void {
+    this.meshes = this.meshes.filter(({ mesh }) => mesh.parent !== null);
     root.updateMatrixWorld(true);
     root.traverse((node) => {
       if (!(node instanceof THREE.Mesh) || this.seen.has(node)) return;

@@ -259,7 +259,7 @@ describe("CachedLodLoader", () => {
     expect(disposed).toHaveBeenCalledOnce();
   });
 
-  it("loads the source level once however often its load is called", async () => {
+  it("loads the source level once however often its load is called while it stays loaded", async () => {
     const { manager, load } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()));
     const loader = new CachedLodLoader(manager);
     const request: LodRequest = { url: "/direct.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] };
@@ -270,6 +270,32 @@ describe("CachedLodLoader", () => {
     const object = await source.load();
     expect(await source.load()).toBe(object);
     expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("frees a level once every load of it is unloaded, and loads it again from its stored bytes", async () => {
+    const { manager, load } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()));
+    const loader = new CachedLodLoader(manager);
+    const request: LodRequest = { url: "/reload.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] };
+    await (await loader.loadAsync(request))[1]?.load?.();
+    load.mockClear();
+    const { load: loadLevel, unload } = (await loader.loadAsync(request))[1] ?? {};
+    if (!loadLevel || !unload) throw new Error("Expected a deferred level that unloads");
+    const [first, second] = await Promise.all([loadLevel(), loadLevel()]);
+    expect(second).toBe(first);
+    const mesh = first.getObjectsByProperty("isMesh", true)[0];
+    if (!(mesh instanceof Mesh)) throw new Error("Expected a simplified mesh");
+    const freed = vi.fn();
+    mesh.geometry.addEventListener("dispose", () => freed("geometry"));
+    mesh.material.addEventListener("dispose", () => freed("material"));
+    unload(first);
+    expect(freed).not.toHaveBeenCalled();
+    unload(second);
+    expect(freed.mock.calls).toEqual([["geometry"], ["material"]]);
+    const again = await loadLevel();
+    expect(again).not.toBe(first);
+    expect(load).not.toHaveBeenCalled();
+    unload(again);
+    expect(() => unload(again)).toThrow("unloaded more often than it was loaded");
   });
 
   it("reads the last level of a ladder that ends drawn alongside the ladder, handing it to the level's load", async () => {

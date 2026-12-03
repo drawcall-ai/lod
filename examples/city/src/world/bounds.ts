@@ -1,6 +1,6 @@
 import { Box3, type Object3D } from "three/webgpu";
 
-/** A level as a Lod's `levels` hold it: its object once there is one, else its box. */
+/** A level as a Lod's `levels` hold it: its object while it is loaded, else its box. */
 type Level = { object?: Object3D; box?: Box3 };
 
 /** The box of the source level of `levels` (the first), its own transform applied. */

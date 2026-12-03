@@ -27,8 +27,8 @@ interface App {
 /** The tour scripts can settle and measure a camera pose without changing the live loop. */
 export function diagnostics(app: App) {
   const { pipeline, camera, wind, tour, sun, lods, nearTiles, kinds, playback, frame, resume } = app;
-  let arrivals = 0;
-  for (const lod of lods) lod.addEventListener("levelschange", () => arrivals++);
+  let changes = 0;
+  for (const lod of lods) lod.addEventListener("levelschange", () => changes++);
 
   async function draw(count: number, before?: (index: number) => void) {
     stopLoop();
@@ -60,14 +60,14 @@ export function diagnostics(app: App) {
 
   async function settle(): Promise<void> {
     const until = performance.now() + 60000;
-    let changed = arrivals;
+    let changed = changes;
     let quiet = performance.now();
     for (;;) {
       await draw(1);
       const failed = lods.find((lod) => lod.error !== undefined);
       if (failed) throw failed.error;
-      if (arrivals !== changed || loading()) {
-        changed = arrivals;
+      if (changes !== changed || loading()) {
+        changed = changes;
         quiet = performance.now();
       }
       if (performance.now() - quiet > 300) return;

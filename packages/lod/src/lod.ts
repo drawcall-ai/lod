@@ -69,8 +69,9 @@ export interface LodOptions {
  * draws the casters in its frustum, each at the level its texels resolve, as an orthographic camera would (an instance
  * smaller than a texel casts nothing). Thresholds, fades and loading follow `LodLevel`; `cullDistance` thins the
  * instances out with distance. Nothing draws until the coarsest level that draws something has loaded, which loads
- * first; a deferred level loads when a camera first needs it, and meanwhile the nearest loaded coarser level draws in
- * its place. Arriving levels' texture uploads are paced to about one uncompressed 2048² RGBA texture's bytes per frame.
+ * first; a deferred level loads when a camera needs it, and meanwhile the nearest loaded coarser level draws in its
+ * place; one with an `unload` unloads once unused for `unloadAfter` ms. Arriving levels' texture uploads are paced to
+ * about one uncompressed 2048² RGBA texture's bytes per frame.
  *
  * It draws with WebGPU only (three's WebGPURenderer on its WebGPU backend, with `indirect-first-instance`), with the
  * first renderer that draws it: it learns of it in that renderer's first frame, which draws nothing of it, and another
@@ -98,7 +99,7 @@ export class Lod extends Object3D<LodEventMap> {
   autoUpdate = true;
   /** Draw only this level, without fades, once the coarsest level that draws something has loaded. */
   forceLevel: number | null = null;
-  /** The levels, each `object` the template its level meshes are made from, once there is one (never in the scene). */
+  /** The levels, each `object` the template its level meshes are made from while it is loaded (never in the scene). */
   readonly levels: ThresholdedLevel[] = [];
   /** Thins the instances out with distance from a camera, in every camera; null draws them at any distance. */
   cullDistance: CullDistance | null = null;
@@ -160,6 +161,21 @@ export class Lod extends Object3D<LodEventMap> {
 
   get error(): Error | undefined {
     return this.built.loads.error;
+  }
+
+  /**
+   * How long, in ms, a deferred level whose `unload` takes it back stays loaded once no camera nor shadow map draws it
+   * and no camera needs it, before the Lod unloads it, to load it again once a camera needs it: 5000 by default,
+   * Infinity keeps every level loaded. The coarsest level that draws something never unloads, nor does a level without
+   * an `unload`, until the Lod is disposed. Keep it longer than the longest gap between renders of any camera drawing
+   * the Lod: a level only a rarely rendered camera draws otherwise unloads between its renders and loads again.
+   */
+  get unloadAfter(): number {
+    return this.built.loads.usage.unloadAfter;
+  }
+  set unloadAfter(ms: number) {
+    if (!(ms >= 0)) throw new RangeError(`Lod: unloadAfter must be a nonnegative number of ms, not ${ms}`);
+    this.built.loads.usage.unloadAfter = ms;
   }
 
   /** Where the item of levels a camera misses goes (see `LodOptions.manager`). */
@@ -224,6 +240,7 @@ export class Lod extends Object3D<LodEventMap> {
       encoded.get(null, true),
       (level, loaded) => meshes.prepare(level, loaded),
       (level) => meshes.of(level),
+      (level) => meshes.remove(level),
     );
     return { ...drawing, meshes, loads, encoded };
   }
@@ -348,6 +365,8 @@ export class Lod extends Object3D<LodEventMap> {
     const { loaded, before, progress } = loads;
     // Three projects this Lod's children for the camera after this update.
     const { shown, only } = shownBy(view.seen, levels, encoded, { loaded, before, progress });
+    // A shadow map uses the levels it casts with; what a camera uses, its manager counts as it requests them.
+    if (shadow) loads.usage.use(shown & meshes.casting());
     lists.sort(
       camera,
       {
@@ -395,9 +414,9 @@ export class Lod extends Object3D<LodEventMap> {
   }
 
   /**
-   * Hits the first `count` instances on the source level, with `instanceId` set as on an InstancedMesh's hits; `object`
-   * is this Lod. Instances of a storage instanceMatrix, which the CPU cannot read, are not hit. Its level meshes, on its
-   * layers, are never hit themselves.
+   * Hits the first `count` instances on the source level while it is loaded, with `instanceId` set as on an
+   * InstancedMesh's hits; `object` is this Lod. Instances of a storage instanceMatrix, which the CPU cannot read, are
+   * not hit. Its level meshes, on its layers, are never hit themselves.
    */
   override raycast(raycaster: Raycaster, intersects: Intersection[]): void {
     if (!isStorageInstanced(this.instanceMatrix))
@@ -428,6 +447,7 @@ export class Lod extends Object3D<LodEventMap> {
     this.built.loads.dispose(() => {});
     this.built = this.init(inputs);
     this.built.loads.item.given = source.built.loads.item.given;
+    this.built.loads.usage.unloadAfter = source.unloadAfter;
     copyWind(source, this);
     this.refresh();
     return this;
@@ -440,9 +460,9 @@ export class Lod extends Object3D<LodEventMap> {
   }
 
   /**
-   * Release its buffers and what it made of its levels, once nothing it prepares or compiles still uses them. Objects
-   * you give or load, its attributes among them, are yours to dispose; CachedLodLoader's are freed when the last Lod
-   * holding them is disposed (see `LodLevel.hold`).
+   * Release its buffers and what it made of its levels, once nothing it prepares or compiles still uses them, and hand
+   * each object a load made back to its level's `unload`. Objects you give, its attributes among them, and those a load
+   * without an `unload` makes are yours to dispose; CachedLodLoader frees its own (see `CachedLodLoader.loadAsync`).
    */
   override dispose(): void {
     if (this.disposed) return;

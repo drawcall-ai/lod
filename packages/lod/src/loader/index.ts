@@ -16,7 +16,8 @@ import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape,
 import { derived, inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { appBase, assetPath, publicPath, sourceRelativeURL } from "./url.js";
 
-// The loader: it describes a ladder of levels from a source, builds each level when first loaded and stores it.
+// The loader: it describes a ladder of levels from a source, builds each level when loaded and the cache lacks it,
+// and stores it.
 
 export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> {
   /**
@@ -53,7 +54,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private renderer: Promise<WebGPURenderer> | undefined;
   /** How many ladders it described whose loads are not yet freed. */
   private ladders = 0;
-  /** Whether `loadAsync` builds every level with the ladder rather than when a camera first needs it. */
+  /** Whether `loadAsync` builds every level with the ladder rather than when a camera needs it and the cache lacks it. */
   protected readonly buildsAll: boolean = false;
 
   constructor(
@@ -75,13 +76,15 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   /**
    * Describes the ladder from its source, which the first level loaded then takes. Empty levels load with it, as does
    * the source when it is the only drawable; other levels load when a camera needs them, including a coarse stand-in
-   * while its first detail arrives, and each derived level is built when first loaded; in Node every level is built
-   * with the ladder.
+   * while its first detail arrives, and each derived level is built when loaded and the cache lacks it; in Node every
+   * level is built with the ladder.
    *
-   * What the levels load is freed when the last Lod holding them is disposed (see `LodLevel.hold`), which spends them:
-   * a Lod made from them later throws, so call loadAsync again. Levels no Lod ever holds are never freed: they are
-   * yours until a Lod holds them. Once every ladder it described is freed, the loader frees the renderer it baked with
-   * and stays usable: a later bake makes a new one.
+   * A level's object is freed once everything that loaded it, a Lod or a bake, has given it back (see
+   * `LodLevel.unload`), and loads again when one next needs it: a derived level from its stored bytes, else built again,
+   * the source from its asset. What the levels hold then is freed when the last hold on them is released (see
+   * `LodLevel.hold`), which spends them: a Lod made from them later throws, so call loadAsync again. Levels nothing ever
+   * holds are never freed: they are yours until a Lod holds them. Once every ladder it described is freed, the loader
+   * frees the renderer it baked with and stays usable: a later bake makes a new one.
    */
   override async loadAsync(request: LodRequest): Promise<LodLevel[]> {
     const ladder = normalize(request, this.path, (url) => this.publicPath(this.manager.resolveURL(url)));
@@ -127,20 +130,20 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       });
       const thresholds = resolveThresholds([{}, ...defaults], "CachedLodLoader");
       const { hold } = context;
-      // Every load runs once however often it is asked for: every Lod made from the levels shares one object. The
-      // source's starts synchronously, so it takes the spare before a coarser level demanded in the same tick.
-      const loadSource = once(async () => context.arrive(context.take() ?? (await this.source(ladder)), 0));
+      const unload = (object: Object3D) => context.unload(object);
+      // Every Lod made from the levels shares each level's object while it is loaded. The source's load starts
+      // synchronously, so it takes the spare before a coarser level demanded in the same tick.
       const deferred: DeferredLevel[] = [
-        { load: loadSource, maxPixels: Infinity, box, hold },
+        { ...shared(async () => context.arrive(context.take() ?? (await this.source(ladder)), 0), unload), maxPixels: Infinity, box, hold },
         ...requests.map((level, position): DeferredLevel => {
           const index = position + 1;
           const maxPixels = at(thresholds, index);
-          if (level.type === "empty") return { load: once(async () => context.arrive(new Group(), index)), maxPixels, box: new Box3(), hold };
-          const load = once(async () => {
+          if (level.type === "empty") return { ...shared(async () => context.arrive(new Group(), index), unload), maxPixels, box: new Box3(), hold };
+          const loads = shared(async () => {
             const bytes = await this.levelBytes(ladder, index, context.take(), context.takeDescribed(index));
             return context.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
-          });
-          return { load, maxPixels, box: box.clone(), hold };
+          }, unload);
+          return { ...loads, maxPixels, box: box.clone(), hold };
         }),
       ];
       const levels = await preload(deferred, !this.buildsAll);
@@ -338,14 +341,34 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   }
 }
 
-/** `load`, run once however often it is called: every call shares its promise. */
-function once<T>(load: () => Promise<T>): () => Promise<T> {
-  let started: Promise<T> | undefined;
-  return () => (started ??= load());
+/** A level's object, shared by everyone who loads it until the last of them unloads it. */
+interface SharedLevel {
+  /** The object `make` made, made anew if every load before was unloaded. */
+  load(): Promise<Object3D>;
+  /** Give back what a `load` made: once every load has, it is freed. */
+  unload(object: Object3D): void;
+}
+
+/** A level whose object `make` makes, once for every load until all are unloaded, and `free` frees then. */
+function shared(make: () => Promise<Object3D>, free: (object: Object3D) => void): SharedLevel {
+  let made: Promise<Object3D> | undefined;
+  let loads = 0;
+  return {
+    load: () => {
+      loads++;
+      return (made ??= make());
+    },
+    unload: (object) => {
+      if (loads === 0) throw new Error("CachedLodLoader: a level was unloaded more often than it was loaded");
+      if (--loads > 0) return;
+      made = undefined;
+      free(object);
+    },
+  };
 }
 
 /** A level that loads on demand, as every level of a ladder starts. */
-type DeferredLevel = LodLevel & { load: () => Promise<Object3D>; box: Box3; maxPixels: number };
+type DeferredLevel = LodLevel & SharedLevel & { box: Box3; maxPixels: number };
 
 /**
  * Loads what every camera draws before it picks a level: the empty levels, and, given `preloadSource`, the source if it

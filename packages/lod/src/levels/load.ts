@@ -1,6 +1,6 @@
 import type { d } from "typegpu";
 import { at } from "../at.js";
-import { ANY_HEIGHT, FADE, levelsToDraw, type Draw, type DrawLevels } from "./draw.js";
+import { ANY_HEIGHT, FADE, has, levelsToDraw, loadedOrCoarser, type Draw, type DrawLevels } from "./draw.js";
 
 // Which levels a camera needs loaded, and which it can draw.
 
@@ -20,6 +20,21 @@ export function levelsToLoad(ranges: Iterable<readonly [shortest: number, talles
     if ((wanted & ~empty) === (all & ~empty)) break;
   }
   return wanted & ~empty ? wanted | (1 << coarsest) : wanted;
+}
+
+/**
+ * The bits of the levels in use by cameras that need those of `needed` while those of `loaded` are loaded: the levels
+ * they need, the stand-in of each missing one (see `loadedOrCoarser`), and the coarsest level that draws something,
+ * which every draw waits for.
+ */
+export function levelsInUse(needed: number, loaded: number, levels: d.Infer<typeof DrawLevels>): number {
+  let used = needed | (1 << levels.coarsest);
+  for (let level = 0; level < levels.count; level++) {
+    if (!has(needed, level) || has(loaded, level)) continue;
+    const standIn = loadedOrCoarser(level, levels, loaded);
+    if (standIn >= 0) used |= 1 << standIn;
+  }
+  return used;
 }
 
 /**

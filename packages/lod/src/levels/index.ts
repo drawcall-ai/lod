@@ -10,21 +10,29 @@ import { LevelHeights } from "./load.js";
 // The levels of a Lod: what one is, the checks a list of them passes, and their default thresholds.
 
 /**
- * One level of a Lod: an object given, or one `load` makes when a camera first needs it, which `box` bounds meanwhile.
- * `lod.levels` holds the same shape, with `object` the Lod's own copy, once there is one: the template its level meshes
- * are made from, never in the scene.
+ * One level of a Lod: an object given, or one `load` makes when a camera needs it, which `box` bounds meanwhile.
+ * `lod.levels` holds the same shape, with `object` the Lod's own copy while the level is loaded: the template its level
+ * meshes are made from, never in the scene.
  *
- * Objects you give or load are yours to dispose, as a three Mesh never disposes its geometry or material; a Lod frees
- * only what it made of them. CachedLodLoader's are freed when the last Lod holding them is disposed (see `hold`).
+ * Objects you give, and those a load without an `unload` makes, are yours to dispose, as a three Mesh never disposes
+ * its geometry or material; a Lod frees only what it made of them, and hands each object a load made back to `unload`
+ * once it no longer draws it. CachedLodLoader frees its own (see `CachedLodLoader.loadAsync`).
  */
 export interface LodLevel {
   /** The level's object: yours to dispose. */
   object?: Object3D;
   /**
-   * Makes the level's object, yours to dispose. A load shared across several Lods runs once per Lod; memoize it to
-   * share one object.
+   * Makes the level's object, yours to dispose. A Lod runs it once while the level stays loaded, and again after
+   * `unload` took the object back. A load shared across several Lods runs in each: to share one object, memoize it, or,
+   * with an `unload`, count its loads and unloads and make it anew once all were unloaded.
    */
   load?: () => Promise<Object3D>;
+  /**
+   * Takes back an object `load` made from whoever ran the load: a Lod once it no longer draws it, as it unloads the
+   * level (see `Lod.unloadAfter`) or is disposed, or a bake once its copy is disposed. The GPU buffers a Lod drew the
+   * object's geometries with go only once those geometries are disposed.
+   */
+  unload?: (object: Object3D) => void;
   /** A deferred level's bounds in the Lod's space; empty for a level that draws nothing. */
   box?: Box3;
   /**
@@ -36,9 +44,8 @@ export interface LodLevel {
   maxPixels?: number;
   /**
    * Holds what the level's object comes from while a Lod draws it: every Lod made from the level, a copy or clone
-   * included, calls each distinct `hold` once as it is made, and the release it answers once it is disposed. CachedLodLoader's
-   * levels free what they loaded when the last release is called, which spends them: a Lod made from them later throws.
-   * CachedLodLoader's levels no Lod ever holds are never freed: they are yours until a Lod holds them.
+   * included, calls each distinct `hold` once as it is made, and the release it answers once it is disposed; so does
+   * `bakeCopy` for the level it loads, until the copy is disposed.
    */
   hold?: () => () => void;
 }
