@@ -1,4 +1,4 @@
-import { Box3, Vector3, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Scene } from "three/webgpu";
+import { ArrayCamera, Box3, Vector3, Vector4, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Scene } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Lod } from "../../src/lod.js";
 import { GPU_TIMEOUT, render, renderer } from "../renderer.js";
@@ -41,6 +41,29 @@ describe("a Lod's cameras", { timeout: GPU_TIMEOUT }, () => {
       expect(compute).toHaveBeenCalledTimes(2);
       expect(await distances(lod, ahead)).toEqual([[], [Math.round(distanceAt(100))], []]);
       expect(await distances(lod, behind)).toEqual([[], [-Math.round(distanceAt(20))], []]);
+    } finally {
+      lod.dispose();
+    }
+  });
+
+  it("draws for a stereo camera what either eye sees, though its own frustum is its first eye's, as three gives an XR camera", async () => {
+    // Eyes 2 apart looking down -z; the instance is right of the left eye's frustum, inside the right eye's.
+    const lod = lodOf([{ object: box("source") }], [new Matrix4().makeTranslation(6.5, 0, -10)]);
+    const eyes = [-1, 1].map((x, i) => {
+      const eye = new PerspectiveCamera(60, 1, 0.1, 1e5);
+      eye.position.x = x;
+      eye.viewport = new Vector4(i * SIZE, 0, SIZE, SIZE);
+      eye.updateMatrixWorld();
+      return eye;
+    });
+    const [left] = eyes;
+    const stereo = new ArrayCamera(eyes);
+    stereo.position.copy(must(left).position);
+    stereo.projectionMatrix.copy(must(left).projectionMatrix);
+    stereo.projectionMatrixInverse.copy(must(left).projectionMatrixInverse);
+    try {
+      await renderSorted(lod, stereo);
+      expect(await distances(lod, stereo)).toEqual([[10]]);
     } finally {
       lod.dispose();
     }
