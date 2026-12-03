@@ -7,6 +7,7 @@ import { disposeRecursive } from "../dispose.js";
 import { decodeImpostorAsync } from "../impostor/codec.js";
 import { framePixels, texelPixels } from "../impostor/impostor.js";
 import { BLOCK_FORMATS, adapterFormat, type BlockFormat } from "../blocks/index.js";
+import { encodeSourceLater } from "../blocks/swap.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isObject3D, rejectSkinned } from "../three.js";
@@ -132,9 +133,16 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       const { hold } = context;
       const unload = (object: Object3D) => context.unload(object);
       // Every Lod made from the levels shares each level's object while it is loaded. The source's load starts
-      // synchronously, so it takes the spare before a coarser level demanded in the same tick.
+      // synchronously, so it takes the spare before a coarser level demanded in the same tick. Its maps draw as blocks,
+      // as stored levels' do; they are marked before onLevel runs, which may add maps the app owns.
+      const loadSource = async () => {
+        const source = context.take() ?? (await this.source(ladder));
+        // A source refused here holds what an earlier load drew: it is not freed, which would free that too.
+        encodeSourceLater(source);
+        return context.arrive(source, 0);
+      };
       const deferred: DeferredLevel[] = [
-        { ...shared(async () => context.arrive(context.take() ?? (await this.source(ladder)), 0), unload), maxPixels: Infinity, box, hold },
+        { ...shared(loadSource, unload), maxPixels: Infinity, box, hold },
         ...requests.map((level, position): DeferredLevel => {
           const index = position + 1;
           const maxPixels = at(thresholds, index);

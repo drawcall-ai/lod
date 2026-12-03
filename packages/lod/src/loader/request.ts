@@ -46,7 +46,10 @@ export function inferredImpostor(level: LodLevelRequest): level is Extract<LodLe
   return level.type === "impostor" && level.maxPixels === undefined;
 }
 
-/** Make a fresh source, low shell or interior, including resources the loader can dispose, each time the ladder needs one. */
+/**
+ * Make a fresh source, low shell or interior each time the ladder needs one, with its own materials, maps and images:
+ * the loader disposes them, and closes the images of a source's maps it draws as GPU blocks.
+ */
 export type LodSource = (context: { loader: CachedLodLoader; manager: LoadingManager }) => Object3D | Promise<Object3D>;
 
 /**

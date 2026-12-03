@@ -22,10 +22,20 @@ export async function encodeBlocks(renderer: Renderer, format: BlockFormat, leve
   return encoded.map(({ data }) => data);
 }
 
-/** Every mip level of `chain`, an RGBA8 texture on `device`, as blocks of `format`, in one compute pass. */
-export async function encodeTexture(device: GPUDevice, format: BlockFormat, chain: GPUTexture): Promise<Uint8Array[]> {
+/**
+ * Every mip level of the RGBA8 texture `chain` makes on `device`, as blocks of `format`, in one compute pass. The texture
+ * is made in the encoder's turn and destroyed after it: one map's chain at a time takes GPU memory.
+ */
+export async function encodeTexture(device: GPUDevice, format: BlockFormat, chain: () => GPUTexture): Promise<Uint8Array[]> {
   const encoder = await encoderOf(device, format);
-  const { levels } = await inOrder(encoder, () => encoder.encodeMipChainFromTexture(chain));
+  const { levels } = await inOrder(encoder, async () => {
+    const texture = chain();
+    try {
+      return await encoder.encodeMipChainFromTexture(texture);
+    } finally {
+      texture.destroy();
+    }
+  });
   return levels.map(({ data }) => data);
 }
 
