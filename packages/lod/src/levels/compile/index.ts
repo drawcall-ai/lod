@@ -4,7 +4,7 @@ import { isMesh, isTexture } from "../../three.js";
 import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
 import { frame } from "./frame.js";
-import { compileMesh, sharePipelines, type CompileTarget, type Group } from "./pipelines.js";
+import { compileMesh, sharePipelines, type CompileTarget, type GeometryGroup } from "./pipelines.js";
 
 /** What a compile is for besides its context: shadow maps, and which targets were disposed. */
 export interface CompileFor {
@@ -99,7 +99,7 @@ export class Compiler {
   }
 
   /** Compile the draw of `mesh`'s groups `part` for `target`. */
-  private compileDraw(mesh: Mesh, target: CompileTarget, part: Group[], isDisposed: CompileFor["isDisposed"]): Promise<void> {
+  private compileDraw(mesh: Mesh, target: CompileTarget, part: GeometryGroup[], isDisposed: CompileFor["isDisposed"]): Promise<void> {
     const { builds } = this;
     const material = Array.isArray(mesh.material) ? mesh.material[part[0]?.materialIndex ?? 0] : mesh.material;
     const key = [
