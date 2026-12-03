@@ -216,39 +216,67 @@ it(
   },
 );
 
-it.each(["before its compile starts", "while its compile uploads textures"])(
-  "compiles nothing for a render target disposed Lod",
+it.each([
+  { when: "before its compile starts", compiled: ["canvas"] },
+  { when: "while its compile uploads textures", compiled: [] },
+  { when: "while its draws compile", compiled: ["target"] },
+])(
+  "keeps a Lod loading when the render target it compiles for is disposed $when",
   { timeout: GPU_TIMEOUT },
-  async (when) => {
+  async ({ when, compiled }) => {
     const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     map.needsUpdate = true;
-    const lod = new Lod([{ object: new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicNodeMaterial({ map })) }]);
+    const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+    const load = async () => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicNodeMaterial({ map }));
+    const lod = new Lod([{ load, maxPixels: Infinity, box: bounds }]);
     lod.position.z = -5;
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     const scene = new Scene().add(lod);
     const target = new RenderTarget(32, 32, { samples: 4 });
-    const targets: unknown[] = [];
+    let disposed = false;
+    const dispose = () => {
+      target.dispose();
+      disposed = true;
+    };
+    const targets: string[] = [];
     const compile = renderer.compileAsync.bind(renderer);
-    vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
-      targets.push(renderer.getRenderTarget());
-      await compile(...args);
+    vi.spyOn(renderer, "compileAsync").mockImplementation((...args) => {
+      const into = renderer.getRenderTarget();
+      targets.push(into === target ? "target" : into === null ? "canvas" : "other");
+      const started = compile(...args);
+      // Once the draw's compile started for the target, before three creates its pipeline.
+      if (when === "while its draws compile" && into === target) dispose();
+      return started;
     });
     const initTexture = renderer.initTexture.bind(renderer);
     // After the compile checked its context, before it compiles the draws.
     vi.spyOn(renderer, "initTexture").mockImplementation((texture) => {
       initTexture(texture);
-      if (texture === map && when !== "before its compile starts") target.dispose();
+      if (texture === map && when === "while its compile uploads textures") dispose();
     });
+    const draw = (into: RenderTarget | null) => {
+      renderer.setRenderTarget(into);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+    };
     try {
-      // The first render learns the renderer; the second meets the target as a new context, which compiles the levels.
-      for (let i = 0; i < 2; i++) {
-        renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
-        renderer.setRenderTarget(null);
+      // The first render learns the renderer; the next ask for the level, which compiles for the target once loaded.
+      draw(target);
+      if (when === "before its compile starts") {
+        draw(target);
+        dispose();
       }
-      if (when === "before its compile starts") target.dispose();
-      for (let frame = 0; frame < 3; frame++) await new Promise((resolve) => requestAnimationFrame(resolve));
-      expect(targets).not.toContain(target);
+      await eventually(() => {
+        if (!disposed) draw(target);
+        expect(disposed).toBe(true);
+      });
+      // The camera goes on drawing the Lod into the canvas, its level arriving there.
+      await eventually(() => {
+        draw(null);
+        expect(lod.pending).toBe(false);
+      });
+      expect(lod.error).toBeUndefined();
+      expect(targets).toEqual(compiled);
     } finally {
       vi.restoreAllMocks();
       lod.dispose();

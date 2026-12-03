@@ -117,12 +117,17 @@ export class Compiler {
         const drawn = target.context.target;
         if (drawn && isDisposed(drawn)) return;
         const groups = mesh.geometry.groups;
+        let compiled: Promise<void>;
         try {
           mesh.geometry.groups = part;
-          return compileMesh(this.renderer, mesh, target);
+          compiled = compileMesh(this.renderer, mesh, target);
         } finally {
           mesh.geometry.groups = groups;
         }
+        // Disposed while it compiles, the target has no depth format left for the pipeline: no draw needs it.
+        return compiled.catch((error: unknown) => {
+          if (!drawn || !isDisposed(drawn)) throw error;
+        });
       });
     };
     const alike = builds.get(key);
