@@ -46,7 +46,7 @@ export async function withDecodedWebPs<T>(
   fail: (why: string, cause: unknown) => never,
 ): Promise<T> {
   if (typeof createImageBitmap === "undefined")
-    throw new Error("@drawcall/lod: decoding stored maps needs createImageBitmap, a browser's or @drawcall/webgpu's while one of its canvases is open");
+    throw new Error("@drawcall/lod: decoding stored maps needs createImageBitmap, a browser's or @drawcall/webgpu's");
   const settled = await Promise.all(chains.map((chain) => Promise.allSettled(chain.map(decodeWebP))));
   try {
     return use(settled.map((chain) => chain.map((result) => (result.status === "fulfilled" ? result.value : fail("an image does not decode", result.reason)))));

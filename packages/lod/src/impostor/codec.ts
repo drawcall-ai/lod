@@ -8,6 +8,7 @@ export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Arra
   const { layers, ...meta } = impostor;
   if (!layers.every(isTexels)) throw new Error("encodeImpostorAsync: encode a baked impostor; this one holds decoded images");
   const images: Uint8Array[] = [];
+  // One at a time: libwebp's WebAssembly encodes synchronously, on one thread.
   for (const layer of layers)
     for (const [m, data] of layer.entries()) {
       const side = impostor.size >> m;
@@ -17,10 +18,10 @@ export async function encodeImpostorAsync(impostor: Impostor): Promise<Uint8Arra
 }
 
 /**
- * Parses a file written by `encodeImpostorAsync`; needs `createImageBitmap`, a browser's or @drawcall/webgpu's while one
- * of its canvases is open. Its layers hold their decoded images. A Lod that loads its mesh as a level's `load` replaces
- * its atlases with GPU blocks encoded on its renderer, which alone then draws them, and closes the images: draw copies
- * as clones of that mesh, and decode the file again for other draw settings.
+ * Parses a file written by `encodeImpostorAsync`; needs `createImageBitmap`, a browser's or @drawcall/webgpu's. Its
+ * layers hold their decoded images. A Lod that loads its mesh as a level's `load` replaces its atlases with GPU blocks
+ * encoded on its renderer, which alone then draws them, and closes the images: draw copies as clones of that mesh, and
+ * decode the file again for other draw settings.
  */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
   const { meta, layers } = await read(bytes);
