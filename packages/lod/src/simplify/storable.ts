@@ -5,9 +5,9 @@ import { isInstancedMesh, isLine, isLOD, isMesh, isPoints, isSprite, isStorageIn
 
 /**
  * `root` made storable as a level. An InstancedMesh drawn at full detail, itself included, becomes a mesh of one geometry
- * holding every instance; any other, and any node that is no mesh, line, points, sprite, LOD or container (group, scene or
- * plain Object3D), such as a light or a camera, a group of its children, so the level lights nothing. Lines, points,
- * sprites and LODs stay, for the codec to refuse.
+ * holding every instance. Any other InstancedMesh becomes a group of its children, as does a node that is no mesh, line,
+ * points, sprite, LOD or container (group, scene or plain Object3D), such as a light or a camera: the level lights
+ * nothing. Lines, points, sprites and LODs stay, for the codec to refuse.
  */
 export function storable(root: Object3D): Object3D {
   const full = new Set<Object3D>();
