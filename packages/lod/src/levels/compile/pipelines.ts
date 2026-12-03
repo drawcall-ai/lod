@@ -1,12 +1,10 @@
 import type { Material, Mesh, Renderer } from "three/webgpu";
 import type { RenderContext } from "./contexts.js";
+import { frame } from "./frame.js";
 
 interface Pipelines {
   getForRender(object: unknown, promises?: Promise<unknown>[] | null): unknown;
 }
-
-/** The next frame. */
-export const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const isPipelines = (value: unknown): value is Pipelines =>
   typeof value === "object" && value !== null && typeof Reflect.get(value, "getForRender") === "function";
@@ -54,7 +52,7 @@ async function pipelineReady(renderer: Renderer, pipeline: object, started: read
     if (Reflect.get(data, "error") === true) throw new Error("Lod: render pipeline compilation failed");
     if (Reflect.get(renderer, "_isDeviceLost") === true) throw new Error("Lod: device lost while compiling a render pipeline");
     if (Reflect.get(data, "pipeline")) return;
-    await frame();
+    await frame(renderer.xr);
   }
 }
 

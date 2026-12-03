@@ -104,11 +104,13 @@ export function levelMeshes(parts: readonly Part[], tint: Color, inputs: MeshInp
   };
 }
 
-/** Release `mesh`, which may never have been added. */
+/** Release `mesh`, which may never have been added, and what three keeps to draw it. */
 export function freeMesh(mesh: Mesh): void {
   // ImpostorMesh.dispose also destroys its instance buffers, which are the Lod's.
   if (isImpostorMesh(mesh)) mesh.material.release();
   mesh.geometry.dispose();
+  // What Object3D's dispose fires: three frees a mesh's render objects, and their bindings, only once it hears it.
+  mesh.dispatchEvent({ type: "dispose" });
 }
 
 /** Point every mesh of `meshes` at `instances`, which changed: survivors scale or no longer do, or the attributes were replaced. */

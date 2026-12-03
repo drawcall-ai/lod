@@ -2,7 +2,8 @@ import type { Mesh, Object3D, Renderer, Texture } from "three/webgpu";
 import { isMesh, isTexture } from "../../three.js";
 import { textureSlots } from "../../textures.js";
 import type { RenderContext, ShadowMap, Target } from "./contexts.js";
-import { compileMesh, frame, sharePipelines, type CompileTarget } from "./pipelines.js";
+import { frame } from "./frame.js";
+import { compileMesh, sharePipelines, type CompileTarget } from "./pipelines.js";
 
 /** What a compile is for besides its context: shadow maps, and which targets were disposed. */
 export interface CompileFor {
@@ -87,10 +88,10 @@ export class Compiler {
   /** Run `upload`, which answers the bytes it uploaded, after the next frame if those since the last one reached `FRAME_UPLOAD`. */
   private paced(upload: () => number): Promise<void> {
     const run = this.uploads.then(async () => {
-      if (this.uploaded >= FRAME_UPLOAD) await frame();
+      if (this.uploaded >= FRAME_UPLOAD) await frame(this.renderer.xr);
       const bytes = upload();
       // The next frame empties the budget, whether or not an upload waits for it.
-      if (bytes > 0 && this.uploaded === 0) void frame().then(() => void (this.uploaded = 0));
+      if (bytes > 0 && this.uploaded === 0) void frame(this.renderer.xr).then(() => void (this.uploaded = 0));
       this.uploaded += bytes;
     });
     this.uploads = run.catch(() => {});

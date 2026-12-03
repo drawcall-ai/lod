@@ -18,8 +18,8 @@ importers:
         specifier: ^0.9.1
         version: 0.9.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
-        specifier: ^7.0.0
-        version: 7.0.0(@types/node@24.19.1)(three@0.186.1)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^7.1.0
+        version: 7.1.0(@types/node@24.19.1)(three@0.186.1)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/lod':
         specifier: workspace:*
         version: link:../../packages/lod
@@ -101,8 +101,8 @@ importers:
         specifier: ^0.9.1
         version: 0.9.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
-        specifier: ^7.0.0
-        version: 7.0.0(@types/node@24.19.1)(three@0.186.1)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^7.1.0
+        version: 7.1.0(@types/node@24.19.1)(three@0.186.1)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/lod':
         specifier: 'link:'
         version: 'link:'
@@ -296,8 +296,8 @@ packages:
       vite:
         optional: true
 
-  '@drawcall/glts@7.0.0':
-    resolution: {integrity: sha512-MGtwvnmE4bLSsqu+xIMscVrRm0aYrby7qnCJKMsCCfQ6+aZZ2YLgp2+Cssv+nc14Opngp9D62sudQ8aaIrKjvQ==}
+  '@drawcall/glts@7.1.0':
+    resolution: {integrity: sha512-SdUomS+Jly+nWqMWNNUT2ol3ZIF6tO7rEv5G/ZYaGhWiFv1qCAYq/GmuIXakppJEMVjhQJljmbmkG3errOlEdA==}
     engines: {node: ^22.18.0 || >=24.11.0}
     hasBin: true
     peerDependencies:
@@ -1900,7 +1900,7 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/glts@7.0.0(@types/node@24.19.1)(three@0.186.1)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
+  '@drawcall/glts@7.1.0(@types/node@24.19.1)(three@0.186.1)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
     dependencies:
       '@babel/standalone': 8.0.10
       '@babel/types': 8.0.10

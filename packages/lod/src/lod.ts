@@ -33,7 +33,7 @@ import { Instances, measure } from "./instanced/instances.js";
 import { MeshesByLevel, type Drawing } from "./instanced/levels.js";
 import { InstanceLists, frustumIn, listedOf } from "./instanced/lists.js";
 import { MAX_SURVIVOR_SCALE, instanceLevel } from "./instanced/measure.js";
-import { drawInstances } from "./instanced/meshes.js";
+import { drawInstances, freeMesh } from "./instanced/meshes.js";
 import { raycastInstances } from "./instanced/raycast.js";
 import { InstanceShape } from "./instanced/shape.js";
 
@@ -449,7 +449,7 @@ export class Lod extends Object3D<LodEventMap> {
     this.disposed = true;
     super.dispose();
     this.sentinel.removeFromParent();
-    this.sentinel.geometry.dispose();
+    freeMesh(this.sentinel);
     this.built.loads.dispose(() => {
       this.built.meshes.dispose();
       this.built.lists.dispose();
