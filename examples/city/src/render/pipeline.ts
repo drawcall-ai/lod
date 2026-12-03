@@ -95,8 +95,9 @@ export class Pipeline {
     const previous = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     try {
-      // Each subtree submits its asynchronous pipelines before waiting, so shader compilation overlaps.
-      await Promise.all(this.scene.children.map((object) => renderer.compileAsync(object, this.camera, this.scene)));
+      // One compile, which creates its pipelines side by side: three's compileAsync holds the renderer's state while it
+      // builds a draw, and another started meanwhile would clear it.
+      await renderer.compileAsync(this.scene, this.camera);
     } finally {
       renderer.setRenderTarget(previous);
     }
