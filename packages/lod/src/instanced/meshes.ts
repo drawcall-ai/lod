@@ -253,7 +253,8 @@ const movedOf = new WeakMap<BufferGeometry, BufferGeometry>();
 /** A geometry over `moved`'s buffers that no mesh draws: a spare, else a new one. */
 function over(moved: BufferGeometry): BufferGeometry {
   const spare = sparesOf(moved).pop();
-  if (spare) return spare;
+  // The draw its last mesh pointed it at may be another Lod's.
+  if (spare) return spare.setIndirect(NOTHING);
   const geometry = new BufferGeometry();
   geometry.index = moved.index;
   for (const [name, attribute] of Object.entries(moved.attributes)) geometry.setAttribute(name, attribute);

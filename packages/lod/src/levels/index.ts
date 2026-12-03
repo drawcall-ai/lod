@@ -44,8 +44,8 @@ export interface LodLevel {
   maxPixels?: number;
   /**
    * Holds what the level's object comes from while a Lod draws it: every Lod made from the level, a copy or clone
-   * included, calls each distinct `hold` once as it is made, and the release it answers once it is disposed; so does
-   * `bakeCopy` for the level it loads, until the copy is disposed.
+   * included, calls each distinct `hold` once as it is made, and the release it answers once it is disposed; so does a
+   * bake (`bakeImpostor`, `bakeMesh`) for the level 0 it loads, until it is done.
    */
   hold?: () => () => void;
 }

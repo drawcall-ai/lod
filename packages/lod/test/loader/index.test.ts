@@ -272,6 +272,25 @@ describe("CachedLodLoader", () => {
     expect(load).toHaveBeenCalledOnce();
   });
 
+  it("makes a level anew at the next load after a load of it failed", async () => {
+    let offline = false;
+    const { manager } = sourceFixture(() => {
+      if (offline) throw new Error("offline");
+      return new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial());
+    });
+    const loader = new CachedLodLoader(manager);
+    const request: LodRequest = { url: "/retry.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] };
+    await (await loader.loadAsync(request))[1]?.load?.();
+    const [source] = await loader.loadAsync(request);
+    if (!source?.load || !source.unload) throw new Error("Expected a deferred source level that unloads");
+    offline = true;
+    await expect(source.load()).rejects.toThrow("offline");
+    offline = false;
+    const object = await source.load();
+    source.unload(object);
+    expect(() => source.unload?.(object)).toThrow("unloaded more often than it was loaded");
+  });
+
   it("frees a level once every load of it is unloaded, and loads it again from its stored bytes", async () => {
     const { manager, load } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()));
     const loader = new CachedLodLoader(manager);

@@ -349,14 +349,22 @@ interface SharedLevel {
   unload(object: Object3D): void;
 }
 
-/** A level whose object `make` makes, once for every load until all are unloaded, and `free` frees then. */
+/**
+ * A level whose object `make` makes, once for every load until all are unloaded, and `free` frees then. A load that
+ * fails counts as none, so a later one makes the object anew.
+ */
 function shared(make: () => Promise<Object3D>, free: (object: Object3D) => void): SharedLevel {
   let made: Promise<Object3D> | undefined;
   let loads = 0;
   return {
     load: () => {
       loads++;
-      return (made ??= make());
+      const loading = (made ??= make());
+      loading.catch(() => {
+        loads--;
+        if (made === loading) made = undefined;
+      });
+      return loading;
     },
     unload: (object) => {
       if (loads === 0) throw new Error("CachedLodLoader: a level was unloaded more often than it was loaded");

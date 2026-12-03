@@ -197,7 +197,7 @@ if (failed) throw failed.error;
 // The last render drew the complete frame: capture it.
 ```
 
-Levels a Lod stops drawing unload after `lod.unloadAfter` ms and load again when a camera needs them, `CachedLodLoader`'s included: each reload fetches the level again, decodes it and encodes its textures to GPU blocks again. Lower `unloadAfter` where memory is tight, such as a headset's, down to the bound its doc gives, and raise it, up to `Infinity`, where reloads hitch. A level of your own unloads only with an `unload` that takes back what its `load` made. Unloading runs in a Lod's updates, so a Lod no render updates keeps its levels: dispose the Lods the camera has left far behind.
+Levels a Lod stops drawing unload after `lod.unloadAfter` ms and load again when a camera needs them, `CachedLodLoader`'s included: a level no Lod still has loaded is fetched again, decoded and its textures encoded to GPU blocks again. Lower `unloadAfter` where memory is tight, such as a headset's, down to the bound its doc gives, and raise it, up to `Infinity`, where reloads hitch. A level of your own unloads only with an `unload` that takes back what its `load` made. Unloading runs in a Lod's updates, so a Lod no render updates keeps its levels: dispose the Lods the camera has left far behind.
 
 ## Choose levels for plants
 
