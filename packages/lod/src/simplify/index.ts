@@ -21,8 +21,8 @@ export interface SimplifyOptions {
 
 /**
  * A copy of `object` with the geometry of every mesh drawn at full detail decimated by
- * meshoptimizer to about `ratio` of its triangles. Drawn at full detail is `object` itself and
- * each descendant visible with its ancestors below `object`, and of a nested LOD only level 0,
+ * meshoptimizer to about `ratio` of its triangles. Drawn at full detail are `object` itself, each
+ * visible child of a node drawn at full detail, and of a LOD drawn at full detail its level 0,
  * shown or not; its other levels keep their geometry. Of an InstancedMesh it decimates the
  * geometry its instances share, which then becomes one mesh of all its instances, a single draw
  * however many there are. Its size grows with their count. An InstancedMesh not drawn at full
