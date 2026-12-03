@@ -137,6 +137,8 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
   const visible = mesh.visible;
   const children = mesh.children;
   const override = scene.overrideMaterial;
+  const background = scene.background;
+  const backgroundNode = scene.backgroundNode;
   try {
     renderer.setRenderTarget(context.target, context.cubeFace, context.mipLevel);
     renderer.setMRT(context.mrt);
@@ -145,6 +147,9 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
     mesh.frustumCulled = false;
     mesh.visible = true;
     mesh.children = [];
+    // A level's draws, not the scene's background, which a shadow map never draws.
+    scene.background = null;
+    scene.backgroundNode = null;
     const compile = startCompile(renderer, context.depth, outside, () => renderer.compileAsync(mesh, camera, scene));
     // compileAsync asks for its draws' pipelines only after it first awaits, so they are asked for from here on.
     compiling.set(mesh, (compiling.get(mesh) ?? 0) + 1);
@@ -160,6 +165,8 @@ export function compileMesh(renderer: Renderer, mesh: Mesh, { context, overrideM
       throw error;
     });
   } finally {
+    scene.background = background;
+    scene.backgroundNode = backgroundNode;
     scene.overrideMaterial = override;
     mesh.children = children;
     mesh.frustumCulled = culled;

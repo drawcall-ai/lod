@@ -142,10 +142,10 @@ export function frustumIn(lists: CameraLists, camera: Camera, space: Matrix4): F
   const [left, right, ...more] = isArrayCamera(camera) ? camera.cameras : [];
   const headset = left && right && more.length === 0 && left.projectionMatrix.equals(camera.projectionMatrix) && left.matrixWorld.equals(camera.matrixWorld);
   if (!headset) return frustumOf(lists.frustum, camera, space);
-  const [leftRight] = frustumOf(lists.frustum, left, space).planes;
-  const [rightRight] = frustumOf(rightFrustum, right, space).planes;
-  if (!leftRight || !rightRight) throw new Error("Lod: three's frustum has no planes");
-  leftRight.copy(rightRight);
+  const [leftEyeRight] = frustumOf(lists.frustum, left, space).planes;
+  const [rightEyeRight] = frustumOf(rightFrustum, right, space).planes;
+  if (!leftEyeRight || !rightEyeRight) throw new Error("Lod: three's frustum has no planes");
+  leftEyeRight.copy(rightEyeRight);
   return lists.frustum;
 }
 
