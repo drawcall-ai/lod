@@ -80,7 +80,7 @@ scene.add(lod);
 onDispose(() => lod.dispose());
 ```
 
-A host that draws the asset many times calls `gltsLoader.loadInstancesAsync(url, count)`, whose instances scene hands its `instanceMatrix`, `instanceColor`, `count`, `boundingBox` and `clusters` to the Lod, which then draws every copy. Edit the instances and clusters on the instances scene, as the [GLTS skill](https://github.com/drawcall-ai/glts/blob/main/packages/glts/skills/glts/SKILL.md#instances) describes; the Lod receives them when the scene's world matrices update, so call its `updateMatrixWorld()` to read them on the Lod before the next render.
+A host that draws the asset many times calls `gltsLoader.loadInstancesAsync(url, count)`, whose instances scene hands its `instanceMatrix`, `instanceColor`, `count`, `boundingBox` and `clusters` to the Lod, which then draws every copy. Edit the instances and clusters on the instances scene, as the [GLTS skill](https://github.com/drawcall-ai/glts/blob/main/packages/glts/skills/glts/SKILL.md#instances) describes; the Lod receives them when the scene's world matrices update, so call the instances scene's `updateMatrixWorld()` to read them on the Lod before the next render.
 
 ## Cache every level
 
