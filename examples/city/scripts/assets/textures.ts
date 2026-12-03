@@ -25,12 +25,13 @@ async function bytes(id: string): Promise<number> {
   return total;
 }
 
-/** A Poly Haven 2K set, encoded as webp. */
+/** A Poly Haven set, its maps scaled to 1024 px wide (a quarter of the bytes to download and of the GPU memory), as webp. */
 export async function textureSet(id: string): Promise<Manifest["textures"][string]> {
   const { files, info } = await polyHaven(id);
   for (const map of maps) {
     const jpg = await download(fileRef(files, keys[map], "jpg"), `${cache}${id}/${keys[map]}.jpg`);
     await sharp(jpg)
+      .resize(1024)
       .webp({ quality: map === "nor" ? 92 : 86 })
       .toFile(encoded(id, map));
   }

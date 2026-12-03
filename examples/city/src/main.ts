@@ -18,7 +18,7 @@ import { Tour } from "./flight/tour.ts";
 import { haze } from "./render/haze.ts";
 import { Pipeline } from "./render/pipeline.ts";
 import { Sun } from "./render/sun/index.ts";
-import { loadSky } from "./render/sky.ts";
+import { loadSky, skyDome } from "./render/sky.ts";
 import { diagnostics } from "./diagnostics.ts";
 import { Ui } from "./ui.ts";
 import { Headset, NEAREST } from "./headset.ts";
@@ -80,9 +80,9 @@ document.body.prepend(pipeline.canvas);
 // late afternoon: the sun low in the south-west, raking across the town
 const [world, sky] = await Promise.all([loadPlan(Number(seed)), loadSky(manager, pipeline.renderer, 2.4)]);
 loaded("plan and sky");
-scene.background = sky.background;
+scene.add(skyDome(sky));
 scene.environment = sky.environment;
-scene.backgroundRotation.y = scene.environmentRotation.y = sky.turn;
+scene.environmentRotation.y = sky.turn;
 // The HDRI's sun stands 48° high; lower it to 27° for long shadows and warmer light. Its
 // disc in the sky image stays where it was, out of the tour's views.
 const sunward = new THREE.Vector3(sky.sun.x, 0, sky.sun.z).normalize().multiplyScalar(Math.cos(0.47)).setY(Math.sin(0.47));

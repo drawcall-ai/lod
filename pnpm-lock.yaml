@@ -18,8 +18,8 @@ importers:
         specifier: ^0.10.1
         version: 0.10.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
-        specifier: ^7.2.0
-        version: 7.2.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^8.0.0
+        version: 8.0.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/lod':
         specifier: workspace:*
         version: link:../../packages/lod
@@ -101,8 +101,8 @@ importers:
         specifier: ^0.10.1
         version: 0.10.1(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
-        specifier: ^7.2.0
-        version: 7.2.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^8.0.0
+        version: 8.0.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/lod':
         specifier: 'link:'
         version: 'link:'
@@ -296,9 +296,9 @@ packages:
       vite:
         optional: true
 
-  '@drawcall/glts@7.2.0':
-    resolution: {integrity: sha512-GjEwM5MrK3rAvSaDDRa4Xt6sYRW9XzP3vvaq3McSJTB4MN53ostqJcXlgPqwRfRr51yZ/+tEPJxhkkXYjwI97w==}
-    engines: {node: ^22.18.0 || >=24.11.0}
+  '@drawcall/glts@8.0.0':
+    resolution: {integrity: sha512-QrkVYZISjAfizsH8/9+yKqYQ2a8yDp7LLS7rxrUPeivNhyfr3SC23kgC5t6sSwplPZO/qLhiuI3s47+QLGo7gA==}
+    engines: {node: ^22.22.3 || ^24.11.1 || >=25.1.0}
     hasBin: true
     peerDependencies:
       three: '>=0.186.0'
@@ -1856,7 +1856,7 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/glts@7.2.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
+  '@drawcall/glts@8.0.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
     dependencies:
       '@babel/standalone': 8.0.10
       '@babel/types': 8.0.10
