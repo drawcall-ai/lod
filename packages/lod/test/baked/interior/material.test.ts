@@ -377,10 +377,13 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
     expect(bright / faint).toBeCloseTo(1000, -1);
   });
 
-  it("refuses lights in the interior, and fails when no glass looks into a room", async () => {
+  it("refuses lights and hidden rooms in the interior, and fails when no glass looks into a room", async () => {
     const lit = room();
     lit.add(new PointLight());
     await expect(bakeMesh(house().add(lit), { low: box(), textureSize: 32, interior: [lit], renderer: bakeRenderer })).rejects.toThrow(/light/);
+    const hidden = new Group().add(room());
+    hidden.visible = false;
+    await expect(bakeMesh(house().add(hidden), { low: box(), textureSize: 32, interior: hidden.children, renderer: bakeRenderer })).rejects.toThrow(/hidden/);
     const away = new Mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshBasicMaterial()).translateX(5);
     await expect(bakeMesh(house(), { renderer: bakeRenderer, low: box(), textureSize: 32, interior: [away] })).rejects.toThrow(/no glass/);
   });

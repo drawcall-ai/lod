@@ -290,7 +290,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    */
   private async parts(request: Extract<Derived, { type: "baked" }>, url: string, source: Object3D, made: Object3D[]): Promise<BakedParts> {
     const own = (object: Object3D) => {
-      // Neither part of the source nor holding it, which the bake refuses: the source is freed on its own.
+      // Neither part of the source nor holding it, which the build refuses: the source is freed on its own.
       if (!isPartOf(object, source) && !isPartOf(source, object)) made.push(object);
       return object;
     };
@@ -300,7 +300,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     else if (low) {
       parts.low = own(objectMade(await this.make((context) => low({ ...context, source })), "low"));
       // The exterior's bake would project the source onto the shell it holds.
-      if (isPartOf(parts.low, source)) throw new Error("CachedLodLoader: an inline low must return a shell of its own, not part of the source");
+      if (isPartOf(parts.low, source) || isPartOf(source, parts.low))
+        throw new Error("CachedLodLoader: an inline low must return a shell of its own, apart from the source");
     }
     if (typeof interior === "string") {
       const scene = own(await this.loadAsset(sourceRelativeURL(interior, url)));

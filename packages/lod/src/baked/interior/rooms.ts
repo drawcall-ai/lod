@@ -36,7 +36,7 @@ export function readBoxes(rooms: readonly Room[]): Box3[] {
   const boxes = rooms.map(({ object, placement }, i) => {
     const box = new Box3();
     forEachVertex(object, (p) => box.expandByPoint(p.applyMatrix4(placement)));
-    if (!object.visible || box.isEmpty()) throw new Error(`bakeMesh: room ${name(i)} of the interior draws nothing`);
+    if (box.isEmpty()) throw new Error(`bakeMesh: room ${name(i)} of the interior draws nothing`);
     return box;
   });
   boxes.forEach((a, i) =>

@@ -52,7 +52,8 @@ export type BakeMeshOptions = {
    * Rooms must not overlap except at their walls. Put inward-facing walls, floors and
    * ceilings on the box faces, with the box beginning just behind its windows. Furniture
    * away from those faces appears flattened onto them. Glass with no nearby room stays
-   * plain; the bake fails if none of the source's glass looks into a room.
+   * plain; the bake fails if none of the source's glass looks into a room. The bake hides
+   * the rooms while it runs, so bakes sharing rooms must not run at once.
    */
   interior?: readonly Object3D[];
 } & (
@@ -93,9 +94,12 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   checkBakeRenderer(renderer, "bakeMesh");
   if (!interior) return bake(source, options, null);
   if (interior.some((object) => isPartOf(source, object))) throw new Error("bakeMesh: a room of the interior holds the source: pick rooms inside it");
+  interior.forEach((object, i) => {
+    if (!shown(object, source)) throw new Error(`bakeMesh: room ${i} ("${object.name}") of the interior is hidden, or a parent of it below the source is`);
+  });
   const rooms = interior.map((object) => ({ object, placement: placementOf(object, source) }));
   const boxes = readBoxes(rooms);
-  // Shown, as readBoxes checked, and hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.
+  // Hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.
   for (const object of interior) object.visible = false;
   try {
     return await bake(source, options, { rooms, boxes });
@@ -180,6 +184,12 @@ async function furnished(
  * baked map of `size`², within 32..256.
  */
 const faceSize = (size: number, rooms: number) => Math.min(256, Math.max(32, 2 ** Math.floor(Math.log2(size / Math.sqrt(6 * rooms)))));
+
+/** Whether `object` and its parents below `source` are shown. */
+function shown(object: Object3D, source: Object3D): boolean {
+  for (let at: Object3D | null = object; at && at !== source; at = at.parent) if (!at.visible) return false;
+  return true;
+}
 
 /** Where `room` sits in `source`'s own space: where it is if inside the source, else where its own parents place it. */
 function placementOf(room: Object3D, source: Object3D): Matrix4 {
