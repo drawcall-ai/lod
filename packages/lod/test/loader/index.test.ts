@@ -126,10 +126,15 @@ describe("CachedLodLoader", () => {
     expect(load).toHaveBeenCalledTimes(4);
   }, 120_000);
 
-  it("bakes onto a low shell and rooms made inline, as an inline source is", async () => {
+  it("bakes onto a low shell made inline and rooms of the source, which it frees once, with the source", async () => {
     const made = vi.fn();
+    const freed = vi.fn();
     const request: LodRequest = {
-      source: () => house().add(interior()),
+      source: () => {
+        const rooms = [...interior().children];
+        for (const room of rooms) room.traverse((node) => node instanceof Mesh && node.geometry.addEventListener("dispose", freed));
+        return house().add(...rooms);
+      },
       levels: [
         {
           type: "baked",
@@ -137,9 +142,9 @@ describe("CachedLodLoader", () => {
             made("low");
             return box();
           },
-          interior: () => {
+          interior: ({ source }) => {
             made("interior");
-            return interior();
+            return source.children.slice(house().children.length);
           },
           textureSize: 32,
           maxPixels: 100,
@@ -150,6 +155,8 @@ describe("CachedLodLoader", () => {
     expect(made.mock.calls.flat().sort()).toEqual(["interior", "low"]);
     if (!(baked instanceof Mesh) || !(baked.material instanceof InteriorMappingMaterial)) throw new Error("Expected baked windows");
     expect(baked.material.rooms?.boxes).toHaveLength(1);
+    // The source measured for the shape, then built from: freed once, its room with it.
+    expect(freed).toHaveBeenCalledTimes(1);
   }, 120_000);
 
   it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {

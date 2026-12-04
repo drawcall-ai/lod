@@ -63,6 +63,7 @@ export const isStandard = (material: Material): material is MeshStandardMaterial
 export const isPhysical = (material: Material): material is MeshPhysicalMaterial => flag(material, "isMeshPhysicalMaterial");
 export const isNodeMaterial = (material: Material): material is NodeMaterial => flag(material, "isNodeMaterial");
 export const isStandardNode = (material: Material): material is MeshStandardNodeMaterial => flag(material, "isMeshStandardNodeMaterial");
+export const isPhysicalNode = (material: Material): material is MeshPhysicalNodeMaterial => flag(material, "isMeshPhysicalNodeMaterial");
 export const isStorageInstanced = (attribute: BufferAttribute): attribute is StorageInstancedBufferAttribute =>
   flag(attribute, "isStorageInstancedBufferAttribute");
 export const isStorageBuffer = (value: unknown): value is StorageBufferAttribute => flag(value, "isStorageBufferAttribute");
@@ -107,6 +108,12 @@ export function rootOf(node: Object3D): Object3D {
   let root = node;
   while (root.parent) root = root.parent;
   return root;
+}
+
+/** Whether `node` is `root` or one of its descendants. */
+export function isPartOf(node: Object3D, root: Object3D): boolean {
+  for (let at: Object3D | null = node; at; at = at.parent) if (at === root) return true;
+  return false;
 }
 
 /** Whether `material` is the one three draws shadow maps with (a node material building for a shadow pass has it). */

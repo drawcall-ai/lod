@@ -13,7 +13,7 @@ import type { Derived } from "./level.js";
 export async function buildLevel(
   source: Object3D,
   request: Derived,
-  { low, interior }: { low: Object3D | undefined; interior: Object3D | undefined },
+  { low, interior }: { low?: Object3D; interior?: readonly Object3D[] },
   renderer: () => Promise<Renderer>,
 ): Promise<Object3D> {
   switch (request.type) {

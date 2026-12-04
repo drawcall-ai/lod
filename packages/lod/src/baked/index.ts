@@ -26,10 +26,11 @@ import { checkBakeRenderer, inTurn } from "../bake.js";
 import { boundingBox, forEachMesh } from "../source/detail.js";
 import { area, merge } from "../source/surface.js";
 import { mipmaps, type Mip } from "../mips.js";
-import { isImpostorMesh, placeLike } from "../three.js";
+import { isImpostorMesh, isPartOf, placeLike } from "../three.js";
+import { at } from "../at.js";
 import { renderFaces } from "./interior/faces.js";
 import { InteriorMappingMaterial } from "./interior/material.js";
-import { readBoxes } from "./interior/rooms.js";
+import { readBoxes, type Room } from "./interior/rooms.js";
 import { layOut, simplified } from "./low.js";
 import { project } from "./project.js";
 import { preserveCoverage } from "./coverage.js";
@@ -40,12 +41,12 @@ export type BakeMeshOptions = {
   /** What renders the source, and the rooms of `interior`: one made for bakes (make one with `createBakeRenderer`; see `bakeImpostor`). */
   renderer: Renderer;
   /**
-   * Rooms to show through the source's glass (interior mapping): each direct child is one
-   * room, which fills its bounding box; lights are refused (lamps: emissive materials, or
-   * light baked into the rooms' materials, as a light map).
-   * It sits in the source's space as a child of the source would, or where it is if it is
-   * inside the source; either way it is hidden from the exterior's bake. Glass is a
-   * surface that lets what is behind it show: transparent with opacity below 1, or
+   * Rooms to show through the source's glass (interior mapping), each filling its bounding
+   * box; lights are refused (lamps: emissive materials, or light baked into the rooms'
+   * materials, as a light map).
+   * A room inside the source stands where it is in it, and is hidden from the exterior's
+   * bake; any other stands in the source's space where its own parents place it. Glass is
+   * a surface that lets what is behind it show: transparent with opacity (or `opacityNode`) below 1, or
    * transmissive (texture alpha is not read). Each room is captured from its box's centre
    * as its colours and its glow; the baked material lights the colours by the indirect
    * light reaching each window.
@@ -54,7 +55,7 @@ export type BakeMeshOptions = {
    * away from those faces appears flattened onto them. Glass with no nearby room stays
    * plain; the bake fails if none of the source's glass looks into a room.
    */
-  interior?: Object3D;
+  interior?: readonly Object3D[];
 } & (
   | {
       /**
@@ -92,22 +93,21 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   const { interior, renderer } = options;
   checkBakeRenderer(renderer, "bakeMesh");
   if (!interior) return bake(source, options, null);
-  const placement = placementOf(interior, source);
-  const boxes = readBoxes(interior, placement);
-  // Hidden for the whole bake, which yields: a scene drawing it meanwhile shows it gone.
-  const visible = interior.visible;
-  interior.visible = false;
+  const rooms = interior.map((object) => ({ object, placement: placementOf(object, source) }));
+  const boxes = readBoxes(rooms);
+  // Hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.
+  const visible = interior.map((room) => room.visible);
+  for (const room of interior) room.visible = false;
   try {
-    return await bake(source, options, { object: interior, placement, boxes });
+    return await bake(source, options, { rooms, boxes });
   } finally {
-    interior.visible = visible;
+    interior.forEach((room, i) => (room.visible = at(visible, i)));
   }
 }
 
-/** An interior to bake: its object, where it sits in the source's space, and its rooms' boxes there. */
+/** An interior to bake: its rooms, and their boxes in the source's space. */
 interface Interior {
-  object: Object3D;
-  placement: Matrix4;
+  rooms: Room[];
   boxes: Box3[];
 }
 
@@ -171,8 +171,8 @@ async function furnished(
   renderer: Renderer,
 ): Promise<InteriorMappingMaterial> {
   if (!windows.some((value, i) => i % 2 === 0 && value > 0)) throw new Error("bakeMesh: no glass of the source looks into a room of the interior");
-  const { object, placement, boxes } = interior;
-  const faces = await inTurn(renderer, () => renderFaces(object, placement, boxes, faceSize(size, boxes.length), renderer));
+  const { rooms, boxes } = interior;
+  const faces = await inTurn(renderer, () => renderFaces(rooms, boxes, faceSize(size, boxes.length), renderer));
   return new InteriorMappingMaterial(parameters).furnish({ ...faces, boxes, windows: windowTexture(windows, size) });
 }
 
@@ -182,16 +182,11 @@ async function furnished(
  */
 const faceSize = (size: number, rooms: number) => Math.min(256, Math.max(32, 2 ** Math.floor(Math.log2(size / Math.sqrt(6 * rooms)))));
 
-/** Where `interior` sits in `source`'s own space: as a child of it, or where it is if inside it. */
-function placementOf(interior: Object3D, source: Object3D): Matrix4 {
-  let inside = false;
-  interior.traverseAncestors((node) => (inside ||= node === source));
-  if (!inside) {
-    if (interior.matrixAutoUpdate) interior.updateMatrix();
-    return interior.matrix.clone();
-  }
-  interior.updateWorldMatrix(true, false);
-  return source.matrixWorld.clone().invert().multiply(interior.matrixWorld);
+/** Where `room` sits in `source`'s own space: where it is if inside the source, else where its own parents place it. */
+function placementOf(room: Object3D, source: Object3D): Matrix4 {
+  room.updateWorldMatrix(true, false);
+  if (!isPartOf(room, source)) return room.matrixWorld.clone();
+  return source.matrixWorld.clone().invert().multiply(room.matrixWorld);
 }
 
 /** The windows of `project`, as a texture: its share is filtered, its rooms read texel by texel. */

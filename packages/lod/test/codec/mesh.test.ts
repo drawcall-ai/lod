@@ -233,7 +233,7 @@ describe("mesh codec", () => {
     "renders decoded interior and cut-out bakes as baked",
     async () => {
       const rooms = interior();
-      const building = await bakeMesh(house().add(rooms), { low: box(), textureSize: 32, interior: rooms, renderer: bakeRenderer });
+      const building = await bakeMesh(house().add(rooms), { low: box(), textureSize: 32, interior: rooms.children, renderer: bakeRenderer });
       const plane = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map: gradient(32, 12), alphaTest: 0.5, side: DoubleSide }));
       const cutout = await bakeMesh(plane, { renderer: bakeRenderer, low: plane, textureSize: 32 });
       const camera = new PerspectiveCamera(35, 1, 0.1, 50);

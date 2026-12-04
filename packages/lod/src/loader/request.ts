@@ -28,12 +28,15 @@ export type LodLevelRequest =
       type: "baked";
       maxPixels?: number;
       textureSize?: number;
-      /** Room geometry for window baking: an asset URL relative to the source, or an inline function as `source` is. */
-      interior?: string | LodSource;
+      /**
+       * Rooms for window baking: an asset URL relative to the source, whose scene's children are the rooms, or an
+       * inline function that returns the rooms.
+       */
+      interior?: string | LodInterior;
     } & (
       | {
-          /** Authored low shell to bake onto: an asset URL relative to the source, or an inline function as `source` is. */
-          low: string | LodSource;
+          /** Authored low shell to bake onto: an asset URL relative to the source, or an inline function. */
+          low: string | LodLow;
           ratio?: never;
         }
       | { low?: never; ratio?: number }
@@ -46,11 +49,31 @@ export function inferredImpostor(level: LodLevelRequest): level is Extract<LodLe
   return level.type === "impostor" && level.maxPixels === undefined;
 }
 
+/** What an inline function of a request is called with. */
+export interface LodContext {
+  loader: CachedLodLoader;
+  manager: LoadingManager;
+}
+
+/** What an inline low shell or interior is called with: also the source the level is built from. */
+export interface LodLevelContext extends LodContext {
+  source: Object3D;
+}
+
 /**
- * Make a fresh source, low shell or interior each time the ladder needs one, with its own materials, maps and images:
- * the loader disposes them, and closes the images of a source's maps it draws as GPU blocks.
+ * Make a fresh source each time the ladder needs one, with its own materials, maps and images: the loader disposes it,
+ * and closes the images of its maps it draws as GPU blocks.
  */
-export type LodSource = (context: { loader: CachedLodLoader; manager: LoadingManager }) => Object3D | Promise<Object3D>;
+export type LodSource = (context: LodContext) => Object3D | Promise<Object3D>;
+
+/** Make the low shell of a baked level, fresh as a source is: the loader disposes it unless it is part of `source`. */
+export type LodLow = (context: LodLevelContext) => Object3D | Promise<Object3D>;
+
+/**
+ * Make the rooms of a baked level's interior, one object per room: parts of `source`, such as
+ * `({ source }) => source.children.slice(1)`, or fresh as a source is, which the loader then disposes.
+ */
+export type LodInterior = (context: LodLevelContext) => readonly Object3D[] | Promise<readonly Object3D[]>;
 
 /**
  * A .glb, .gltf or .glts asset URL, or an inline function that builds the model, and the levels derived from it. The
