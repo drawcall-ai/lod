@@ -150,7 +150,7 @@ describe("CachedLodLoader", () => {
   }, 120_000);
 
   it("refuses an inline low that is part of the source", async () => {
-    const request: LodRequest = { source: () => house(), levels: [{ type: "baked", low: ({ source }) => source.children[0] ?? box(), maxPixels: 100 }] };
+    const request: LodRequest = { source: () => house(), levels: [{ type: "baked", low: ({ source }) => must(source.children[0]), maxPixels: 100 }] };
     const levels = await new CachedLodLoader().loadAsync(request);
     await expect(levels[1]?.load?.()).rejects.toThrow(/shell of its own/);
   });

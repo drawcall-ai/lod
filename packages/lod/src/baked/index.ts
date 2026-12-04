@@ -45,10 +45,10 @@ export type BakeMeshOptions = {
    * materials, as a light map).
    * A room inside the source stands where it is in it, and is hidden from the exterior's
    * bake; any other stands in the source's space where its own parents place it. Glass is
-   * a surface that lets what is behind it show: transparent with opacity (or `opacityNode`) below 1, or
-   * transmissive (texture alpha is not read). Each room is captured from its box's centre
-   * as its colours and its glow; the baked material lights the colours by the indirect
-   * light reaching each window.
+   * a surface that lets what is behind it show: transparent with opacity (or
+   * `opacityNode`) below 1, or transmissive (texture alpha is not read). Each room is
+   * captured from its box's centre as its colours and its glow; the baked material lights
+   * the colours by the indirect light reaching each window.
    * Rooms must not overlap except at their walls. Put inward-facing walls, floors and
    * ceilings on the box faces, with the box beginning just behind its windows. Furniture
    * away from those faces appears flattened onto them. Glass with no nearby room stays

@@ -14,6 +14,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
+  MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
   PerspectiveCamera,
   PlaneGeometry,
@@ -266,6 +267,21 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
     const [real, fake] = [windowColor(await render(source, eye)), windowColor(await render(baked, eye))];
     expect(fake[2]).toBeGreaterThan(fake[0] + 60);
     expect(distance(real, fake)).toBeLessThan(6);
+  });
+
+  it("bakes glass whose transmission is a node as glass of that transmission", async () => {
+    const plain = room();
+    const expected = await bakeMesh(house(new MeshPhysicalMaterial({ transmission: 1 })).add(plain), {
+      renderer: bakeRenderer,
+      low: box(),
+      textureSize: 64,
+      interior: [plain],
+    });
+    const glass = new MeshPhysicalNodeMaterial();
+    glass.transmissionNode = float(1);
+    const noded = room();
+    const baked = await bakeMesh(house(glass).add(noded), { renderer: bakeRenderer, low: box(), textureSize: 64, interior: [noded] });
+    expect(windows(baked)).toEqual(windows(expected));
   });
 
   it("draws the reflection of fully transmissive glass over the room", async () => {

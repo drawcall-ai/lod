@@ -6,9 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 // The built package, as the cache plugin loads it.
-import { CachedLodLoader, type LodRequest } from "../../dist/node.js";
+import { CachedLodLoader, type LodLevelContext, type LodLevelRequest, type LodRequest } from "../../dist/node.js";
 import { GLTSLoader } from "@drawcall/glts";
-import { LoadingManager, type Mesh, type Object3D } from "three/webgpu";
+import { LoadingManager, type Mesh } from "three/webgpu";
 import { box } from "../box.js";
 import { house, room } from "../house.js";
 
@@ -111,14 +111,13 @@ it("builds baked levels that pick their rooms from one shared source, which keep
   const inline = <F extends object>(id: string, fn: F): F => Object.defineProperty(fn, Symbol.for("@drawcall/cache.function"), { value: id });
   const rooms: Mesh[] = [];
   const freed = vi.fn();
-  const baked = (maxPixels: number) =>
-    ({
-      type: "baked",
-      low: inline("low", () => box()),
-      interior: inline("rooms", ({ source }: { source: Object3D }) => source.children.slice(-1)),
-      textureSize: 32,
-      maxPixels,
-    }) as const;
+  const baked = (maxPixels: number): LodLevelRequest => ({
+    type: "baked",
+    low: inline("low", () => box()),
+    interior: inline("rooms", ({ source }: LodLevelContext) => source.children.slice(-1)),
+    textureSize: 32,
+    maxPixels,
+  });
   const source = inline("house", () => {
     const made = room();
     made.geometry.addEventListener("dispose", freed);

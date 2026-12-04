@@ -1,4 +1,5 @@
 import {
+  ConvertNode,
   DoubleSide,
   MeshStandardNodeMaterial,
   NoBlending,
@@ -144,8 +145,8 @@ const scalar = (node: Node, builder: NodeBuilder): Node<"float"> => {
   return node;
 };
 
-/** A material's float slot, built as the float it is. */
-const scalarOf = (node: Node): Node<"float"> => Fn((builder) => scalar(node, builder))();
+/** A material's slot converted to a float, as three converts its opacity and transmission slots. */
+const floatOf = (node: Node): Node<"float"> => new ConvertNode(node, "float");
 
 function bakeMaterial(source: Material, settings: BakeSettings): { material: NodeMaterial; emits: boolean; specular: boolean } {
   const material = toStandard(source);
@@ -162,11 +163,12 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   const specular = material.visible && changesSpecular(source);
   // Coverage is the material's alpha where it cuts the surface out: alpha-to-coverage (no
   // multisampling here, so it would cover the card), or a blended material's texture
-  // alpha. A blended material's opacity (glass), its `opacityNode` where it has one, is no hole: it folds into the
-  // colour, as if the pane were dark and opaque, which leaves its reflection.
+  // alpha. A blended material's opacity (glass), its `opacityNode` where it has one, is
+  // no hole: it folds into the colour, as if the pane were dark and opaque, which leaves
+  // its reflection.
   const blended = material.transparent;
   const { opacityNode } = material;
-  const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? scalarOf(opacityNode) : materialOpacity;
+  const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? floatOf(opacityNode) : materialOpacity;
   const coverage = blended ? diffuseColor.a.div(max(opacity, 1e-4)) : material.alphaToCoverage ? diffuseColor.a : float(1);
   // Blending would mix the outputs with the cleared background; coverage carries alpha
   // instead. Without normal blending three also writes the alpha (not opaque).
@@ -219,7 +221,7 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
 function transmissionOf(material: NodeMaterial): Node<"float"> {
   if (!isPhysicalNode(material)) return float(0);
   const { transmissionNode } = material;
-  return transmissionNode ? scalarOf(transmissionNode) : float(material.transmission);
+  return transmissionNode ? floatOf(transmissionNode) : float(material.transmission);
 }
 
 /** Whether `material` emits light: an emissive node, colour × intensity, or map. */
