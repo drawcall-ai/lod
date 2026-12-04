@@ -21,7 +21,7 @@ export function readBoxes(interior: Object3D, placement: Matrix4): Box3[] {
   interior.traverse((node) => {
     if (isLight(node))
       throw new Error(
-        `bakeMesh: the interior has a light ("${node.name}"); bake its lamps' light into its materials, as a light map, or give lamps emissive materials`,
+        `bakeMesh: the interior has a light ("${node.name}"); bake the lamps' light into the rooms' materials, as a light map, or give lamps emissive materials`,
       );
   });
   const rooms = interior.children;

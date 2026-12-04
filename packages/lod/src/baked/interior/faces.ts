@@ -37,7 +37,7 @@ export const FACES: ReadonlyArray<readonly [forward: Vector3, up: Vector3]> = [
 
 /** What each room shows, per cube face: see `renderFaces`. */
 export interface Faces {
-  /** the light each room reflects under white ambient light of irradiance π: its colours */
+  /** the light each room reflects under white ambient light of irradiance π: its colours, in 8-bit sRGB */
   response: DataArrayTexture;
   /**
    * the light each room gives off itself (emissive and unlit materials, and light baked into its materials, such as a
@@ -138,8 +138,9 @@ export async function renderFaces(interior: Object3D, placement: Matrix4, boxes:
           const from = (image * size + y) * row + f * size * 4;
           into.set(read.subarray(from, from + size * 4), (i * 6 + f) * face + y * size * 4);
         }
-  // What a half float holds: brighter light, such as a lamp's bulb in real units, reads back as Infinity.
-  for (const values of [lit, glow]) for (let i = 0; i < values.length; i++) values[i] = Math.min(values[i] ?? 0, HALF_MAX);
+  // Light as a half float holds it, none below 0, as the 8-bit target held it: brighter light, such as a lamp's bulb in
+  // real units, reads back as Infinity.
+  for (const values of [lit, glow]) for (let i = 0; i < values.length; i++) values[i] = Math.min(Math.max(values[i] ?? 0, 0), HALF_MAX);
   // Light adds up: response = lit - glow, a colour, which 8 bits in sRGB hold; its alpha is opaque.
   const response = Uint8Array.from(lit, (value, i) => (i % 4 === 3 ? 255 : linearToSrgb(Math.max(0, value - (glow[i] ?? 0))) * 255 + 0.5));
   const glowing = glow.some((v, i) => i % 4 !== 3 && v > 0);
