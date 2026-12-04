@@ -332,15 +332,20 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
         textureSize: 32,
         interior: new Group().add(new Mesh(new BoxGeometry(1.8, 1.8, 1.8), material)),
       });
-      const { data } = must(baked.material instanceof InteriorMappingMaterial ? baked.material.rooms?.glow : null).image;
-      if (!(data instanceof Uint16Array)) throw new Error("expected half floats");
-      const reds = Array.from(
-        data.filter((_, i) => i % 4 === 0),
-        (bits) => DataUtils.fromHalfFloat(bits),
-      );
-      return reds.reduce((a, b) => a + b) / reds.length;
+      try {
+        const { data } = must(baked.material instanceof InteriorMappingMaterial ? baked.material.rooms?.glow : null).image;
+        if (!(data instanceof Uint16Array)) throw new Error("expected half floats");
+        const reds = Array.from(
+          data.filter((_, i) => i % 4 === 0),
+          (bits) => DataUtils.fromHalfFloat(bits),
+        );
+        return reds.reduce((a, b) => a + b) / reds.length;
+      } finally {
+        disposeRecursive(baked);
+      }
     };
     const [faint, bright] = [await glow(1e-3), await glow(1)];
+    lightMap.dispose();
     expect(faint).toBeGreaterThan(0);
     expect(bright / faint).toBeCloseTo(1000, -1);
   });

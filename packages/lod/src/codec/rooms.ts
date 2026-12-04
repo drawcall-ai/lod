@@ -61,6 +61,7 @@ function writeTexture(texture: Texture, files: Uint8Array[]) {
   const depth = texture instanceof DataArrayTexture ? integer(base.depth) : 1;
   if (
     (texture.type !== UnsignedByteType && texture.type !== HalfFloatType) ||
+    (texture.type === HalfFloatType && texture.format !== RGBAFormat) ||
     (texture.format !== RGBAFormat && texture.format !== RGFormat) ||
     texture.minFilter !== LinearMipmapLinearFilter ||
     texture.magFilter !== LinearFilter ||
@@ -122,6 +123,7 @@ function readTexture(value: unknown, files: readonly Uint8Array[], array: boolea
   if (!array && depth !== 1) fail("2D texture with layers");
   const half = boolean(meta.half);
   if (half && boolean(meta.srgb)) fail("sRGB half-float texture");
+  if (half && channels !== 4) fail("two-channel half-float texture");
   const pixels = (index: unknown, width: number, height: number) => {
     const data = file(files, index);
     if (data.byteLength !== width * height * depth * channels * (half ? 2 : 1)) fail("invalid room texture length");

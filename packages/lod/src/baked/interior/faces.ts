@@ -138,7 +138,7 @@ export async function renderFaces(interior: Object3D, placement: Matrix4, boxes:
           const from = (image * size + y) * row + f * size * 4;
           into.set(read.subarray(from, from + size * 4), (i * 6 + f) * face + y * size * 4);
         }
-  // No light below 0, and light past a half float's range, which reads back as Infinity, held at its maximum.
+  // No light below 0 or NaN, and light past a half float's range, which reads back as Infinity, held at its maximum.
   for (const values of [lit, glow])
     for (let i = 0; i < values.length; i++) {
       const value = values[i] ?? 0;
