@@ -95,7 +95,8 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   if (!interior) return bake(source, options, null);
   if (interior.some((object) => isPartOf(source, object))) throw new Error("bakeMesh: a room of the interior holds the source: pick rooms inside it");
   interior.forEach((object, i) => {
-    if (!shown(object, source)) throw new Error(`bakeMesh: room ${i} ("${object.name}") of the interior is hidden, or a parent of it below the source is`);
+    if (!shown(object, source))
+      throw new Error(`bakeMesh: room ${i} ("${object.name}") of the interior is hidden, or a parent of it is (up to the source, for a room inside it)`);
   });
   const rooms = interior.map((object) => ({ object, placement: placementOf(object, source) }));
   const boxes = readBoxes(rooms);
@@ -185,7 +186,7 @@ async function furnished(
  */
 const faceSize = (size: number, rooms: number) => Math.min(256, Math.max(32, 2 ** Math.floor(Math.log2(size / Math.sqrt(6 * rooms)))));
 
-/** Whether `object` and its parents below `source` are shown. */
+/** Whether `object` and its parents are shown, up to `source` for an object inside it. */
 function shown(object: Object3D, source: Object3D): boolean {
   for (let at: Object3D | null = object; at && at !== source; at = at.parent) if (!at.visible) return false;
   return true;

@@ -155,6 +155,22 @@ describe("CachedLodLoader", () => {
     await expect(levels[1]?.load?.()).rejects.toThrow(/shell of its own/);
   });
 
+  it("refuses an inline interior that returns a group of rooms, and frees it", async () => {
+    const freed = vi.fn();
+    const rooms = () => {
+      const made = room();
+      made.geometry.addEventListener("dispose", freed);
+      return new Group().add(made);
+    };
+    const level: LodLevelRequest = { type: "baked", low: () => box(), interior: () => [], maxPixels: 100 };
+    // A group, rather than its rooms in an array, as untyped code may return.
+    Reflect.set(level, "interior", rooms);
+    const request: LodRequest = { source: () => house(), levels: [level] };
+    const levels = await new CachedLodLoader().loadAsync(request);
+    await expect(levels[1]?.load?.()).rejects.toThrow(/array of Object3Ds/);
+    expect(freed).toHaveBeenCalledOnce();
+  });
+
   it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
     const { manager, load } = sourceFixture(() => {
       const map = new DataTexture(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]), 2, 1);
