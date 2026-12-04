@@ -37,7 +37,7 @@ export class CacheEntry {
   }
 }
 
-/** Mirrors @drawcall/cache's `publicURL` in browsers: a public file's path below Vite's base. */
+/** @drawcall/cache's `publicURL` in browsers, for public file paths: the path below Vite's base. */
 export const publicURL = (path: string) => cache.base + path.replace(/^\//, "");
 
 /** A minimal impostor with the box a real bake of `source` has. */

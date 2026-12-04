@@ -9,7 +9,7 @@ import * as THREE from "three/webgpu";
  * default one, at paths without the base.
  */
 export const manager = new THREE.LoadingManager();
-manager.setURLModifier((url) => (url.startsWith("/") && !url.startsWith("//") ? publicURL(url) : url));
+manager.setURLModifier((url) => (url.startsWith("/") ? publicURL(url) : url));
 export const scripts = new GLTSLoader(manager);
 manager.addHandler(/\.glts$/, scripts);
 import.meta.hot?.dispose(() => scripts.dispose());
