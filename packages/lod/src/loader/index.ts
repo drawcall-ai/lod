@@ -11,11 +11,12 @@ import { encodeSourceLater } from "../blocks/swap.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isObject3D, isPartOf, rejectSkinned } from "../three.js";
-import { LodLoadContext } from "./context.js";
+import { LadderLoad } from "./ladder.js";
 import { entryOf } from "./entry.js";
 import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Shape } from "./level.js";
 import { derived, inferredImpostor, normalize, type Ladder, type LodContext, type LodRequest } from "./request.js";
 import type { Derived } from "./level.js";
+import type { BakedParts } from "./build.js";
 import { assetPath, publicPath, sourceRelativeURL } from "./url.js";
 
 // The loader: it describes a ladder of levels from a source, builds each level when loaded and the cache lacks it,
@@ -91,7 +92,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   protected async loadLadder(ladder: Ladder): Promise<LodLevel[]> {
     const { url, levels: requests } = ladder;
     this.ladders++;
-    const context = new LodLoadContext(
+    const context = new LadderLoad(
       () => this.source(ladder),
       this.options.onLevel,
       () => {
@@ -278,7 +279,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       }
       return files;
     } finally {
-      for (const object of made) disposeRecursive(object);
+      for (const object of outermost(made)) disposeRecursive(object);
       // A simplified build draws with the source's materials, which are freed with the source.
       if (built) disposeRecursive(built, { materials: request.type !== "simplify" });
     }
@@ -298,7 +299,12 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     if (typeof low === "string") parts.low = own(await this.loadAsset(sourceRelativeURL(low, url)));
     else if (low) parts.low = own(objectMade(await this.make((context) => low({ ...context, source })), "low"));
     if (typeof interior === "string") parts.interior = [...own(await this.loadAsset(sourceRelativeURL(interior, url))).children];
-    else if (interior) parts.interior = roomsOf(await this.make((context) => interior({ ...context, source }))).map(own);
+    else if (interior) {
+      const rooms: unknown = await this.make((context) => interior({ ...context, source }));
+      // Owned before they are checked, so that the rooms of a result refused are freed too.
+      if (Array.isArray(rooms)) for (const room of rooms) if (isObject3D(room)) own(room);
+      parts.interior = roomsOf(rooms);
+    }
     return parts;
   }
 
@@ -426,8 +432,8 @@ function roomsOf(result: unknown): Object3D[] {
   return result;
 }
 
-/** The parts of a baked level beside its source. */
-interface BakedParts {
-  low?: Object3D;
-  interior?: Object3D[];
+/** `objects` without repeats or objects inside another of them: each tree once, to free. */
+function outermost(objects: readonly Object3D[]): Object3D[] {
+  const unique = [...new Set(objects)];
+  return unique.filter((object) => !unique.some((other) => other !== object && isPartOf(object, other)));
 }

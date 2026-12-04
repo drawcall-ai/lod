@@ -126,37 +126,27 @@ describe("CachedLodLoader", () => {
     expect(load).toHaveBeenCalledTimes(4);
   }, 120_000);
 
-  it("bakes onto a low shell made inline and rooms of the source, which it frees once, with the source", async () => {
-    const made = vi.fn();
+  it("bakes onto rooms picked from the source, which it frees once with the source, and frees a fresh shell and room", async () => {
     const freed = vi.fn();
+    const watched = <T extends Mesh>(mesh: T, name: string) => {
+      mesh.geometry.addEventListener("dispose", () => freed(name));
+      return mesh;
+    };
     const request: LodRequest = {
-      source: () => {
-        const rooms = [...interior().children];
-        for (const room of rooms) room.traverse((node) => node instanceof Mesh && node.geometry.addEventListener("dispose", freed));
-        return house().add(...rooms);
-      },
+      source: () => house().add(watched(interior(), "source room")),
       levels: [
-        {
-          type: "baked",
-          low: () => {
-            made("low");
-            return box();
-          },
-          interior: ({ source }) => {
-            made("interior");
-            return source.children.slice(house().children.length);
-          },
-          textureSize: 32,
-          maxPixels: 100,
-        },
+        { type: "baked", low: () => watched(box(), "low"), interior: ({ source }) => source.children.slice(-1), textureSize: 32, maxPixels: 100 },
+        { type: "baked", low: () => box(), interior: () => [watched(interior(), "fresh room")], textureSize: 32, maxPixels: 50 },
       ],
     };
-    const baked = await (await new CachedLodLoader().loadAsync(request))[1]?.load?.();
-    expect(made.mock.calls.flat().sort()).toEqual(["interior", "low"]);
-    if (!(baked instanceof Mesh) || !(baked.material instanceof InteriorMappingMaterial)) throw new Error("Expected baked windows");
-    expect(baked.material.rooms?.boxes).toHaveLength(1);
-    // The source measured for the shape, then built from: freed once, its room with it.
-    expect(freed).toHaveBeenCalledTimes(1);
+    const levels = await new CachedLodLoader().loadAsync(request);
+    for (const level of levels.slice(1)) {
+      const baked = await level.load?.();
+      if (!(baked instanceof Mesh) || !(baked.material instanceof InteriorMappingMaterial)) throw new Error("Expected baked windows");
+      expect(baked.material.rooms?.boxes).toHaveLength(1);
+    }
+    // Each level builds from a source of its own, freed with its room; the shell and the fresh room are freed after their build.
+    expect(freed.mock.calls.flat().sort()).toEqual(["fresh room", "low", "source room", "source room"]);
   }, 120_000);
 
   it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {

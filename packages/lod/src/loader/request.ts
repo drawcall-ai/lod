@@ -66,7 +66,7 @@ export interface LodLevelContext extends LodContext {
  */
 export type LodSource = (context: LodContext) => Object3D | Promise<Object3D>;
 
-/** Make the low shell of a baked level, fresh as a source is: the loader disposes it unless it is part of `source`. */
+/** Make the low shell of a baked level, fresh as a source is: the loader disposes it. */
 export type LodLow = (context: LodLevelContext) => Object3D | Promise<Object3D>;
 
 /**

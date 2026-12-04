@@ -27,7 +27,6 @@ import { boundingBox, forEachMesh } from "../source/detail.js";
 import { area, merge } from "../source/surface.js";
 import { mipmaps, type Mip } from "../mips.js";
 import { isImpostorMesh, isPartOf, placeLike } from "../three.js";
-import { at } from "../at.js";
 import { renderFaces } from "./interior/faces.js";
 import { InteriorMappingMaterial } from "./interior/material.js";
 import { readBoxes, type Room } from "./interior/rooms.js";
@@ -93,15 +92,14 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   const { interior, renderer } = options;
   checkBakeRenderer(renderer, "bakeMesh");
   if (!interior) return bake(source, options, null);
-  const rooms = interior.map((object) => ({ object, placement: placementOf(object, source) }));
+  const rooms = interior.map((object) => ({ object, placement: placementOf(object, source), visible: object.visible }));
   const boxes = readBoxes(rooms);
   // Hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.
-  const visible = interior.map((room) => room.visible);
   for (const room of interior) room.visible = false;
   try {
     return await bake(source, options, { rooms, boxes });
   } finally {
-    interior.forEach((room, i) => (room.visible = at(visible, i)));
+    for (const { object, visible } of rooms) object.visible = visible;
   }
 }
 

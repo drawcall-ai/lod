@@ -8,10 +8,11 @@ const MAX_ROOMS = 42;
 /** Share of the smaller box two rooms may overlap by: walls that meet, not rooms inside rooms. */
 const OVERLAP = 0.02;
 
-/** A room to bake: its object and where it sits in the source's own space. */
+/** A room to bake: its object, where it sits in the source's own space, and whether it is shown. */
 export interface Room {
   object: Object3D;
   placement: Matrix4;
+  visible: boolean;
 }
 
 /**
@@ -30,15 +31,15 @@ export function readBoxes(rooms: readonly Room[]): Box3[] {
           `bakeMesh: the interior has a light ("${node.name}"); bake the lamps' light into the rooms' materials, as a light map, or give lamps emissive materials`,
         );
     });
-  if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms");
+  if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms (an asset interior's rooms are its scene's children)");
   if (rooms.length > MAX_ROOMS) throw new Error(`bakeMesh: the interior has ${rooms.length} rooms, at most ${MAX_ROOMS} are supported`);
+  const name = (i: number) => `${i} ("${rooms[i]?.object.name}")`;
   const boxes = rooms.map(({ object, placement }, i) => {
     const box = new Box3();
     forEachVertex(object, (p) => box.expandByPoint(p.applyMatrix4(placement)));
-    if (box.isEmpty()) throw new Error(`bakeMesh: room ${i} ("${object.name}") of the interior draws nothing`);
+    if (box.isEmpty()) throw new Error(`bakeMesh: room ${name(i)} of the interior draws nothing`);
     return box;
   });
-  const name = (i: number) => `${i} ("${rooms[i]?.object.name}")`;
   boxes.forEach((a, i) =>
     boxes.slice(i + 1).forEach((b, k) => {
       const shared = volume(a.clone().intersect(b));

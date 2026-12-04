@@ -27,7 +27,6 @@ import {
   materialMetalness,
   materialOpacity,
   materialRoughness,
-  materialTransmission,
   max,
   mrt,
   normalView,
@@ -145,6 +144,9 @@ const scalar = (node: Node, builder: NodeBuilder): Node<"float"> => {
   return node;
 };
 
+/** A material's float slot, built as the float it is. */
+const scalarOf = (node: Node): Node<"float"> => Fn((builder) => scalar(node, builder))();
+
 function bakeMaterial(source: Material, settings: BakeSettings): { material: NodeMaterial; emits: boolean; specular: boolean } {
   const material = toStandard(source);
   const position = material.positionNode;
@@ -164,7 +166,7 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   // colour, as if the pane were dark and opaque, which leaves its reflection.
   const blended = material.transparent;
   const { opacityNode } = material;
-  const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? Fn((builder) => scalar(opacityNode, builder))() : materialOpacity;
+  const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? scalarOf(opacityNode) : materialOpacity;
   const coverage = blended ? diffuseColor.a.div(max(opacity, 1e-4)) : material.alphaToCoverage ? diffuseColor.a : float(1);
   // Blending would mix the outputs with the cleared background; coverage carries alpha
   // instead. Without normal blending three also writes the alpha (not opaque).
@@ -217,7 +219,7 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
 function transmissionOf(material: NodeMaterial): Node<"float"> {
   if (!isPhysicalNode(material)) return float(0);
   const { transmissionNode } = material;
-  return transmissionNode ? Fn((builder) => scalar(transmissionNode, builder))() : materialTransmission;
+  return transmissionNode ? scalarOf(transmissionNode) : float(material.transmission);
 }
 
 /** Whether `material` emits light: an emissive node, colour × intensity, or map. */

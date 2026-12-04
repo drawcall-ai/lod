@@ -65,24 +65,24 @@ export async function renderFaces(rooms: readonly Room[], boxes: readonly Box3[]
   const scene = new Scene().add(ambient);
   const copies: BakeCopy[] = [];
   try {
-    for (const { object, placement } of rooms) {
+    for (const { object, placement, visible } of rooms) {
       const baked = await bakeCopy(object);
       copies.push(baked);
       const copy = baked.root;
       copy.matrixAutoUpdate = false;
       copy.matrix.copy(placement);
-      copy.visible = true;
+      copy.visible = visible;
       showDetail(copy);
       scene.add(copy);
     }
-    return await shootFaces(scene, ambient, boxes, size, renderer);
+    return await renderRooms(scene, ambient, boxes, size, renderer);
   } finally {
     for (const baked of copies) baked.dispose();
   }
 }
 
 /** `renderFaces` of the rooms in `scene`, which `ambient` lights. */
-async function shootFaces(scene: Scene, ambient: AmbientLight, boxes: readonly Box3[], size: number, renderer: Renderer): Promise<Faces> {
+async function renderRooms(scene: Scene, ambient: AmbientLight, boxes: readonly Box3[], size: number, renderer: Renderer): Promise<Faces> {
   scene.updateMatrixWorld(true);
   const span = 1 + 2 / size;
   const camera = new PerspectiveCamera(MathUtils.radToDeg(2 * Math.atan(span)), 1);

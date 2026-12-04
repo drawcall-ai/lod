@@ -90,10 +90,10 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   it("bakes the exterior alone and flags the glass texels as windows into the room behind", async () => {
     const plain = await bakeMesh(house(), { renderer: bakeRenderer, low: box(), textureSize: 64 });
     const source = house();
-    const rooms = interior();
-    source.add(rooms);
-    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 64, interior: rooms.children });
-    expect(rooms.children.every((room) => room.visible)).toBe(true);
+    const room = interior();
+    source.add(room);
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 64, interior: [room] });
+    expect(room.visible).toBe(true);
     expect(colors(baked)).toEqual(colors(plain));
     const data = windows(baked);
     const shares = data.filter((_, i) => i % 2 === 1 && data[i] !== 0);
@@ -107,15 +107,15 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
     const glass = new MeshStandardNodeMaterial({ color: 0xc8d8e0, roughness: 0.2, transparent: true });
     glass.opacityNode = float(0.25);
     const noded = interior();
-    const byNode = await bakeMesh(house(glass).add(noded), { renderer: bakeRenderer, low: box(), textureSize: 64, interior: noded.children });
+    const byNode = await bakeMesh(house(glass).add(noded), { renderer: bakeRenderer, low: box(), textureSize: 64, interior: [noded] });
     expect(colors(byNode)).toEqual(colors(plain));
     expect(windows(byNode)).toEqual(data);
   });
 
   it("shows the room through the window, its far wall head-on and a side wall from aside", async () => {
-    const rooms = interior();
-    const source = house().add(rooms);
-    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: rooms.children });
+    const room = interior();
+    const source = house().add(room);
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: [room] });
     const front = new Vector3(0, 0, 5);
     const aside = new Vector3(3.5, 0, 3.6);
     // Head-on, the far wall: lit by the light reaching the window, at any intensity.
@@ -131,10 +131,10 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("looks into the rooms of a moved source placed in its levels, from a Lod turned whole and one turned by its instance", async () => {
-    const rooms = interior();
-    const source = house().add(rooms);
+    const room = interior();
+    const source = house().add(room);
     source.position.set(0.3, 0, 0);
-    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: rooms.children });
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: [room] });
     const turn = new Matrix4().makeRotationY(0.4);
     // Turned in its levels' objects and turned back by the Lod, which turns it by `turn` in all.
     const placed = (object: Object3D) => new Group().rotateY(0.5).add(object);
@@ -158,8 +158,8 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("leaves a headset's fragment stage the instance's placement to the vertex stage, for a coloured, double-sided, shadowed level", async () => {
-    const rooms = interior();
-    const baked = await bakeMesh(house().add(rooms), { low: box(), textureSize: 32, interior: rooms.children, renderer: bakeRenderer });
+    const room = interior();
+    const baked = await bakeMesh(house().add(room), { low: box(), textureSize: 32, interior: [room], renderer: bakeRenderer });
     baked.traverse((node) => {
       if (node instanceof Mesh) for (const material of [node.material].flat()) material.side = DoubleSide;
     });
@@ -207,8 +207,8 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("takes the derivatives that pick a room's mip where every pixel of a quad takes them", async () => {
-    const rooms = interior();
-    const baked = await bakeMesh(house().add(rooms), { low: box(), textureSize: 128, interior: rooms.children, renderer: bakeRenderer });
+    const room = interior();
+    const baked = await bakeMesh(house().add(room), { low: box(), textureSize: 128, interior: [room], renderer: bakeRenderer });
     const scene = new Scene().add(baked, new AmbientLight());
     const camera = new PerspectiveCamera(30, 1, 0.1, 100);
     camera.position.set(6, 1.5, 14);
@@ -223,8 +223,8 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("reports an environment node it cannot light the rooms with", async () => {
-    const rooms = interior();
-    const baked = await bakeMesh(house().add(rooms), { low: box(), textureSize: 32, interior: rooms.children, renderer: bakeRenderer });
+    const room = interior();
+    const baked = await bakeMesh(house().add(room), { low: box(), textureSize: 32, interior: [room], renderer: bakeRenderer });
     const scene = new Scene().add(baked);
     scene.environmentNode = vec3(1);
     const camera = new PerspectiveCamera(30, 1, 0.1, 100);
@@ -256,9 +256,8 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
       front.add(new Mesh(new PlaneGeometry(w, h), frame).translateX(x).translateY(y));
     // Room B behind it, blue.
     const back = new Mesh(new BoxGeometry(1.8, 1.8, 0.9), new MeshBasicMaterial({ color: 0x2040d0, side: BackSide })).translateZ(-0.45);
-    const rooms = new Group().add(front, back);
-    const source = house().add(rooms);
-    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: rooms.children });
+    const source = house().add(front, back);
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 128, interior: [front, back] });
     const eye = new Vector3(0, 0, 5);
     const [real, fake] = [windowColor(await render(source, eye)), windowColor(await render(baked, eye))];
     expect(fake[2]).toBeGreaterThan(fake[0] + 60);
@@ -266,9 +265,9 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("draws the reflection of fully transmissive glass over the room", async () => {
-    const rooms = interior();
-    const source = house(new MeshPhysicalMaterial({ roughness: 0.3, transmission: 1 })).add(rooms);
-    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 64, interior: rooms.children });
+    const room = interior();
+    const source = house(new MeshPhysicalMaterial({ roughness: 0.3, transmission: 1 })).add(room);
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: box(), textureSize: 64, interior: [room] });
     const eye = new Vector3(0, 0, 5);
     // A sun behind the eye: its highlight sits on the glass, the room is not lit by it.
     const dull = windowColor(await render(baked, eye, undefined, 0.6));
@@ -277,8 +276,8 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it.each([false, true])("draws the room under a shadow-casting sun (cascaded: %s)", async (cascaded) => {
-    const rooms = interior();
-    const baked = await bakeMesh(house().add(rooms), { low: box(), textureSize: 64, interior: rooms.children, renderer: bakeRenderer });
+    const room = interior();
+    const baked = await bakeMesh(house().add(room), { low: box(), textureSize: 64, interior: [room], renderer: bakeRenderer });
     const eye = new Vector3(0, 0, 5);
     const sun = new DirectionalLight(0xffffff, 3);
     sun.position.set(2, 4, 5);
@@ -300,13 +299,13 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
 
   it("shares one program between the materials of buildings with as many rooms", async () => {
     const bake = async (tint?: number) => {
-      const rooms = interior();
+      const room = interior();
       if (tint !== undefined)
-        rooms.traverse((object) => {
+        room.traverse((object) => {
           if (!(object instanceof Mesh)) return;
           for (const material of [object.material].flat()) if ("color" in material && material.color instanceof Color) material.color.setHex(tint);
         });
-      return bakeMesh(house().add(rooms), { low: box(), textureSize: 64, interior: rooms.children, renderer: bakeRenderer });
+      return bakeMesh(house().add(room), { low: box(), textureSize: 64, interior: [room], renderer: bakeRenderer });
     };
     const [a, b] = [await bake(), await bake(0xd08020)];
     const scene = new Scene().add(a, new AmbientLight());
@@ -359,9 +358,9 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("refuses lights in the interior, and fails when no glass looks into a room", async () => {
-    const lit = [...interior().children];
-    must(lit[0]).add(new PointLight());
-    await expect(bakeMesh(house().add(...lit), { low: box(), textureSize: 32, interior: lit, renderer: bakeRenderer })).rejects.toThrow(/light/);
+    const lit = interior();
+    lit.add(new PointLight());
+    await expect(bakeMesh(house().add(lit), { low: box(), textureSize: 32, interior: [lit], renderer: bakeRenderer })).rejects.toThrow(/light/);
     const away = new Mesh(new BoxGeometry(0.5, 0.5, 0.5), new MeshBasicMaterial()).translateX(5);
     await expect(bakeMesh(house(), { renderer: bakeRenderer, low: box(), textureSize: 32, interior: [away] })).rejects.toThrow(/no glass/);
   });

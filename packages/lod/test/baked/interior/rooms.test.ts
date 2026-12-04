@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { readBoxes } from "../../../src/baked/interior/rooms.js";
 
 it("reads each room's box where it is placed, and refuses rooms that overlap", () => {
-  const room = (x: number) => ({ object: new Mesh(new BoxGeometry(1, 2, 1)), placement: new Matrix4().makeTranslation(x, 1, 0) });
+  const room = (x: number) => ({ object: new Mesh(new BoxGeometry(1, 2, 1)), placement: new Matrix4().makeTranslation(x, 1, 0), visible: true });
   const boxes = readBoxes([room(-0.5), room(0.5)]);
   expect(boxes.map(({ min, max }) => [...min.toArray(), ...max.toArray()])).toEqual([
     [-1, 0, -0.5, 0, 2, 0.5],
