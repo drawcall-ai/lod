@@ -31,7 +31,7 @@ export function readBoxes(rooms: readonly Room[]): Box3[] {
           `bakeMesh: the interior has a light ("${node.name}"); bake the lamps' light into the rooms' materials, as a light map, or give lamps emissive materials`,
         );
     });
-  if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms (an asset interior's rooms are its scene's children)");
+  if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms");
   if (rooms.length > MAX_ROOMS) throw new Error(`bakeMesh: the interior has ${rooms.length} rooms, at most ${MAX_ROOMS} are supported`);
   const name = (i: number) => `${i} ("${rooms[i]?.object.name}")`;
   const boxes = rooms.map(({ object, placement }, i) => {

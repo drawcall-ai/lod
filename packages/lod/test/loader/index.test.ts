@@ -149,6 +149,12 @@ describe("CachedLodLoader", () => {
     expect(freed.mock.calls.flat().sort()).toEqual(["fresh room", "low", "source room", "source room"]);
   }, 120_000);
 
+  it("refuses an inline low that is part of the source", async () => {
+    const request: LodRequest = { source: () => house(), levels: [{ type: "baked", low: ({ source }) => source.children[0] ?? box(), maxPixels: 100 }] };
+    const levels = await new CachedLodLoader().loadAsync(request);
+    await expect(levels[1]?.load?.()).rejects.toThrow(/shell of its own/);
+  });
+
   it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
     const { manager, load } = sourceFixture(() => {
       const map = new DataTexture(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]), 2, 1);

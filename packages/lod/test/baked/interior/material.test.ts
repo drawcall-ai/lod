@@ -103,7 +103,7 @@ describe("interiors", { timeout: GPU_TIMEOUT }, () => {
     expect(new Set(shares)).toEqual(new Set([191]));
     // Every texel names the room, so filtering across the window's edge finds it.
     expect(new Set(data.filter((_, i) => i % 2 === 0))).toEqual(new Set([1]));
-    // Glass whose opacity is its node, as a material table's is, bakes alike.
+    // Glass whose opacity is a node bakes alike.
     const glass = new MeshStandardNodeMaterial({ color: 0xc8d8e0, roughness: 0.2, transparent: true });
     glass.opacityNode = float(0.25);
     const noded = interior();

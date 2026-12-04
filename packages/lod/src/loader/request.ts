@@ -55,7 +55,10 @@ export interface LodContext {
   manager: LoadingManager;
 }
 
-/** What an inline low shell or interior is called with: also the source the level is built from. */
+/**
+ * What an inline low shell or interior is called with: also the source the level is built from, to leave as it is, as
+ * Node builds every level from one source.
+ */
 export interface LodLevelContext extends LodContext {
   source: Object3D;
 }
