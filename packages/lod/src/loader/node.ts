@@ -53,7 +53,7 @@ export class CachedLodLoader extends BrowserCachedLodLoader {
 
   /**
    * A `file:` URL in the public directory as its served path; others as in browsers, from an app served at the root:
-   * paths here, as written or as the cache plugin's `setPath` gives them, leave out the base `basePath` holds.
+   * paths here, as written or as the cache plugin's `setPath` gives them, leave out Vite's base.
    */
   protected override publicPath(url: string): string {
     if (!url.startsWith("file:")) return publicPath(url, "/");
@@ -84,11 +84,6 @@ class SessionLoader extends BrowserCachedLodLoader {
   /** The ladder's levels, loaded from its served path. */
   loadLevels(): Promise<LodLevel[]> {
     return this.loadLadder({ ...this.ladder, url: this.ladder.key });
-  }
-
-  /** Entries on disk: the cache's URL, which only browsers read, is not resolved through the manager, which maps to files. */
-  protected override cacheOptions(): { basePath: string; root: string | undefined } {
-    return { basePath: "/_cache/", root: this.options.root };
   }
 
   /** A load an inline source starts gets its own session, keyed on served paths rather than the files they map to. */

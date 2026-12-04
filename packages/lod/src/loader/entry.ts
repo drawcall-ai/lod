@@ -1,4 +1,4 @@
-import { CacheEntry, type CacheEntryOptions, type Value } from "@drawcall/cache";
+import { CacheEntry, type Value } from "@drawcall/cache";
 import type { BlockFormat } from "../blocks/index.js";
 import type { Derived } from "./level.js";
 import { derived, inferredImpostor, type Ladder } from "./request.js";
@@ -19,12 +19,12 @@ const version = "lod-level@32";
 export function entryOf(
   ladder: Ladder,
   of: number | "shape",
-  { basePath, root }: Pick<CacheEntryOptions, "basePath" | "root">,
+  root: string | undefined,
   format: BlockFormat | null = null,
 ): CacheEntry {
   const level = of === "shape" ? { type: of, impostors: ladder.levels.filter(inferredImpostor).map(parameters) } : parameters(derived(ladder.levels, of));
   const value = { url: ladder.key, ...(ladder.source && { source: ladder.source }), level, ...(format && { format }) };
-  return new CacheEntry({ basePath, root, version, dependencies: { level: { value } } });
+  return new CacheEntry({ root, version, dependencies: { level: { value } } });
 }
 
 /**

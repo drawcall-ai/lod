@@ -1,4 +1,4 @@
-import { bakeImpostor, cache, CacheEntry, gltsScene, sourceFixture } from "./fixture.js";
+import { bakeImpostor, cache, CacheEntry, gltsScene, publicURL, sourceFixture } from "./fixture.js";
 import { describe, expect, it, vi } from "vitest";
 import { box } from "../box.js";
 import { house, interior } from "../house.js";
@@ -31,7 +31,10 @@ import { drawnMeshes } from "../instanced/fixture.js";
 import { sizeOf } from "../../src/textures.js";
 import { must } from "../must.js";
 
-vi.mock("@drawcall/cache", async () => ({ CacheEntry: (await import("./fixture.js")).CacheEntry }));
+vi.mock("@drawcall/cache", async () => {
+  const { CacheEntry, publicURL } = await import("./fixture.js");
+  return { CacheEntry, publicURL };
+});
 vi.mock("../../src/impostor/bake/index.js", async () => ({ bakeImpostor: (await import("./fixture.js")).bakeImpostor }));
 
 describe("CachedLodLoader", () => {
@@ -499,14 +502,16 @@ describe("CachedLodLoader", () => {
     expect([coldImpostor, warmImpostor].map((object) => (object instanceof ImpostorMesh ? object.options.parallax : undefined))).toEqual([1, 0]);
   });
 
-  it("stores levels below the prefix its manager serves the app at, keyed as at the root", async () => {
+  it("keys levels of an app served below Vite's base as at the root", async () => {
     const request: LodRequest = { url: "/prefix.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] };
     const source = () => new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+    cache.base = "/app/";
     const prefixed = sourceFixture(source, /\.glb$/).manager;
-    prefixed.setURLModifier((url) => (url.startsWith("/") ? `/app${url}` : url));
+    prefixed.setURLModifier((url) => (url.startsWith("/") ? publicURL(url) : url));
     const cold = await new CachedLodLoader(prefixed).loadAsync(request);
     await cold[1]?.load?.();
-    expect(cache.saved.map(({ options }) => options.basePath)).toEqual(["/app/_cache/", "/app/_cache/"]);
+    expect(cache.saved).toHaveLength(2);
+    cache.base = "/";
     cache.loaded.length = 0;
     const root = await new CachedLodLoader(sourceFixture(source, /\.glb$/).manager).loadAsync(request);
     await root[1]?.load?.();

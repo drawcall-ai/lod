@@ -5,6 +5,8 @@ import { boundingBox } from "../../src/source/detail.js";
 import type { Impostor } from "../../src/impostor/impostor.js";
 
 export const cache = {
+  /** Vite's base, below which the page serves public files. */
+  base: "/",
   files: new Map<string, Uint8Array>(),
   /** Whether each load() hit. */
   loaded: new Array<boolean>(),
@@ -35,6 +37,9 @@ export class CacheEntry {
   }
 }
 
+/** @drawcall/cache's `publicURL` in browsers, for public file paths: the path below Vite's base. */
+export const publicURL = (path: string) => cache.base + path.replace(/^\//, "");
+
 /** A minimal impostor with the box a real bake of `source` has. */
 export function impostorOf(source: Object3D): Impostor {
   const box = boundingBox(source);
@@ -53,6 +58,7 @@ export function impostorOf(source: Object3D): Impostor {
 export const bakeImpostor = vi.fn<(source: Object3D, renderer: Renderer) => Promise<Impostor>>(async (source) => impostorOf(source));
 
 beforeEach(() => {
+  cache.base = "/";
   cache.loaded.length = cache.saved.length = 0;
   cache.files.clear();
   bakeImpostor.mockReset().mockImplementation(async (source) => impostorOf(source));
