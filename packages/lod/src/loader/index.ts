@@ -1,6 +1,6 @@
 import { Box3, Group, Loader, LoadingManager, type Object3D, type WebGPURenderer } from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import type { CacheEntry, CacheEntryOptions, Input } from "@drawcall/cache";
+import { publicURL, type CacheEntry, type CacheEntryOptions, type Input } from "@drawcall/cache";
 import { at } from "../at.js";
 import { createBakeRenderer } from "../bake.js";
 import { disposeRecursive } from "../dispose.js";
@@ -15,17 +15,12 @@ import { LodLoadContext } from "./context.js";
 import { entryOf } from "./entry.js";
 import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Shape } from "./level.js";
 import { derived, inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
-import { appBase, assetPath, publicPath, sourceRelativeURL } from "./url.js";
+import { assetPath, publicPath, sourceRelativeURL } from "./url.js";
 
 // The loader: it describes a ladder of levels from a source, builds each level when loaded and the cache lacks it,
 // and stores it.
 
 export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> {
-  /**
-   * Browsers: the URL the app serves its cache at. Defaults to `/_cache/` as the manager resolves it, so a URL modifier
-   * that serves the app's root-absolute URLs below a prefix, such as `/app/`, serves the cache there too.
-   */
-  basePath?: string;
   /**
    * Apply runtime effects when a level arrives, before draws compile. Does not change built content or bounds.
    * `index` is the returned ladder's: 0 is the source, and `levels[i]` arrives as `i + 1`. Set `castShadow` and
@@ -112,7 +107,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
         context.setDescribed(
           last,
           this.drawnFormat(ladder, last)
-            .then((format) => entryOf(ladder, last, this.cacheOptions(), format).load())
+            .then((format) => entryOf(ladder, last, this.options.root, format).load())
             .catch(() => undefined),
         );
       const shape = await this.describe(ladder, () => context.source());
@@ -170,7 +165,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    * `texelPixels` of the impostors without `maxPixels`, so a browser describes them without reading their atlases.
    */
   private async describe(ladder: Ladder, source: () => Promise<Object3D>): Promise<Shape> {
-    const entry = entryOf(ladder, "shape", this.cacheOptions());
+    const entry = entryOf(ladder, "shape", this.options.root);
     const stored = await entry.load();
     const texels: number[] = [];
     if (this.buildsAll) {
@@ -209,7 +204,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    */
   private async store(ladder: Ladder, index: number, source: () => Promise<Object3D>): Promise<Uint8Array> {
     const formats = derived(ladder.levels, index).type === "impostor" ? BLOCK_FORMATS : [null];
-    const entries = formats.map((format) => ({ format, entry: entryOf(ladder, index, this.cacheOptions(), format) }));
+    const entries = formats.map((format) => ({ format, entry: entryOf(ladder, index, this.options.root, format) }));
     const stored = await Promise.all(entries.map(({ entry }) => entry.load()));
     if (stored.every((bytes) => bytes !== undefined)) return at(stored, 0);
     return at(await this.build(ladder, index, await source(), entries), 0);
@@ -221,12 +216,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    * script.
    */
   protected publicPath(url: string): string {
-    return publicPath(url, appBase(this.cacheOptions().basePath));
-  }
-
-  /** Where its levels' entries are: at `basePath`, else at `/_cache/` as the manager resolves the app's URLs. */
-  protected cacheOptions(): { basePath: string; root: string | undefined } {
-    return { basePath: this.options.basePath ?? this.manager.resolveURL("/_cache/"), root: this.options.root };
+    // The public file URL of the empty path is the app's base.
+    return publicPath(url, publicURL(""));
   }
 
   /** The files and packages what this loader built so far was built from: none in browsers, which do not save. */
@@ -245,7 +236,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     described: Promise<Uint8Array | undefined> | undefined,
   ): Promise<Uint8Array> {
     const format = await this.drawnFormat(ladder, index);
-    const entry = entryOf(ladder, index, this.cacheOptions(), format);
+    const entry = entryOf(ladder, index, this.options.root, format);
     const bytes = (await described) ?? (await entry.load());
     if (bytes) {
       if (spare) disposeRecursive(spare);
