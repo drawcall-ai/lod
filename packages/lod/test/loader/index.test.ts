@@ -1,7 +1,7 @@
 import { bakeImpostor, cache, CacheEntry, gltsScene, publicURL, sourceFixture } from "./fixture.js";
 import { describe, expect, it, vi } from "vitest";
 import { box } from "../box.js";
-import { house, interior } from "../house.js";
+import { house, room } from "../house.js";
 import {
   BoxGeometry,
   CompressedTexture,
@@ -99,7 +99,7 @@ describe("CachedLodLoader", () => {
     });
     const handler = new Loader<Object3D>();
     const load = vi.fn(async (url: string) => {
-      const scene = url === "models/rooms.glts#bake" ? interior() : url === "models/house.glts?part=low" ? box() : house().add(interior());
+      const scene = url === "models/rooms.glts#bake" ? room() : url === "models/house.glts?part=low" ? box() : house().add(room());
       return gltsScene(...(scene instanceof Group ? [...scene.children] : [scene]));
     });
     handler.loadAsync = load;
@@ -133,10 +133,10 @@ describe("CachedLodLoader", () => {
       return mesh;
     };
     const request: LodRequest = {
-      source: () => house().add(watched(interior(), "source room")),
+      source: () => house().add(watched(room(), "source room")),
       levels: [
         { type: "baked", low: () => watched(box(), "low"), interior: ({ source }) => source.children.slice(-1), textureSize: 32, maxPixels: 100 },
-        { type: "baked", low: () => box(), interior: () => [watched(interior(), "fresh room")], textureSize: 32, maxPixels: 50 },
+        { type: "baked", low: () => box(), interior: () => [watched(room(), "fresh room")], textureSize: 32, maxPixels: 50 },
       ],
     };
     const levels = await new CachedLodLoader().loadAsync(request);

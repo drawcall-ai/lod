@@ -308,7 +308,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     } else if (interior) {
       const rooms: unknown = await this.make((context) => interior({ ...context, source }));
       // Owned before they are checked, so that the rooms of a result refused are freed too.
-      if (Array.isArray(rooms)) for (const room of rooms) if (isObject3D(room)) own(room);
+      for (const room of [rooms].flat()) if (isObject3D(room)) own(room);
       parts.interior = roomsOf(rooms);
     }
     return parts;

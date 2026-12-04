@@ -92,6 +92,7 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   const { interior, renderer } = options;
   checkBakeRenderer(renderer, "bakeMesh");
   if (!interior) return bake(source, options, null);
+  if (interior.some((room) => isPartOf(source, room))) throw new Error("bakeMesh: a room of the interior holds the source: pick rooms inside it");
   const rooms = interior.map((object) => ({ object, placement: placementOf(object, source), visible: object.visible }));
   const boxes = readBoxes(rooms);
   // Hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.

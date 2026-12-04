@@ -28,7 +28,7 @@ const WALLS = [0xd03020, 0x20b040, 0xe0e0e0, 0x806040, 0x101010, 0x2040d0];
  * One room filling the house, its walls in `WALLS`: the far wall (-z) lit by the scene,
  * the others glowing (unlit) in their colours.
  */
-export function interior(): Mesh {
+export function room(): Mesh {
   const walls = WALLS.map((color, i) =>
     i === 5 ? new MeshStandardMaterial({ color, roughness: 1, side: BackSide }) : new MeshBasicMaterial({ color, side: BackSide }),
   );
