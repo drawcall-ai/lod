@@ -14,12 +14,15 @@ const OVERLAP = 0.02;
  *
  * Lights are refused: wherever the source draws they would be scene lights, so every
  * switch to or from it changes the scene's light count (and recompiles every lit
- * material), and a Lod's templates light nothing. Lamps glow with emissive
- * materials instead.
+ * material), and a Lod's templates light nothing. Light baked into the rooms' materials,
+ * as a light map, or emissive lamps, shows as it is instead.
  */
 export function readBoxes(interior: Object3D, placement: Matrix4): Box3[] {
   interior.traverse((node) => {
-    if (isLight(node)) throw new Error(`bakeMesh: the interior has a light ("${node.name}"); give lamps emissive materials instead`);
+    if (isLight(node))
+      throw new Error(
+        `bakeMesh: the interior has a light ("${node.name}"); bake the lamps' light into the rooms' materials, as a light map, or give lamps emissive materials`,
+      );
   });
   const rooms = interior.children;
   if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms: each direct child of it is one room");

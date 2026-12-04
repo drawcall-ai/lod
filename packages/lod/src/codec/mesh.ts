@@ -139,7 +139,7 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
   const map = maps.length
     ? await writeMaps(maps, object, maxPixels, renderer ?? refuse("maps without a renderer to read them; pass one made with createBakeRenderer"), files)
     : [];
-  return pack({ version: 4, root, geometry, material, map }, files);
+  return pack({ version: 5, root, geometry, material, map }, files);
 }
 
 /**
@@ -149,7 +149,7 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
 export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
   const { header, files } = await unpack(input, fail);
   const meta = record(header);
-  if (meta.version !== 4) fail("unsupported version; encode it again");
+  if (meta.version !== 5) fail("unsupported version; encode it again");
   const decoder = meshoptDecoder();
   async function attribute(value: unknown): Promise<BufferAttribute> {
     const meta = record(value);

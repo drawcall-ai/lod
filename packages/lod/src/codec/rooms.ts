@@ -3,6 +3,7 @@ import {
   ClampToEdgeWrapping,
   DataArrayTexture,
   DataTexture,
+  HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
   NoColorSpace,
@@ -17,7 +18,8 @@ import {
 import type { Rooms } from "../baked/interior/material.js";
 import { boolean, fail, file, integer, list, number, numbers, record, refuse } from "./fields.js";
 
-// A baked interior's rooms in a mesh file: their boxes, and their data textures exactly, as pixels and mips.
+// A baked interior's rooms in a mesh file: their boxes, and their data textures exactly, as pixels and mips: bytes, or
+// half floats.
 
 /** Add the textures of `rooms` to `files`; returns the rooms' metadata. */
 export function writeRooms(rooms: Rooms, files: Uint8Array[]) {
@@ -58,7 +60,8 @@ function writeTexture(texture: Texture, files: Uint8Array[]) {
     height = integer(base.height);
   const depth = texture instanceof DataArrayTexture ? integer(base.depth) : 1;
   if (
-    texture.type !== UnsignedByteType ||
+    (texture.type !== UnsignedByteType && texture.type !== HalfFloatType) ||
+    (texture.type === HalfFloatType && texture.format !== RGBAFormat) ||
     (texture.format !== RGBAFormat && texture.format !== RGFormat) ||
     texture.minFilter !== LinearMipmapLinearFilter ||
     texture.magFilter !== LinearFilter ||
@@ -75,13 +78,16 @@ function writeTexture(texture: Texture, files: Uint8Array[]) {
     texture.repeat.x !== 1 ||
     texture.repeat.y !== 1 ||
     texture.rotation !== 0 ||
-    (texture.colorSpace !== SRGBColorSpace && texture.colorSpace !== NoColorSpace)
+    (texture.colorSpace !== SRGBColorSpace && texture.colorSpace !== NoColorSpace) ||
+    (texture.type === HalfFloatType && texture.colorSpace === SRGBColorSpace)
   )
     refuse("a room texture with settings no bake makes");
   const channels = texture.format === RGFormat ? 2 : 4;
+  const half = texture.type === HalfFloatType;
   const pixels = (value: unknown, width: number, height: number) => {
-    if (!(value instanceof Uint8Array) || value.byteLength !== width * height * depth * channels) refuse("room texture pixels that do not fill it");
-    return files.push(value) - 1;
+    if (!(value instanceof (half ? Uint16Array : Uint8Array)) || value.length !== width * height * depth * channels)
+      refuse("room texture pixels that do not fill it");
+    return files.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)) - 1;
   };
   const mips = texture.mipmaps.map((value, index) => {
     const mip = record(value);
@@ -95,6 +101,7 @@ function writeTexture(texture: Texture, files: Uint8Array[]) {
     height,
     depth,
     channels,
+    half,
     srgb: texture.colorSpace === SRGBColorSpace,
     anisotropy: texture.anisotropy,
     generateMipmaps: texture.generateMipmaps,
@@ -114,15 +121,20 @@ function readTexture(value: unknown, files: readonly Uint8Array[], array: boolea
     depth = integer(meta.depth);
   const channels = meta.channels === 2 ? 2 : meta.channels === 4 ? 4 : fail("invalid texture channels");
   if (!array && depth !== 1) fail("2D texture with layers");
+  const half = boolean(meta.half);
+  if (half && boolean(meta.srgb)) fail("sRGB half-float texture");
+  if (half && channels !== 4) fail("two-channel half-float texture");
   const pixels = (index: unknown, width: number, height: number) => {
     const data = file(files, index);
-    if (data.byteLength !== width * height * depth * channels) fail("invalid room texture length");
-    // Its own copy: a view would keep the whole file alive with the level.
-    return data.slice();
+    if (data.byteLength !== width * height * depth * channels * (half ? 2 : 1)) fail("invalid room texture length");
+    // Its own copy, which also aligns half floats: a view would keep the whole file alive with the level.
+    const copy = data.slice();
+    return half ? new Uint16Array(copy.buffer) : copy;
   };
   const data = pixels(meta.base, width, height);
   const texture = array ? new DataArrayTexture(data, width, height, depth) : new DataTexture(data, width, height);
   texture.format = channels === 2 ? RGFormat : RGBAFormat;
+  if (half) texture.type = HalfFloatType;
   texture.colorSpace = boolean(meta.srgb) ? SRGBColorSpace : NoColorSpace;
   texture.minFilter = LinearMipmapLinearFilter;
   texture.magFilter = LinearFilter;
