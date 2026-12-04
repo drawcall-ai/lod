@@ -6,9 +6,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 // The built package, as the cache plugin loads it.
-import { CachedLodLoader, type LodRequest } from "../../dist/node.js";
+import { CachedLodLoader, type LodLevelContext, type LodLevelRequest, type LodRequest } from "../../dist/node.js";
 import { GLTSLoader } from "@drawcall/glts";
-import { LoadingManager } from "three/webgpu";
+import { LoadingManager, type Mesh } from "three/webgpu";
+import { box } from "../box.js";
+import { house, room } from "../house.js";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const directory = join(root, "public/_cache");
@@ -102,6 +104,31 @@ it("stores a load under its served path when the process has a document, as a he
     vi.unstubAllGlobals();
   }
   expect(await saved()).toEqual(entries);
+});
+
+it("builds baked levels that pick their rooms from one shared source, which keeps them shown and frees them once", { timeout: 120_000 }, async () => {
+  // Inline functions as the cache plugin marks them.
+  const inline = <F extends object>(id: string, fn: F): F => Object.defineProperty(fn, Symbol.for("@drawcall/cache.function"), { value: id });
+  const rooms: Mesh[] = [];
+  const freed = vi.fn();
+  const baked = (maxPixels: number): LodLevelRequest => ({
+    type: "baked",
+    low: inline("low", () => box()),
+    interior: inline("rooms", ({ source }: LodLevelContext) => source.children.slice(-1)),
+    textureSize: 32,
+    maxPixels,
+  });
+  const source = inline("house", () => {
+    const made = room();
+    made.geometry.addEventListener("dispose", freed);
+    rooms.push(made);
+    return house().add(made);
+  });
+  expect(await new CachedLodLoader().loadAsync({ source, levels: [baked(100), baked(50)] })).toHaveLength(3);
+  // Node builds every level from one source, and frees it as loadAsync resolves.
+  expect(rooms).toHaveLength(1);
+  expect(rooms[0]?.visible).toBe(true);
+  expect(freed).toHaveBeenCalledOnce();
 });
 
 it("builds a binary glTF's levels, which a fresh process decodes, installing page APIs only to decode", { timeout: 120_000 }, async () => {

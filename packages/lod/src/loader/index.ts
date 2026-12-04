@@ -10,11 +10,12 @@ import { BLOCK_FORMATS, adapterFormat, type BlockFormat } from "../blocks/index.
 import { encodeSourceLater } from "../blocks/swap.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
-import { isObject3D, rejectSkinned } from "../three.js";
-import { LodLoadContext } from "./context.js";
+import { isObject3D, isPartOf, rejectSkinned } from "../three.js";
+import { LadderLoad } from "./ladder.js";
 import { entryOf } from "./entry.js";
-import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Shape } from "./level.js";
-import { derived, inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
+import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Derived, type Shape } from "./level.js";
+import { derived, inferredImpostor, normalize, type Ladder, type LodContext, type LodRequest } from "./request.js";
+import type { BakedParts } from "./build.js";
 import { assetPath, publicPath, sourceRelativeURL } from "./url.js";
 
 // The loader: it describes a ladder of levels from a source, builds each level when loaded and the cache lacks it,
@@ -90,7 +91,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   protected async loadLadder(ladder: Ladder): Promise<LodLevel[]> {
     const { url, levels: requests } = ladder;
     this.ladders++;
-    const context = new LodLoadContext(
+    const ladderLoad = new LadderLoad(
       () => this.source(ladder),
       this.options.onLevel,
       () => {
@@ -104,19 +105,19 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
         // A ladder that ends drawn draws its last level at any distance, and nothing before that level loads, so a
         // browser reads it alongside the ladder's; a ladder ending empty may never draw. A failed read misses, and its
         // load reads again.
-        context.setDescribed(
+        ladderLoad.setDescribed(
           last,
           this.drawnFormat(ladder, last)
             .then((format) => entryOf(ladder, last, this.options.root, format).load())
             .catch(() => undefined),
         );
-      const shape = await this.describe(ladder, () => context.source());
+      const shape = await this.describe(ladder, () => ladderLoad.source());
       const box = placedBox(shape);
       if (box.isEmpty()) throw new Error("CachedLodLoader: the source has no visible geometry to measure");
       // Building every level, the loader frees what it loaded with as loadAsync resolves (see the Node loader): no
       // level keeps the spare source, and the source loads again only when a level asks for it.
       if (this.buildsAll) {
-        const spare = context.take();
+        const spare = ladderLoad.take();
         if (spare) disposeRecursive(spare);
       }
       let fit = 0;
@@ -125,26 +126,26 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
         return { texels: shape.texels ? at(shape.texels, fit++) : framePixels(level.resolution) };
       });
       const thresholds = resolveThresholds([{}, ...defaults], "CachedLodLoader");
-      const { hold } = context;
-      const unload = (object: Object3D) => context.unload(object);
+      const { hold } = ladderLoad;
+      const unload = (object: Object3D) => ladderLoad.unload(object);
       // Every Lod made from the levels shares each level's object while it is loaded. The source's load starts
       // synchronously, so it takes the spare before a coarser level demanded in the same tick. Its maps draw as blocks,
       // as stored levels' do; they are marked before onLevel runs, which may add maps the app owns.
       const loadSource = async () => {
-        const source = context.take() ?? (await this.source(ladder));
+        const source = ladderLoad.take() ?? (await this.source(ladder));
         // A source refused here holds what an earlier load drew: it is not freed, which would free that too.
         encodeSourceLater(source);
-        return context.arrive(source, 0);
+        return ladderLoad.arrive(source, 0);
       };
       const deferred: DeferredLevel[] = [
         { ...shared(loadSource, unload), maxPixels: Infinity, box, hold },
         ...requests.map((level, position): DeferredLevel => {
           const index = position + 1;
           const maxPixels = at(thresholds, index);
-          if (level.type === "empty") return { ...shared(async () => context.arrive(new Group(), index), unload), maxPixels, box: new Box3(), hold };
+          if (level.type === "empty") return { ...shared(async () => ladderLoad.arrive(new Group(), index), unload), maxPixels, box: new Box3(), hold };
           const loads = shared(async () => {
-            const bytes = await this.levelBytes(ladder, index, context.take(), context.takeDescribed(index));
-            return context.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
+            const bytes = await this.levelBytes(ladder, index, ladderLoad.take(), ladderLoad.takeDescribed(index));
+            return ladderLoad.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
           }, unload);
           return { ...loads, maxPixels, box: box.clone(), hold };
         }),
@@ -152,7 +153,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       const levels = await preload(deferred, !this.buildsAll);
       return levels;
     } catch (error) {
-      context.fail();
+      ladderLoad.fail();
       this.manager.itemError(url);
       throw error;
     } finally {
@@ -258,20 +259,16 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     entries: readonly { format: BlockFormat | null; entry: CacheEntry }[],
   ): Promise<Uint8Array[]> {
     const request = derived(ladder.levels, index);
-    const load = (name: "low" | "interior") => {
-      const asset = request.type === "baked" ? request[name] : undefined;
-      if (asset === undefined) return undefined;
-      return typeof asset === "function" ? this.make(asset) : this.loadAsset(sourceRelativeURL(asset, ladder.url));
-    };
-    let low: Object3D | undefined, interior: Object3D | undefined, built: Object3D | undefined;
+    // What this build loaded or made for itself, freed once it is built; parts of the source stay the source's.
+    const made: Object3D[] = [];
+    let built: Object3D | undefined;
     try {
       rejectSkinned(source, "CachedLodLoader");
-      low = await load("low");
-      interior = await load("interior");
+      const parts = request.type === "baked" ? await this.parts(request, ladder.url, source, made) : {};
       // Only a miss builds: simplify, the bakes and their WASM stay out of pages whose levels are all stored.
       const { buildLevel } = await import("./build.js");
       const renderer = () => this.bakeRenderer();
-      built = await buildLevel(source, request, { low, interior }, renderer);
+      built = await buildLevel(source, request, parts, renderer);
       const shape = shapeOf(source);
       const files: Uint8Array[] = [];
       for (const { format, entry } of entries) {
@@ -281,10 +278,42 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       }
       return files;
     } finally {
-      for (const object of [interior, low]) if (object) disposeRecursive(object);
+      for (const object of outermost(made)) disposeRecursive(object);
       // A simplified build draws with the source's materials, which are freed with the source.
       if (built) disposeRecursive(built, { materials: request.type !== "simplify" });
     }
+  }
+
+  /**
+   * The low shell and interior rooms a baked level names, loaded from their URLs or made with `source` in hand. What is
+   * not part of `source` goes into `made`, for the build to free.
+   */
+  private async parts(request: Extract<Derived, { type: "baked" }>, url: string, source: Object3D, made: Object3D[]): Promise<BakedParts> {
+    const own = (object: Object3D) => {
+      // Neither part of the source nor holding it, which the build refuses: the source is freed on its own.
+      if (!isPartOf(object, source) && !isPartOf(source, object)) made.push(object);
+      return object;
+    };
+    const { low, interior } = request;
+    const parts: BakedParts = {};
+    if (typeof low === "string") parts.low = own(await this.loadAsset(sourceRelativeURL(low, url)));
+    else if (low) {
+      parts.low = own(objectMade(await this.make((context) => low({ ...context, source })), "low"));
+      // The exterior's bake would project the source onto the shell it holds.
+      if (isPartOf(parts.low, source) || isPartOf(source, parts.low))
+        throw new Error("CachedLodLoader: an inline low must return a shell of its own, apart from the source");
+    }
+    if (typeof interior === "string") {
+      const scene = own(await this.loadAsset(sourceRelativeURL(interior, url)));
+      if (scene.children.length === 0) throw new Error(`CachedLodLoader: the interior "${interior}" has no rooms: its scene's children are its rooms`);
+      parts.interior = [...scene.children];
+    } else if (interior) {
+      const rooms: unknown = await this.make((context) => interior({ ...context, source }));
+      // Owned before they are checked, so that the rooms of a result refused are freed too.
+      for (const room of [rooms].flat()) if (isObject3D(room)) own(room);
+      parts.interior = roomsOf(rooms);
+    }
+    return parts;
   }
 
   /** The renderer this loader bakes with, made at its first bake. */
@@ -316,15 +345,14 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     if (made) this.releaseBakeRenderer(made);
   }
 
-  private source(ladder: Ladder): Promise<Object3D> {
-    return ladder.source ? this.make(ladder.source) : this.loadAsset(ladder.url);
+  private async source(ladder: Ladder): Promise<Object3D> {
+    const { source } = ladder;
+    return source ? objectMade(await this.make(source), "source") : this.loadAsset(ladder.url);
   }
 
-  /** The object an inline source, low shell or interior makes. */
-  protected async make(inline: LodSource): Promise<Object3D> {
-    const object = await inline({ loader: this, manager: this.manager });
-    if (!isObject3D(object)) throw new TypeError("CachedLodLoader: an inline source, low or interior must return an Object3D");
-    return object;
+  /** What an inline function of the request returns, called with this loader's context. */
+  protected async make<T>(inline: (context: LodContext) => T | Promise<T>): Promise<T> {
+    return inline({ loader: this, manager: this.manager });
   }
 
   protected async loadAsset(url: string): Promise<Object3D> {
@@ -397,4 +425,23 @@ function objectOf(result: unknown, url: string): Object3D {
   const scene: unknown = typeof result === "object" && result !== null ? Reflect.get(result, "scene") : undefined;
   if (isObject3D(scene)) return scene;
   throw new Error(`CachedLodLoader: the handler for "${url}" did not load an Object3D or a glTF`);
+}
+
+/** What an inline `source` or `low` returned: an Object3D. */
+function objectMade(result: unknown, name: "source" | "low"): Object3D {
+  if (!isObject3D(result)) throw new TypeError(`CachedLodLoader: an inline ${name} must return an Object3D`);
+  return result;
+}
+
+/** The rooms an inline interior returned: an array of Object3Ds. */
+function roomsOf(result: unknown): Object3D[] {
+  if (!Array.isArray(result) || !result.every(isObject3D))
+    throw new TypeError("CachedLodLoader: an inline interior must return an array of Object3Ds, one per room");
+  return result;
+}
+
+/** `objects` without repeats or objects inside another of them: each tree once, to free. */
+function outermost(objects: readonly Object3D[]): Object3D[] {
+  const unique = [...new Set(objects)];
+  return unique.filter((object) => !unique.some((other) => other !== object && isPartOf(object, other)));
 }

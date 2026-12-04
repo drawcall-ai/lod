@@ -32,7 +32,7 @@ import { bakeMesh } from "../../src/baked/index.js";
 import { InteriorMappingMaterial } from "../../src/baked/interior/material.js";
 import { bakeRenderer, GPU_TIMEOUT, render } from "../renderer.js";
 import { box } from "../box.js";
-import { house, interior } from "../house.js";
+import { house, room } from "../house.js";
 import { must } from "../must.js";
 
 /** A `size`² sRGB map of a colour gradient, its alpha 0 left of `cut` with its colour kept. */
@@ -232,8 +232,8 @@ describe("mesh codec", () => {
   it(
     "renders decoded interior and cut-out bakes as baked",
     async () => {
-      const rooms = interior();
-      const building = await bakeMesh(house().add(rooms), { low: box(), textureSize: 32, interior: rooms, renderer: bakeRenderer });
+      const inside = room();
+      const building = await bakeMesh(house().add(inside), { low: box(), textureSize: 32, interior: [inside], renderer: bakeRenderer });
       const plane = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map: gradient(32, 12), alphaTest: 0.5, side: DoubleSide }));
       const cutout = await bakeMesh(plane, { renderer: bakeRenderer, low: plane, textureSize: 32 });
       const camera = new PerspectiveCamera(35, 1, 0.1, 50);

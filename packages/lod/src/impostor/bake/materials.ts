@@ -1,4 +1,5 @@
 import {
+  ConvertNode,
   DoubleSide,
   MeshStandardNodeMaterial,
   NoBlending,
@@ -42,7 +43,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { isMesh, isNodeMaterial, isPhysical, isStandard, isStandardNode, toNodeMaterial } from "../../three.js";
+import { isMesh, isNodeMaterial, isPhysical, isPhysicalNode, isStandard, isStandardNode, toNodeMaterial } from "../../three.js";
 import { affine, isNodeOf } from "../../tsl.js";
 import { placeInstances } from "../../levels/fade.js";
 import { originalOf } from "../../levels/material.js";
@@ -144,6 +145,9 @@ const scalar = (node: Node, builder: NodeBuilder): Node<"float"> => {
   return node;
 };
 
+/** A material's slot converted to a float, as three converts its opacity and transmission slots. */
+const floatOf = (node: Node): Node<"float"> => new ConvertNode(node, "float");
+
 function bakeMaterial(source: Material, settings: BakeSettings): { material: NodeMaterial; emits: boolean; specular: boolean } {
   const material = toStandard(source);
   const position = material.positionNode;
@@ -159,11 +163,13 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   const specular = material.visible && changesSpecular(source);
   // Coverage is the material's alpha where it cuts the surface out: alpha-to-coverage (no
   // multisampling here, so it would cover the card), or a blended material's texture
-  // alpha. A blended material's uniform opacity (glass) is no hole: it folds into the
-  // colour, as if the pane were dark and opaque, which leaves its reflection.
+  // alpha. A blended material's opacity (glass), its `opacityNode` where it has one, is
+  // no hole: it folds into the colour, as if the pane were dark and opaque, which leaves
+  // its reflection.
   const blended = material.transparent;
-  const coverage = blended ? diffuseColor.a.div(max(materialOpacity, 1e-4)) : material.alphaToCoverage ? diffuseColor.a : float(1);
-  const opacity = blended ? materialOpacity : float(1);
+  const { opacityNode } = material;
+  const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? floatOf(opacityNode) : materialOpacity;
+  const coverage = blended ? diffuseColor.a.div(max(opacity, 1e-4)) : material.alphaToCoverage ? diffuseColor.a : float(1);
   // Blending would mix the outputs with the cleared background; coverage carries alpha
   // instead. Without normal blending three also writes the alpha (not opaque).
   material.transparent = false;
@@ -205,16 +211,17 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
     turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
     // and the opacity `base` folds into its colour, which a baked window shows its colour without (see `bakeMesh`)
-    transmittance: vec4(transmittanceOf(source), opacity, 0, 1).mul(covers),
+    transmittance: vec4(float(1).sub(opacity.mul(float(1).sub(transmissionOf(material)))), opacity, 0, 1).mul(covers),
   };
   material.mrtNode = mrt(outputs);
   return { material, emits, specular };
 }
 
-/** The share of light `material` lets through: glass's, by its opacity when blended and its transmission. */
-function transmittanceOf(material: Material): number {
-  const transmission = "transmission" in material && typeof material.transmission === "number" ? material.transmission : 0;
-  return 1 - (material.transparent ? material.opacity : 1) * (1 - transmission);
+/** The share of light `material` transmits: its `transmissionNode`, else its `transmission`; none unless it is physical. */
+function transmissionOf(material: NodeMaterial): Node<"float"> {
+  if (!isPhysicalNode(material)) return float(0);
+  const { transmissionNode } = material;
+  return transmissionNode ? floatOf(transmissionNode) : float(material.transmission);
 }
 
 /** Whether `material` emits light: an emissive node, colour × intensity, or map. */

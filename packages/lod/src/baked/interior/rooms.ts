@@ -8,40 +8,42 @@ const MAX_ROOMS = 42;
 /** Share of the smaller box two rooms may overlap by: walls that meet, not rooms inside rooms. */
 const OVERLAP = 0.02;
 
+/** A room to bake: its object and where it sits in the source's own space. */
+export interface Room {
+  object: Object3D;
+  placement: Matrix4;
+}
+
 /**
- * The boxes of `interior`'s rooms, in the source's own space: one per direct child, the
- * bounds of what it draws. `placement` puts the interior in the source's space.
+ * The boxes of `rooms`, in the source's own space: the bounds of what each draws.
  *
  * Lights are refused: wherever the source draws they would be scene lights, so every
  * switch to or from it changes the scene's light count (and recompiles every lit
  * material), and a Lod's templates light nothing. Light baked into the rooms' materials,
  * as a light map, or emissive lamps, shows as it is instead.
  */
-export function readBoxes(interior: Object3D, placement: Matrix4): Box3[] {
-  interior.traverse((node) => {
-    if (isLight(node))
-      throw new Error(
-        `bakeMesh: the interior has a light ("${node.name}"); bake the lamps' light into the rooms' materials, as a light map, or give lamps emissive materials`,
-      );
-  });
-  const rooms = interior.children;
-  if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms: each direct child of it is one room");
+export function readBoxes(rooms: readonly Room[]): Box3[] {
+  for (const { object } of rooms)
+    object.traverse((node) => {
+      if (isLight(node))
+        throw new Error(
+          `bakeMesh: the interior has a light ("${node.name}"); bake the lamps' light into the rooms' materials, as a light map, or give lamps emissive materials`,
+        );
+    });
+  if (rooms.length === 0) throw new Error("bakeMesh: the interior has no rooms");
   if (rooms.length > MAX_ROOMS) throw new Error(`bakeMesh: the interior has ${rooms.length} rooms, at most ${MAX_ROOMS} are supported`);
-  const boxes = rooms.map((room, i) => {
-    if (room.matrixAutoUpdate) room.updateMatrix();
-    const matrix = placement.clone().multiply(room.matrix);
+  const name = (i: number) => `${i} ("${rooms[i]?.object.name}")`;
+  const boxes = rooms.map(({ object, placement }, i) => {
     const box = new Box3();
-    forEachVertex(room, (p) => box.expandByPoint(p.applyMatrix4(matrix)));
-    if (box.isEmpty()) throw new Error(`bakeMesh: room ${i} ("${room.name}") of the interior draws nothing`);
+    forEachVertex(object, (p) => box.expandByPoint(p.applyMatrix4(placement)));
+    if (box.isEmpty()) throw new Error(`bakeMesh: room ${name(i)} of the interior draws nothing`);
     return box;
   });
   boxes.forEach((a, i) =>
     boxes.slice(i + 1).forEach((b, k) => {
       const shared = volume(a.clone().intersect(b));
       if (shared > OVERLAP * Math.min(volume(a), volume(b)))
-        throw new Error(
-          `bakeMesh: rooms ${i} ("${rooms[i]?.name}") and ${i + k + 1} ("${rooms[i + k + 1]?.name}") of the interior overlap: each room fills a box of its own`,
-        );
+        throw new Error(`bakeMesh: rooms ${name(i)} and ${name(i + k + 1)} of the interior overlap: each room fills a box of its own`);
     }),
   );
   return boxes;

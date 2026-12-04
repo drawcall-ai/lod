@@ -30,7 +30,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The cache plugin bakes the levels in Node during the build, here on Mesa's software Vulkan.
       - name: Install software GPU
-        run: sudo apt-get install -y mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: pnpm --filter @drawcall/lod build
       - name: Fetch the example's assets
         run: pnpm --filter @drawcall/lod-example-city assets

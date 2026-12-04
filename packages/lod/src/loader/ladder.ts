@@ -8,7 +8,7 @@ import { disposeRejected, disposeRecursive } from "../dispose.js";
  * loaded. Those are freed if describing the ladder fails, else as `CachedLodLoader.loadAsync` says: each level object
  * as it is unloaded the last time (see `unload`), the rest as the last hold is released (see `hold`).
  */
-export class LodLoadContext {
+export class LadderLoad {
   /** Level bytes read or built while describing the ladder, by index: undefined where a read missed. */
   private readonly described = new Map<number, Promise<Uint8Array | undefined>>();
   private spare: Object3D | undefined;

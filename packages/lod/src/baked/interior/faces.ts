@@ -13,14 +13,13 @@ import {
   Scene,
   RenderTarget,
   Vector3,
-  type Matrix4,
-  type Object3D,
   type Renderer,
 } from "three/webgpu";
-import { bakeCopy, readFloats } from "../../bake.js";
+import { bakeCopy, readFloats, type BakeCopy } from "../../bake.js";
 import { showDetail } from "../../source/detail.js";
 import { nextTask } from "../../task.js";
 import { linearToSrgb } from "../../mips.js";
+import type { Room } from "./rooms.js";
 
 /**
  * The six faces of a room's cube, in layer order: the direction each looks and its up.
@@ -50,9 +49,8 @@ export interface Faces {
 }
 
 /**
- * Render each room of `interior` (placed in the source's space by `placement`) from its
- * box's centre, six square `size`-pixel images, with the exterior hidden and the other
- * rooms shown, seen through doorways: once in white ambient light and once in none. The difference is how the room
+ * Render each of `rooms`, placed in the source's space, from its box's centre, six square
+ * `size`-pixel images, with the exterior hidden and the other rooms shown, seen through doorways: once in white ambient light and once in none. The difference is how the room
  * responds to light, which the baked material scales by the ambient and probe light at its windows plus the
  * environment at each wall;
  * what shows without light is the room's glow. Layer room × 6 + face of each result,
@@ -61,16 +59,31 @@ export interface Faces {
  * filtering at a face's border reads the neighbouring face's content. `renderer` is set
  * up for bakes (see `checkBakeRenderer`).
  */
-export async function renderFaces(interior: Object3D, placement: Matrix4, boxes: readonly Box3[], size: number, renderer: Renderer): Promise<Faces> {
-  const baked = await bakeCopy(interior);
-  const copy = baked.root;
-  copy.matrixAutoUpdate = false;
-  copy.matrix.copy(placement);
-  copy.visible = true;
-  showDetail(copy);
+export async function renderFaces(rooms: readonly Room[], boxes: readonly Box3[], size: number, renderer: Renderer): Promise<Faces> {
   // At π, three's Lambert (albedo / π) shows a surface in its own colour.
   const ambient = new AmbientLight(0xffffff, Math.PI);
-  const scene = new Scene().add(copy, ambient);
+  const scene = new Scene().add(ambient);
+  const copies: BakeCopy[] = [];
+  try {
+    for (const { object, placement } of rooms) {
+      const baked = await bakeCopy(object);
+      copies.push(baked);
+      const copy = baked.root;
+      copy.matrixAutoUpdate = false;
+      copy.matrix.copy(placement);
+      // Shown: the rooms are hidden while the source bakes.
+      copy.visible = true;
+      showDetail(copy);
+      scene.add(copy);
+    }
+    return await renderRooms(scene, ambient, boxes, size, renderer);
+  } finally {
+    for (const baked of copies) baked.dispose();
+  }
+}
+
+/** `renderFaces` of the rooms in `scene`, which `ambient` lights. */
+async function renderRooms(scene: Scene, ambient: AmbientLight, boxes: readonly Box3[], size: number, renderer: Renderer): Promise<Faces> {
   scene.updateMatrixWorld(true);
   const span = 1 + 2 / size;
   const camera = new PerspectiveCamera(MathUtils.radToDeg(2 * Math.atan(span)), 1);
@@ -121,7 +134,6 @@ export async function renderFaces(interior: Object3D, placement: Matrix4, boxes:
   } finally {
     renderer.setRenderTarget(previous);
     target.dispose();
-    baked.dispose();
   }
   // Each image as a layer of its own, rows bottom first, as `read` is.
   const face = size * size * 4;
