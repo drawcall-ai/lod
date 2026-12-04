@@ -65,13 +65,14 @@ export async function renderFaces(rooms: readonly Room[], boxes: readonly Box3[]
   const scene = new Scene().add(ambient);
   const copies: BakeCopy[] = [];
   try {
-    for (const { object, placement, visible } of rooms) {
+    for (const { object, placement } of rooms) {
       const baked = await bakeCopy(object);
       copies.push(baked);
       const copy = baked.root;
       copy.matrixAutoUpdate = false;
       copy.matrix.copy(placement);
-      copy.visible = visible;
+      // Shown: the rooms are hidden while the source bakes.
+      copy.visible = true;
       showDetail(copy);
       scene.add(copy);
     }

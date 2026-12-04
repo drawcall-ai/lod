@@ -92,15 +92,15 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   const { interior, renderer } = options;
   checkBakeRenderer(renderer, "bakeMesh");
   if (!interior) return bake(source, options, null);
-  if (interior.some((room) => isPartOf(source, room))) throw new Error("bakeMesh: a room of the interior holds the source: pick rooms inside it");
-  const rooms = interior.map((object) => ({ object, placement: placementOf(object, source), visible: object.visible }));
+  if (interior.some((object) => isPartOf(source, object))) throw new Error("bakeMesh: a room of the interior holds the source: pick rooms inside it");
+  const rooms = interior.map((object) => ({ object, placement: placementOf(object, source) }));
   const boxes = readBoxes(rooms);
-  // Hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.
-  for (const room of interior) room.visible = false;
+  // Shown, as readBoxes checked, and hidden for the whole bake, which yields: a scene drawing them meanwhile shows them gone.
+  for (const object of interior) object.visible = false;
   try {
     return await bake(source, options, { rooms, boxes });
   } finally {
-    for (const { object, visible } of rooms) object.visible = visible;
+    for (const object of interior) object.visible = true;
   }
 }
 

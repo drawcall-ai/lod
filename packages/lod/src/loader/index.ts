@@ -290,7 +290,8 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
    */
   private async parts(request: Extract<Derived, { type: "baked" }>, url: string, source: Object3D, made: Object3D[]): Promise<BakedParts> {
     const own = (object: Object3D) => {
-      if (!isPartOf(object, source)) made.push(object);
+      // Neither part of the source nor holding it, which the bake refuses: the source is freed on its own.
+      if (!isPartOf(object, source) && !isPartOf(source, object)) made.push(object);
       return object;
     };
     const { low, interior } = request;

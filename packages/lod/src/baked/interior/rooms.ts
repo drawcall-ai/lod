@@ -8,11 +8,10 @@ const MAX_ROOMS = 42;
 /** Share of the smaller box two rooms may overlap by: walls that meet, not rooms inside rooms. */
 const OVERLAP = 0.02;
 
-/** A room to bake: its object, where it sits in the source's own space, and whether it is shown. */
+/** A room to bake: its object and where it sits in the source's own space. */
 export interface Room {
   object: Object3D;
   placement: Matrix4;
-  visible: boolean;
 }
 
 /**
@@ -37,7 +36,7 @@ export function readBoxes(rooms: readonly Room[]): Box3[] {
   const boxes = rooms.map(({ object, placement }, i) => {
     const box = new Box3();
     forEachVertex(object, (p) => box.expandByPoint(p.applyMatrix4(placement)));
-    if (box.isEmpty()) throw new Error(`bakeMesh: room ${name(i)} of the interior draws nothing`);
+    if (!object.visible || box.isEmpty()) throw new Error(`bakeMesh: room ${name(i)} of the interior draws nothing`);
     return box;
   });
   boxes.forEach((a, i) =>
