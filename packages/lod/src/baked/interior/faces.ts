@@ -138,21 +138,19 @@ export async function renderFaces(interior: Object3D, placement: Matrix4, boxes:
           const from = (image * size + y) * row + f * size * 4;
           into.set(read.subarray(from, from + size * 4), (i * 6 + f) * face + y * size * 4);
         }
-  // Light adds up: response = lit - glow, a colour, which 8 bits in sRGB hold.
+  // What a half float holds: brighter light, such as a lamp's bulb in real units, reads back as Infinity.
+  for (const values of [lit, glow]) for (let i = 0; i < values.length; i++) values[i] = Math.min(values[i] ?? 0, HALF_MAX);
+  // Light adds up: response = lit - glow, a colour, which 8 bits in sRGB hold; its alpha is opaque.
   const response = Uint8Array.from(lit, (value, i) => (i % 4 === 3 ? 255 : linearToSrgb(Math.max(0, value - (glow[i] ?? 0))) * 255 + 0.5));
-  const glows = glow.some((v, i) => i % 4 !== 3 && v > 0);
+  const glowing = glow.some((v, i) => i % 4 !== 3 && v > 0);
   return {
     response: layers(response, size, boxes.length),
-    glow: glows
-      ? layers(
-          Uint16Array.from(glow, (value, i) => DataUtils.toHalfFloat(i % 4 === 3 ? 1 : value)),
-          size,
-          boxes.length,
-        )
-      : null,
+    glow: glowing ? layers(Uint16Array.from(glow, DataUtils.toHalfFloat), size, boxes.length) : null,
     span,
   };
 }
+
+const HALF_MAX = 65504;
 
 /** `data` as layers: bytes in sRGB, or linear half floats. */
 function layers(data: Uint8Array | Uint16Array, size: number, rooms: number): DataArrayTexture {
