@@ -138,9 +138,12 @@ export async function renderFaces(interior: Object3D, placement: Matrix4, boxes:
           const from = (image * size + y) * row + f * size * 4;
           into.set(read.subarray(from, from + size * 4), (i * 6 + f) * face + y * size * 4);
         }
-  // Light as a half float holds it, none below 0, as the 8-bit target held it: brighter light, such as a lamp's bulb in
-  // real units, reads back as Infinity.
-  for (const values of [lit, glow]) for (let i = 0; i < values.length; i++) values[i] = Math.min(Math.max(values[i] ?? 0, 0), HALF_MAX);
+  // No light below 0, and light past a half float's range, which reads back as Infinity, held at its maximum.
+  for (const values of [lit, glow])
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i] ?? 0;
+      values[i] = value >= 0 ? Math.min(value, HALF_MAX) : 0;
+    }
   // Light adds up: response = lit - glow, a colour, which 8 bits in sRGB hold; its alpha is opaque.
   const response = Uint8Array.from(lit, (value, i) => (i % 4 === 3 ? 255 : linearToSrgb(Math.max(0, value - (glow[i] ?? 0))) * 255 + 0.5));
   const glowing = glow.some((v, i) => i % 4 !== 3 && v > 0);
