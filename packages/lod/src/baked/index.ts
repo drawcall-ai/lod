@@ -27,7 +27,7 @@ import { isImpostorMesh, placeLike } from "../three.js";
 import { layOut, simplified } from "./low.js";
 import { project } from "./project.js";
 import { preserveCoverage } from "./coverage.js";
-import { lightTexture } from "./light.js";
+import { glowTexture } from "./glow.js";
 import { BakedMaterial } from "./material.js";
 
 export type BakeMeshOptions = {
@@ -105,7 +105,6 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   geometry.computeBoundingSphere();
   const orm = bakedTexture({ data: maps.orm, width: size, height: size }, NoColorSpace);
   const color = { data: new Uint8ClampedArray(maps.color.buffer), width: size, height: size };
-  const { lightMap } = maps;
   const material = new BakedMaterial({
     // Cut-outs get mips that preserve their coverage; else the GPU's are as good.
     map: bakedTexture(color, SRGBColorSpace, cutout ? preserveCoverage(mipmaps(color, true)) : undefined),
@@ -117,9 +116,9 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
     metalness: 1,
     alphaTest: cutout ? 0.5 : 0,
     // The sides a low mesh given draws, which knows whether it is closed; else the source's.
-    side: sidesOf(options.low ?? source).some((side) => side === DoubleSide) ? DoubleSide : FrontSide,
-    // The light map adds as it is, as three adds an emissive map.
-    ...(lightMap && { emissiveMap: lightTexture(lightMap, size), emissive: new Color(1, 1, 1) }),
+    side: (options.low ? sidesOf(options.low) : materials.map((material) => material.side)).includes(DoubleSide) ? DoubleSide : FrontSide,
+    // The glow adds as it is, as three adds an emissive map.
+    ...(maps.glow && { emissiveMap: glowTexture(maps.glow, size), emissive: new Color(1, 1, 1) }),
   });
   if (maps.through) material.throughMap = bakedTexture({ data: maps.through, width: size, height: size }, SRGBColorSpace);
   const mesh = new Mesh(geometry, material);

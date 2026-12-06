@@ -159,13 +159,15 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   })();
   // A material that draws no colour has no surface to bake.
   material.visible = source.visible && source.colorWrite;
-  const emits = material.visible && emitsLight(material);
+  // An unlit material's colour is light of its own, whatever the scene's lights: it bakes as that light over black.
+  const unlit = source.type === "MeshBasicMaterial" || source.type === "MeshBasicNodeMaterial";
+  const emits = material.visible && (unlit || emitsLight(material));
   const specular = material.visible && changesSpecular(source);
   // Coverage is the material's alpha where it cuts the surface out: alpha-to-coverage (no
   // multisampling here, so it would cover the card), or a blended material's texture
   // alpha. A blended material's opacity (glass), its `opacityNode` where it has one, is
-  // no hole: it folds into the colour, as if the pane were dark and opaque, which leaves
-  // its reflection.
+  // no hole: it folds into the colour with the transmission, as if the pane were dark and
+  // opaque, which leaves its reflection.
   const blended = material.transparent;
   const { opacityNode } = material;
   const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? floatOf(opacityNode) : materialOpacity;
@@ -203,14 +205,16 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   // Every output times the sample's coverage, base's alpha the coverage itself, so that averages of the samples give
   // the coverage and the coverage-weighted means (see `bakeAtlas`).
   const covers = clamp(coverage, 0, 1);
+  // The share of light that passes the glass, by its opacity and its transmission.
+  const passes = float(1).sub(opacity.mul(transmissionOf(material).oneMinus()));
   const outputs: Record<Output, Node> = {
-    base: vec4(clamp(diffuseColor.rgb.mul(opacity), 0, 1).mul(covers), covers),
+    base: vec4(unlit ? vec3(0) : clamp(diffuseColor.rgb.mul(passes.oneMinus()), 0, 1).mul(covers), covers),
     normalDepth: vec4(toObject(own), depth).mul(covers),
     orm: Fn((builder) => vec4(ambientOcclusion, scalar(roughness, builder), scalar(metalness, builder), front).mul(covers))(),
-    emissive: vec4(clamp(emissive, 0, 1), 1).mul(covers),
+    emissive: vec4(clamp(unlit ? diffuseColor.rgb : emissive, 0, 1), 1).mul(covers),
     turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
-    transmittance: vec4(float(1).sub(opacity.mul(float(1).sub(transmissionOf(material)))), 0, 0, 1).mul(covers),
+    transmittance: vec4(passes, 0, 0, 1).mul(covers),
   };
   material.mrtNode = mrt(outputs);
   return { material, emits, specular };

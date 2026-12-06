@@ -97,9 +97,8 @@ function hdrMips(map: Texture): HdrMip[] | null {
 function readHdr(meta: Record<string, unknown>, files: readonly Uint8Array[]): Texture {
   const [width, height] = [integer(meta.width), integer(meta.height)];
   const mips = list(meta.texels).map((index, m) => {
-    const bytes = file(files, index);
-    // Files start at multiples of 8 bytes (see container.ts).
-    const data = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    // Its own copy, aligned: a view would keep the whole file alive with the level.
+    const data = new Uint32Array(file(files, index).slice().buffer);
     const mip = { data, width: Math.max(1, width >> m), height: Math.max(1, height >> m) };
     if (data.length !== mip.width * mip.height) fail("invalid mip size");
     return mip;

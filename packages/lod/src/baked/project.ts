@@ -29,7 +29,7 @@ import { isLight, isMesh } from "../three.js";
 import { nextTask } from "../task.js";
 import type { Low } from "./low.js";
 
-/** The baked maps, RGBA8 each but the light map, row 0 at v = 0. */
+/** The baked maps, RGBA8 each but the glow, row 0 at v = 0. */
 export interface Maps {
   /** sRGB base colour; alpha 255 where the surface is, 0 where it is cut out */
   color: Uint8Array;
@@ -37,8 +37,8 @@ export interface Maps {
   normal: Uint8Array;
   /** R occlusion, G roughness, B metalness */
   orm: Uint8Array;
-  /** the light map: the light the surface has whatever the scene's lights, linear RGBA floats; null where the source has none */
-  lightMap: Float32Array | null;
+  /** the glow: the light the surface has of its own, whatever the scene's lights, linear RGBA floats; null where it has none */
+  glow: Float32Array | null;
   /**
    * sRGB response to the sky's light of what shows through glass, through the glass: the light it sends back under a
    * uniform sky of radiance 1, as its own materials, their occlusion included, reflect it, averaged over the views (see
@@ -72,7 +72,7 @@ const MAX_VIEW = 512;
  * pull in black at chart edges.
  *
  * Glass (see `isGlass`) bakes as itself. The source drawn with its own materials in no light, glass left out, shows the
- * light it has of its own, such as emissive lamps and light maps: the light map. Behind glass, the texel takes that light
+ * light it has of its own, such as emissive lamps and light maps: its glow. Behind glass, the texel takes that light
  * by the share the glass lets through, and the response to a uniform sky of what shows there, less that light, which
  * the scene's indirect light scales (see `BakedMaterial`): a room behind a window shows in its own light and the
  * daylight its own occlusion lets in, never in the sun on the facade.
@@ -94,7 +94,6 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
   camera.matrixAutoUpdate = false;
   camera.layers.enableAll();
   const pixels = Math.min(MAX_VIEW, 2 ** Math.ceil(Math.log2((2 * radius) / texelSize)));
-  const targets: RenderTarget[] = [];
   const disposables: { dispose(): void }[] = [];
   /** A half-float target of every view, or of `side` texels square, with the outputs `names`. */
   const target = (names: readonly string[], side?: number) => {
@@ -106,7 +105,7 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
       depthBuffer: !side,
     });
     names.forEach((name, i) => (at(made.textures, i).name = name));
-    targets.push(made);
+    disposables.push(made);
     return made;
   };
   // What the views see of the source drawn with its own materials, glass left out: in no light, and under a uniform sky.
@@ -117,8 +116,8 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
   const shot = new RenderTarget(size, size, { count: 4, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
   ["color", "normal", "orm", "through"].forEach((name, i) => (at(shot.textures, i).name = name));
   at(shot.textures, 0).colorSpace = at(shot.textures, 3).colorSpace = SRGBColorSpace;
-  targets.push(shot);
-  const lightShot = target(["light"], size);
+  disposables.push(shot);
+  const glowShot = target(["light"], size);
   const bases = VIEWS.map(basisOf);
   const previous = renderer.getRenderTarget();
   /** Draw every view into `views`. */
@@ -163,7 +162,7 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
     disposables.push(...swapMaterials(root, { distance, radius, textureBias: 0 }).materials);
     await shoot(front);
     const materials = projection({ front, unlit, sky }, pixels, bases, { centre, radius, reach });
-    disposables.push(materials.maps, materials.light);
+    disposables.push(materials.maps, materials.glow);
     const shell = new Mesh(shellGeometry(low), materials.maps);
     disposables.push(shell.geometry);
     shell.frustumCulled = false;
@@ -173,25 +172,25 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
     renderer.setRenderTarget(shot);
     zero.quad.render(renderer);
     renderer.render(shellScene, camera);
-    renderer.setRenderTarget(lightShot);
+    renderer.setRenderTarget(glowShot);
     renderer.clear(true, false, false);
-    shell.material = materials.light;
+    shell.material = materials.glow;
     renderer.render(shellScene, camera);
     const [color, normal, orm, through] = await Promise.all([0, 1, 2, 3].map((i) => readBytes(renderer, shot, i)));
     if (!color || !normal || !orm || !through) throw new Error("bakeMesh: a baked map is missing");
-    const light = await readFloats(renderer, lightShot, 0);
-    const maps = { color, normal, orm, lightMap: any(light, orm) ? light : null, through: any(through, orm) ? through : null };
+    const glow = await readFloats(renderer, glowShot, 0);
+    const maps = { color, normal, orm, glow: shows(glow, orm) ? glow : null, through: shows(through, orm) ? through : null };
     finish(maps, size, cutout);
     return maps;
   } finally {
     renderer.setRenderTarget(previous);
-    for (const made of [...targets, ...disposables]) made.dispose();
+    for (const made of disposables) made.dispose();
     copy.dispose();
   }
 }
 
 /** Whether `layer`, RGBA per texel, has colour at a texel covered (orm's alpha). */
-function any(layer: Float32Array | Uint8Array, orm: Uint8Array): boolean {
+function shows(layer: Float32Array | Uint8Array, orm: Uint8Array): boolean {
   for (let t = 0; t < orm.length / 4; t++)
     if (orm[t * 4 + 3] && ((layer[t * 4] ?? 0) > 0 || (layer[t * 4 + 1] ?? 0) > 0 || (layer[t * 4 + 2] ?? 0) > 0)) return true;
   return false;
@@ -255,7 +254,7 @@ function shellGeometry({ positions, normals, uvs, index }: Low): BufferGeometry 
 
 /**
  * The materials that draw the low shell in UV space, each texel taking what the view facing it best sees there of
- * those that see the source at the texel or behind it (see `project`): one draws the maps, the other the light map. Every
+ * those that see the source at the texel or behind it (see `project`): one draws the maps, the other the glow. Every
  * view lies `pixels` square in each target.
  */
 function projection(
@@ -263,7 +262,7 @@ function projection(
   pixels: number,
   bases: readonly View[],
   { centre, radius, reach }: { centre: Vector3; radius: number; reach: number },
-): { maps: NodeMaterial; light: NodeMaterial } {
+): { maps: NodeMaterial; glow: NodeMaterial } {
   const forwards = uniformArray<"vec4">(
     bases.map(({ direction }) => new Vector4(direction.x, direction.y, direction.z, 0)),
     "vec4",
@@ -356,7 +355,7 @@ function projection(
   const color = min(base.rgb.div(coverage), 1);
   const orm = read(front, "orm", pixel).rgb.div(coverage);
   const shown = averaged(unlit);
-  const light = glass.select(shown, read(unlit, "light", pixel).rgb);
+  const glow = glass.select(shown, read(unlit, "light", pixel).rgb);
   const response = max(averaged(sky).sub(shown), 0);
   const made = () => {
     const material = new NodeMaterial();
@@ -374,9 +373,9 @@ function projection(
     orm: found.select(vec4(orm, 1), vec4(0, 0, 0, 1)),
     through: found.and(glass).select(vec4(min(response, 1), 1), vec4(0, 0, 0, 1)),
   });
-  const lit = made();
-  lit.fragmentNode = found.select(vec4(light, 1), vec4(0));
-  return { maps, light: lit };
+  const glowing = made();
+  glowing.fragmentNode = found.select(vec4(glow, 1), vec4(0));
+  return { maps, glow: glowing };
 }
 
 /** What a texel became: no low triangle covers it, a surface was baked, or no view saw anything there. */
@@ -385,18 +384,18 @@ const BAKED = 1;
 const OPEN = 2;
 
 /**
- * Settle the maps as read back: colours and the light map spread over everything not baked, open texels included, so coverage
+ * Settle the maps as read back: colours and the glow spread over everything not baked, open texels included, so coverage
  * edges do not fringe; coverage spreads only into texels no triangle covers. A texel is covered where orm's alpha is,
  * baked where colour's is.
  */
-function finish({ color, normal, orm, lightMap, through }: Maps, size: number, cutout: boolean): void {
+function finish({ color, normal, orm, glow, through }: Maps, size: number, cutout: boolean): void {
   const count = size * size;
   const state = new Uint8Array(count);
   for (let t = 0; t < count; t++) state[t] = (color[t * 4 + 3] ?? 0) > 0 ? BAKED : (orm[t * 4 + 3] ?? 0) > 0 ? OPEN : EMPTY;
   dilate(
     state,
     (texel) => texel === BAKED,
-    [color, normal, orm, lightMap, through].filter((layer) => layer !== null),
+    [color, normal, orm, glow, through].filter((layer) => layer !== null),
     0,
     3,
     size,

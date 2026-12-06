@@ -8,6 +8,8 @@ import {
   LinearFilter,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   PlaneGeometry,
@@ -215,7 +217,7 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
     expect((await gap(half(0xff0000, 0, true)))[3]).toBe(0);
   });
 
-  it("bakes glass as itself, and the light the source has of its own, through the glass too, into its light map", async () => {
+  it("bakes glass as itself, and the light the source has of its own, through the glass too, into its glow", async () => {
     const source = house().add(emitting());
     const baked = await bakeMesh(source, { renderer: bakeRenderer, low: new Mesh(new BoxGeometry(2, 2, 2)), textureSize: 128 });
     const { material } = baked;
@@ -260,5 +262,16 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
     const empty = await bakeMesh(house(), { renderer: bakeRenderer, low: new Mesh(new BoxGeometry(2, 2, 2)), textureSize: 128 });
     expect(difference(await window(empty, sun()), await window(baked, sun()))).toBeLessThan(2);
     expect(difference(await window(empty, new AmbientLight(0xffffff, 2)), await window(baked, new AmbientLight(0xffffff, 2)))).toBeGreaterThan(8);
+  });
+
+  it("bakes transmissive glass as dark as blended glass that lets as much through, and an unlit surface as its own light", async () => {
+    const low = () => new Mesh(new BoxGeometry(2, 2, 2));
+    const pane = async (glass: MeshStandardMaterial) => colors(await bakeMesh(house(glass), { renderer: bakeRenderer, low: low(), textureSize: 64 }));
+    const clear = new MeshStandardMaterial({ color: 0xc8d8e0, roughness: 0.2, transparent: true, opacity: 0.25 });
+    expect(await pane(new MeshPhysicalMaterial({ color: 0xc8d8e0, roughness: 0.2, transmission: 0.75 }))).toEqual(await pane(clear));
+    const unlit = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial({ color: 0xc04020 }));
+    const baked = await bakeMesh(unlit, { renderer: bakeRenderer, low: low(), textureSize: 64 });
+    // Lit or not, it shows its colour, once.
+    expect(difference(await render(unlit, [2, 1.5, 2.5]), await render(baked, [2, 1.5, 2.5]))).toBeLessThan(4);
   });
 });

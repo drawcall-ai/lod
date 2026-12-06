@@ -1,6 +1,6 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBFormat, UnsignedInt5999Type } from "three/webgpu";
 
-// A baked light map in high dynamic range: RGB9E5 texels, a shared exponent and three 9-bit mantissas, which keep 1/512
+// A baked level's glow, the light the source has of its own, in high dynamic range: RGB9E5 texels, a shared exponent and three 9-bit mantissas, which keep 1/512
 // of the brightest channel at any brightness, the light of a lamp shade and of the dim wall beside it alike.
 
 /** The largest value RGB9E5 holds. */
@@ -18,10 +18,10 @@ function rgb9e5(r: number, g: number, b: number): number {
 }
 
 /**
- * The light map of `light`, linear RGBA floats per texel of a `size` square, row 0 at v = 0, as an RGB9E5 texture with
+ * The glow `light`, linear RGBA floats per texel of a `size` square, row 0 at v = 0, as an RGB9E5 texture with
  * its mips down to 1×1, each the mean of four texels of the one before.
  */
-export function lightTexture(light: Float32Array, size: number): DataTexture {
+export function glowTexture(light: Float32Array, size: number): DataTexture {
   const mips: { data: Uint32Array; width: number; height: number }[] = [];
   let level = light;
   for (let side = size; ; side >>= 1) {
@@ -42,7 +42,7 @@ export function lightTexture(light: Float32Array, size: number): DataTexture {
     level = next;
   }
   const [base] = mips;
-  if (!base) throw new Error("bakeMesh: a light map has no texels");
+  if (!base) throw new Error("bakeMesh: a glow has no texels");
   const texture = new DataTexture(base.data, size, size, RGBFormat, UnsignedInt5999Type);
   texture.mipmaps = mips;
   texture.generateMipmaps = false;
