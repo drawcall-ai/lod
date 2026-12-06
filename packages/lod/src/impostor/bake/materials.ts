@@ -133,8 +133,8 @@ const MAPPED = new Set(["MeshBasicMaterial", "MeshLambertMaterial", "MeshPhongMa
 /** A node material that renders like `source`: a copy of a node or standard one, else the standard keys carried over. */
 function toStandard(source: Material): NodeMaterial {
   if (isNodeMaterial(source) || isStandard(source)) return toNodeMaterial(source);
-  // Unlit and Lambert/Phong materials bake as a fully rough dielectric. Their settings
-  // are read by name: they are whatever subclass the app used.
+  // Lambert/Phong and other mapped materials bake as a fully rough dielectric, unlit ones as light of their own (see
+  // `bakeMaterial`). Their settings are read by name: they are whatever subclass the app used.
   const values = Object.fromEntries(STANDARD_KEYS.flatMap((k) => (Reflect.get(source, k) === undefined ? [] : [[k, Reflect.get(source, k)]])));
   return new MeshStandardNodeMaterial({ roughness: 1, metalness: 0, ...values });
 }

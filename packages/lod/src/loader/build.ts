@@ -8,7 +8,7 @@ import type { Derived } from "./level.js";
 
 /**
  * Build the level `request` asks for from `source`, with the baked level's `low` shell if it names one. `renderer`
- * answers the renderer to bake with, asked for only by a bake that draws.
+ * answers the renderer to bake with, asked for only by a bake.
  */
 export async function buildLevel(source: Object3D, request: Derived, low: Object3D | undefined, renderer: () => Promise<Renderer>): Promise<Object3D> {
   switch (request.type) {

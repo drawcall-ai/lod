@@ -1,4 +1,5 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBFormat, UnsignedInt5999Type } from "three/webgpu";
+import { at } from "../at.js";
 
 // A baked level's glow, the light the source has of its own, in high dynamic range: RGB9E5 texels, a shared exponent and three 9-bit mantissas, which keep 1/512
 // of the brightest channel at any brightness, the light of a lamp shade and of the dim wall beside it alike.
@@ -36,14 +37,12 @@ export function glowTexture(light: Float32Array, size: number): DataTexture {
     for (let y = 0; y < half; y++)
       for (let x = 0; x < half; x++)
         for (let c = 0; c < 3; c++) {
-          const at = (dx: number, dy: number) => level[(Math.min(2 * y + dy, side - 1) * side + Math.min(2 * x + dx, side - 1)) * 4 + c] ?? 0;
-          next[(y * half + x) * 4 + c] = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4;
+          const texel = (dx: number, dy: number) => level[(Math.min(2 * y + dy, side - 1) * side + Math.min(2 * x + dx, side - 1)) * 4 + c] ?? 0;
+          next[(y * half + x) * 4 + c] = (texel(0, 0) + texel(1, 0) + texel(0, 1) + texel(1, 1)) / 4;
         }
     level = next;
   }
-  const [base] = mips;
-  if (!base) throw new Error("bakeMesh: a glow has no texels");
-  const texture = new DataTexture(base.data, size, size, RGBFormat, UnsignedInt5999Type);
+  const texture = new DataTexture(at(mips, 0).data, size, size, RGBFormat, UnsignedInt5999Type);
   texture.mipmaps = mips;
   texture.generateMipmaps = false;
   texture.colorSpace = NoColorSpace;

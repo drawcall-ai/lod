@@ -56,7 +56,8 @@ export type BakeMeshOptions = {
 /**
  * Bake `source` (in its own space, ignoring its own transform) onto one low-poly mesh with
  * its own textures: base colour (alpha: cut out or not), tangent-space normal and
- * occlusion/roughness/metalness, drawn with a MeshStandardNodeMaterial. The mesh is placed
+ * occlusion/roughness/metalness, drawn with a MeshStandardNodeMaterial that also lights what
+ * shows through glass. The mesh is placed
  * like `source`. The source is drawn unlit with its own materials, as `bakeImpostor` draws
  * it; clearcoat and the like are not baked. The mesh shows what the source shows from
  * outside: glass as itself, and what lies behind it by its own light and the scene's
