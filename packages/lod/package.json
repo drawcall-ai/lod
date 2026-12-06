@@ -51,7 +51,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.13",
-    "@drawcall/cache": "^0.14.0",
+    "@drawcall/cache": "^0.14.1",
     "@drawcall/glts": "^8.0.0",
     "@drawcall/lod": "link:",
     "@typegpu/gl": "^0.12.9",
