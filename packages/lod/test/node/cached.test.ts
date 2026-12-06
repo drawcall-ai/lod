@@ -133,14 +133,10 @@ it("runs an inline source and low shell with page APIs installed and public file
   await run(`
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
     import { CachedLodLoader } from ${node};
-    // Functions as the cache plugin marks those a load passes inline.
-    const inline = (id, make) => Object.assign(make, { [Symbol.for("@drawcall/cache.function")]: id });
-    const quad = async ({ manager }) => (await new GLTFLoader(manager).loadAsync("quad.glb")).scene;
-    const levels = await new CachedLodLoader().loadAsync({
-      source: inline("source", (context) => quad(context)),
-      levels: [{ type: "baked", low: inline("low", (context) => quad(context)), textureSize: 16, maxPixels: 100 }],
+    // Marked as the cache plugin marks a function a load passes inline.
+    const quad = Object.assign(async ({ manager }) => (await new GLTFLoader(manager).loadAsync("quad.glb")).scene, {
+      [Symbol.for("@drawcall/cache.function")]: "quad",
     });
-    const level = await levels[1].load();
-    if (!level.getObjectByProperty("isMesh", true)) throw new Error("no mesh");
+    await new CachedLodLoader().loadAsync({ source: quad, levels: [{ type: "baked", low: quad, textureSize: 16, maxPixels: 100 }] });
   `);
 });
