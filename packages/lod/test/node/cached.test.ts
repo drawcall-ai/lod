@@ -16,6 +16,11 @@ const directory = join(root, "public/_cache");
 beforeAll(() => void vi.spyOn(process, "cwd").mockReturnValue(root));
 afterAll(() => rm(directory, { recursive: true, force: true }));
 
+/** The built package, as a module specifier in the source `run` takes. */
+const node = JSON.stringify(new URL("../../dist/node.js", import.meta.url).href);
+/** Run `script` in a fresh process, in which nothing installed page APIs yet. */
+const run = (script: string) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, timeout: 60_000 });
+
 const saved = async () => {
   const names = (await readdir(directory)).sort();
   return Promise.all(names.map(async (name) => [name, (await stat(join(directory, name))).mtimeMs]));
@@ -115,11 +120,27 @@ it("builds a binary glTF's levels, which a fresh process decodes, installing pag
   expect(await new CachedLodLoader().loadAsync(request)).toHaveLength(3);
   // Reading only stored levels installs no page APIs, until a level's WebP maps need createImageBitmap.
   const script = `
-    import { CachedLodLoader } from ${JSON.stringify(new URL("../../dist/node.js", import.meta.url).href)};
+    import { CachedLodLoader } from ${node};
     const levels = await new CachedLodLoader().loadAsync(${JSON.stringify(request)});
     if ("createImageBitmap" in globalThis) throw new Error("installed page APIs to read stored levels");
     const level = await levels[1].load();
     if (!level.getObjectByProperty("isMesh", true)) throw new Error("no mesh");
   `;
-  await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, timeout: 60_000 });
+  await run(script);
+});
+
+it("runs an inline source and low shell with page APIs installed and public files served", { timeout: 120_000 }, async () => {
+  await run(`
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { CachedLodLoader } from ${node};
+    // Functions as the cache plugin marks those a load passes inline.
+    const inline = (id, make) => Object.assign(make, { [Symbol.for("@drawcall/cache.function")]: id });
+    const quad = async ({ manager }) => (await new GLTFLoader(manager).loadAsync("quad.glb")).scene;
+    const levels = await new CachedLodLoader().loadAsync({
+      source: inline("source", (context) => quad(context)),
+      levels: [{ type: "baked", low: inline("low", (context) => quad(context)), textureSize: 16, maxPixels: 100 }],
+    });
+    const level = await levels[1].load();
+    if (!level.getObjectByProperty("isMesh", true)) throw new Error("no mesh");
+  `);
 });

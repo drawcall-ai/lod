@@ -404,7 +404,8 @@ export class Lod extends Object3D<LodEventMap> {
    * The level that draws most of instance `index`'s pixels for `camera` from where it is now, with the levels loaded
    * now and no arrival under way (see `drawnLevel`); null at scale 0, thinned out by `cullDistance`, or while no level
    * it could draw is loaded. From the CPU instanceMatrix as it is, edits not yet drawn included; the CPU cannot read a
-   * storage one. It measures with the renderer drawing the Lod, so it throws before one has drawn it.
+   * storage one. It measures with the renderer drawing the Lod, so it throws before one has drawn it, and at the height
+   * `camera` draws at, so give it the camera that draws: while WebXR presents, `renderer.xr.getCamera()`.
    */
   getLevelAt(index: number, camera: Camera): number | null {
     const { renderer } = this.built.loads;
