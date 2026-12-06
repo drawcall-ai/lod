@@ -72,10 +72,10 @@ const MAX_VIEW = 512;
  * pull in black at chart edges.
  *
  * Glass (see `isGlass`) bakes as itself. The source drawn with its own materials in no light, glass left out, shows the
- * light it has of its own, such as emissive lamps and light maps, and a material's own `envMap`'s reflection: its glow. Behind glass, the texel takes that light
- * by the share the glass lets through, and the response to a uniform sky of what shows there, less that light, which
- * the scene's indirect light scales (see `BakedMaterial`): a room behind a window shows in its own light and the
- * daylight its own occlusion lets in, never in the sun on the facade.
+ * light it has of its own, such as emissive lamps and light maps, and a material's own `envMap`'s reflection: its glow.
+ * Behind glass, the texel takes that light by the share the glass lets through, and the response to a uniform sky of
+ * what shows there, less that light, which the scene's indirect light scales (see `BakedMaterial`): a room behind a
+ * window shows in its own light and the daylight its own occlusion lets in, never in the sun on the facade.
  */
 export async function project(source: Object3D, low: Low, size: number, texelSize: number, reach: number, cutout: boolean, renderer: Renderer): Promise<Maps> {
   const copy = await bakeCopy(source);
@@ -112,7 +112,7 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
   const unlit = target(["light"]);
   const sky = target(["light"]);
   // The outermost surface, glass included, drawn as `swapMaterials` draws it.
-  const front = target(["base", "normalDepth", "orm", "transmittance"]);
+  const front = target(["base", "normalDepth", "orm", "glass"]);
   const shot = new RenderTarget(size, size, { count: 4, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
   ["color", "normal", "orm", "through"].forEach((name, i) => (at(shot.textures, i).name = name));
   at(shot.textures, 0).colorSpace = at(shot.textures, 3).colorSpace = SRGBColorSpace;
@@ -154,7 +154,8 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
     for (const mesh of meshes) mesh.material = Array.isArray(mesh.material) ? mesh.material.map(unglazed) : unglazed(mesh.material);
     await shoot(unlit);
     // A uniform sky of radiance 1, which each material takes as it takes the scene's environment: by its aoMap and, in
-    // a merged mesh, its baked AO.
+    // a merged mesh, its baked AO. Lambert and Phong materials take the environment as a reflection alone, so behind
+    // glass they show little of the scene's indirect light.
     scene.environmentNode = vec3(1);
     await shoot(sky);
     scene.environmentNode = null;
@@ -289,7 +290,7 @@ function projection(
   const local = point.sub(vec3(centre));
   /**
    * How view `i` faces the point, and its pixel there, top row first as the GPU stores it; whether it sees the source
-   * there, with nothing of it in front of the low surface; and whether what it sees there is glass.
+   * there, with nothing of it in front of the low surface; and the share of light the glass seen there lets through.
    */
   const viewOf = (i: Node<"int">) => {
     const along = forwards.element(i).xyz;
@@ -307,7 +308,7 @@ function projection(
         .lessThanEqual(here.add(reach / radius / 2)),
     );
     // The share of light glass seen there lets through, 0 where it is no glass.
-    return { facing: out.dot(along), texel, sees, through: read(front, "transmittance", texel).r.div(max(coverage, 1e-6)) };
+    return { facing: out.dot(along), texel, sees, through: read(front, "glass", texel).a.div(max(coverage, 1e-6)) };
   };
   // The view that sees the point and faces it best, and its pixel there: x, y and the view's index, or -1 for none.
   const choose = Fn(() => {
@@ -343,8 +344,9 @@ function projection(
   const base = read(front, "base", pixel);
   const coverage = max(base.a, 1e-6);
   const seen = read(front, "normalDepth", pixel).div(coverage);
-  // The share of light the glass lets through.
-  const through = read(front, "transmittance", pixel).r.div(coverage);
+  // The glass seen: the light it gives off, and the share of light it lets through.
+  const pane = read(front, "glass", pixel).div(coverage);
+  const through = pane.a;
   const glass = through.greaterThan(0);
   const tangent = attribute<"vec3">("tangent", "vec3");
   const bitangent = attribute<"vec3">("bitangent", "vec3");
@@ -355,7 +357,8 @@ function projection(
   const color = min(base.rgb.div(coverage), 1);
   const orm = read(front, "orm", pixel).rgb.div(coverage);
   const shown = averaged(unlit);
-  const glow = glass.select(shown, read(unlit, "light", pixel).rgb);
+  // Glass glows by what lies behind it and by its own light.
+  const glow = glass.select(shown.add(pane.rgb), read(unlit, "light", pixel).rgb);
   const response = max(averaged(sky).sub(shown), 0);
   const made = () => {
     const material = new NodeMaterial();

@@ -264,14 +264,22 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
     expect(difference(await pane(empty, new AmbientLight(0xffffff, 2)), await pane(baked, new AmbientLight(0xffffff, 2)))).toBeGreaterThan(8);
   });
 
-  it("bakes transmissive glass as dark as blended glass that lets as much through, and an unlit surface as its own light", async () => {
+  it("bakes transmissive glass as dark as blended glass that lets as much through", async () => {
     const low = () => new Mesh(new BoxGeometry(2, 2, 2));
     const pane = async (glass: MeshStandardMaterial) => colors(await bakeMesh(house(glass), { renderer: bakeRenderer, low: low(), textureSize: 64 }));
     const clear = new MeshStandardMaterial({ color: 0xc8d8e0, roughness: 0.2, transparent: true, opacity: 0.25 });
     expect(await pane(new MeshPhysicalMaterial({ color: 0xc8d8e0, roughness: 0.2, transmission: 0.75 }))).toEqual(await pane(clear));
+  });
+
+  it("bakes an unlit surface, and glass that glows, as light of their own", async () => {
+    const low = () => new Mesh(new BoxGeometry(2, 2, 2));
     const unlit = new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial({ color: 0xc04020 }));
     const baked = await bakeMesh(unlit, { renderer: bakeRenderer, low: low(), textureSize: 64 });
     // Lit or not, it shows its colour, once.
     expect(difference(await render(unlit, [2, 1.5, 2.5]), await render(baked, [2, 1.5, 2.5]))).toBeLessThan(4);
+    // Glass that glows, with nothing glowing behind it.
+    const lantern = new MeshStandardMaterial({ color: 0xc8d8e0, transparent: true, opacity: 0.5, emissive: 0xffaa00 });
+    const { material } = await bakeMesh(house(lantern), { renderer: bakeRenderer, low: low(), textureSize: 64 });
+    expect(!Array.isArray(material) && isStandardNode(material) && material.emissiveMap !== null).toBe(true);
   });
 });

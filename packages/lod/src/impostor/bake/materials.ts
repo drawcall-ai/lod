@@ -59,12 +59,12 @@ export interface BakeSettings {
 
 /**
  * The outputs a bake material writes, by name: one per atlas map, then the second way to
- * store the normals (see ImpostorAtlasMip), the specular, and how much light passes through
- * (glass, see `bakeMesh`). A render target takes the ones it has
+ * store the normals (see ImpostorAtlasMip), the specular, and glass's (see `bakeMesh`): the
+ * light it gives off by the share it stops, and the share that passes. A render target takes the ones it has
  * textures of that name for, so every material writes them all and the bake decides,
  * once it knows every material, which it uses.
  */
-export const OUTPUTS = ["base", "normalDepth", "orm", "emissive", "turned", "specular", "transmittance"] as const;
+export const OUTPUTS = ["base", "normalDepth", "orm", "emissive", "turned", "specular", "glass"] as const;
 export type Output = (typeof OUTPUTS)[number];
 
 /**
@@ -207,14 +207,15 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   const covers = clamp(coverage, 0, 1);
   // The share of light that passes the glass, by its opacity and its transmission.
   const passes = float(1).sub(opacity.mul(transmissionOf(material).oneMinus()));
+  const emitted = clamp(unlit ? diffuseColor.rgb : emissive, 0, 1);
   const outputs: Record<Output, Node> = {
     base: vec4(unlit ? vec3(0) : clamp(diffuseColor.rgb.mul(passes.oneMinus()), 0, 1).mul(covers), covers),
     normalDepth: vec4(toObject(own), depth).mul(covers),
     orm: Fn((builder) => vec4(ambientOcclusion, scalar(roughness, builder), scalar(metalness, builder), front).mul(covers))(),
-    emissive: vec4(clamp(unlit ? diffuseColor.rgb : emissive, 0, 1), 1).mul(covers),
+    emissive: vec4(emitted, 1).mul(covers),
     turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
-    transmittance: vec4(passes, 0, 0, 1).mul(covers),
+    glass: vec4(emitted.mul(passes.oneMinus()), passes).mul(covers),
   };
   material.mrtNode = mrt(outputs);
   return { material, emits, specular };
@@ -222,7 +223,7 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
 
 /**
  * Whether `material` is glass, a surface that lets what is behind it show: blended with an opacity (or `opacityNode`)
- * below 1, or transmissive. Its share of light that passes is the bake's transmittance output, per fragment.
+ * below 1, or transmissive. Its share of light that passes is the alpha of the bake's glass output, per fragment.
  */
 export function isGlass(material: Material): boolean {
   const source = originalOf(material);

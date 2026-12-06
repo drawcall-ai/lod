@@ -11,9 +11,10 @@ const SIDES: readonly Side[] = ["front", "back", "east", "west"];
 
 /**
  * The rooms behind a house's windows (see `floorPlan`), from the same params as `house`:
- * one child per room — floor, ceiling and the inner faces of its four walls facing in, with the outer windows and doors and the doorways
- * between rooms cut out — plus door casings, door leaves standing open or ajar, skirting,
- * a lamp, curtains and the furniture or stairs of its kind.
+ * one child per room — floor, ceiling and the inner faces of its four walls facing in, with
+ * the outer windows and doors and the doorways between rooms cut out — plus door casings,
+ * door leaves standing open or ajar, skirting, a lamp, curtains and the furniture or stairs
+ * of its kind.
  */
 export function interior(materials: Materials, p: HouseParams): THREE.Group {
   const plan = floorPlan(p);

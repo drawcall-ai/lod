@@ -58,8 +58,8 @@ export interface EncodeMeshOptions {
 }
 
 /**
- * Store a static hierarchy: its geometry, and its materials (see `writeMaterial`) with their maps as WebP images, each
- * from the finest mip level the hierarchy shows up to `maxPixels` tall. Attributes and indices are meshopt-encoded, and
+ * Store a static hierarchy: its geometry, and its materials (see `writeMaterial`) with their maps (see `writeMaps`),
+ * each from the finest mip level the hierarchy shows up to `maxPixels` tall. Attributes and indices are meshopt-encoded, and
  * float attributes hold `BITS` significant bits, as meshopt's exponential filter stores them.
  */
 export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = Infinity, dropNodes = false }: EncodeMeshOptions = {}): Promise<Uint8Array> {

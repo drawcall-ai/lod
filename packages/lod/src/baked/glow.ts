@@ -1,8 +1,9 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBFormat, UnsignedInt5999Type } from "three/webgpu";
 import { at } from "../at.js";
 
-// A baked level's glow, the light the source has of its own, in high dynamic range: RGB9E5 texels, a shared exponent and three 9-bit mantissas, which keep 1/512
-// of the brightest channel at any brightness, the light of a lamp shade and of the dim wall beside it alike.
+// A baked level's glow, the light the source has of its own, in high dynamic range: RGB9E5 texels, a shared exponent
+// and three 9-bit mantissas, which keep 1/512 of the brightest channel at any brightness, the light of a lamp shade and
+// of the dim wall beside it alike.
 
 /** The largest value RGB9E5 holds. */
 const MAX = (511 / 512) * 2 ** 16;
