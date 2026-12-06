@@ -359,7 +359,7 @@ function projection(
   // Glass glows by what lies behind it and by its own light.
   const glow = glass.select(shown.add(pane.rgb), read(dark, "light", pixel).rgb);
   const response = max(averaged(sky).sub(shown), 0);
-  const made = () => {
+  const uvMaterial = () => {
     const material = new NodeMaterial();
     material.side = DoubleSide;
     material.depthTest = material.depthWrite = false;
@@ -367,7 +367,7 @@ function projection(
     material.vertexNode = vec4(uv().mul(2).sub(1), 0, 1);
     return material;
   };
-  const maps = made();
+  const maps = uvMaterial();
   // A covered texel no view sees stays open: colour's alpha 0, orm's 1 (see `finish`).
   maps.mrtNode = mrt({
     color: found.select(vec4(color, 1), vec4(0)),
@@ -375,7 +375,7 @@ function projection(
     orm: found.select(vec4(orm, 1), vec4(0, 0, 0, 1)),
     through: found.and(glass).select(vec4(min(response, 1), 1), vec4(0, 0, 0, 1)),
   });
-  const glowing = made();
+  const glowing = uvMaterial();
   glowing.fragmentNode = found.select(vec4(glow, 1), vec4(0));
   return { maps, glow: glowing };
 }

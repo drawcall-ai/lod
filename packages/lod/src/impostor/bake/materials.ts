@@ -215,7 +215,9 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
     emissive: vec4(clamp(emitted, 0, 1), 1).mul(covers),
     turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
-    glass: vec4(max(emitted, 0).mul(passes.oneMinus()), passes).mul(covers),
+    // A glass material's every fragment is glass, those letting nothing through too, which the bake's views of what
+    // lies behind glass leave it out of (see `bakeMesh`).
+    glass: vec4(max(emitted, 0).mul(passes.oneMinus()), isGlass(source) ? max(passes, 1e-3) : passes).mul(covers),
   };
   material.mrtNode = mrt(outputs);
   return { material, emits, specular };

@@ -99,14 +99,14 @@ function rgb9e5Mips(map: Texture): Rgb9e5Mip[] | null {
 function readRgb9e5(meta: Record<string, unknown>, files: readonly Uint8Array[]): Texture {
   const [width, height] = [integer(meta.width), integer(meta.height)];
   const mips = list(meta.texels).map((index, m) => {
+    const [w, h] = [Math.max(1, width >> m), Math.max(1, height >> m)];
+    const bytes = file(files, index);
+    if (bytes.byteLength !== w * h * 4) fail("invalid mip size");
     // Its own copy, aligned: a view would keep the whole file alive with the level.
-    const data = new Uint32Array(file(files, index).slice().buffer);
-    const mip = { data, width: Math.max(1, width >> m), height: Math.max(1, height >> m) };
-    if (data.length !== mip.width * mip.height) fail("invalid mip size");
-    return mip;
+    return { data: new Uint32Array(bytes.slice().buffer), width: w, height: h };
   });
-  const [base] = mips;
-  if (!base) fail("map without texels");
+  const base = at(mips, 0);
+  if (Math.max(width, height) >> (mips.length - 1) !== 1) fail("map without its mips down to 1×1");
   const map = new DataTexture(base.data, width, height, RGBFormat, UnsignedInt5999Type);
   map.mipmaps = mips;
   map.generateMipmaps = false;
