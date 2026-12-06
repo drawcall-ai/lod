@@ -105,8 +105,8 @@ function readRgb9e5(meta: Record<string, unknown>, files: readonly Uint8Array[])
     // Its own copy, aligned: a view would keep the whole file alive with the level.
     return { data: new Uint32Array(bytes.slice().buffer), width: w, height: h };
   });
-  const base = at(mips, 0);
   if (Math.max(width, height) >> (mips.length - 1) !== 1) fail("map without its mips down to 1×1");
+  const base = at(mips, 0);
   const map = new DataTexture(base.data, width, height, RGBFormat, UnsignedInt5999Type);
   map.mipmaps = mips;
   map.generateMipmaps = false;
