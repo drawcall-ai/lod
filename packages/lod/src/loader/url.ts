@@ -37,7 +37,7 @@ export function assetPath(url: string): { path: string; extension: string } {
 }
 
 /**
- * `value`, a baked level's low or interior URL, resolved against `source`, the ladder's source URL, the way `source` is
+ * `value`, a baked level's low URL, resolved against `source`, the ladder's source URL, the way `source` is
  * written: a relative source gives a relative URL, which the loading manager then resolves as it resolves the source,
  * such as a GLTS script's against the script.
  */

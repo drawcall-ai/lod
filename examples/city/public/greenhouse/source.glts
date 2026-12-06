@@ -125,8 +125,8 @@ const baseColor = Fn(() => {
 
 /**
  * Glass that reflects and lets what is behind it show through, blended as premultiplied light: the reflection is added
- * whole and what is behind is dimmed by the opacity. Its base colour is black, which is also what the baked levels show
- * of it (they bake blended surfaces opaque).
+ * whole and what is behind is dimmed by the opacity. Its base colour is black, which is also what its impostor shows
+ * of it (it bakes blended surfaces opaque).
  */
 // ior 2.2 gives F0 ≈ 0.14, the combined reflectance of the four faces of double glazing
 const glass = () =>

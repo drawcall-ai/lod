@@ -10,12 +10,11 @@ import { BLOCK_FORMATS, adapterFormat, type BlockFormat } from "../blocks/index.
 import { encodeSourceLater } from "../blocks/swap.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
-import { isObject3D, isPartOf, rejectSkinned } from "../three.js";
+import { isObject3D, rejectSkinned } from "../three.js";
 import { LadderLoad } from "./ladder.js";
 import { entryOf } from "./entry.js";
 import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Derived, type Shape } from "./level.js";
-import { derived, inferredImpostor, normalize, type Ladder, type LodContext, type LodRequest } from "./request.js";
-import type { BakedParts } from "./build.js";
+import { derived, inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { assetPath, publicPath, sourceRelativeURL } from "./url.js";
 
 // The loader: it describes a ladder of levels from a source, builds each level when loaded and the cache lacks it,
@@ -39,7 +38,7 @@ export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> 
  *
  * Loads asset URLs through manager handlers, else with a GLTFLoader of its own, which decodes meshopt only: register
  * a GLTFLoader configured with Draco or KTX2 decoders for models compressed with them, and a GLTSLoader for .glts
- * sources. Impostor and interior bakes draw with a renderer of the loader's own, made at its first bake and freed
+ * sources. Impostor and baked levels' bakes draw with a renderer of the loader's own, made at its first bake and freed
  * once what the last of the ladders it describes loaded is freed (see `loadAsync`).
  */
 export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
@@ -259,16 +258,16 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     entries: readonly { format: BlockFormat | null; entry: CacheEntry }[],
   ): Promise<Uint8Array[]> {
     const request = derived(ladder.levels, index);
-    // What this build loaded or made for itself, freed once it is built; parts of the source stay the source's.
-    const made: Object3D[] = [];
+    // The low shell this build loaded or made for itself, freed once it is built.
+    let low: Object3D | undefined;
     let built: Object3D | undefined;
     try {
       rejectSkinned(source, "CachedLodLoader");
-      const parts = request.type === "baked" ? await this.parts(request, ladder.url, source, made) : {};
+      if (request.type === "baked") low = await this.low(request, ladder.url);
       // Only a miss builds: simplify, the bakes and their WASM stay out of pages whose levels are all stored.
       const { buildLevel } = await import("./build.js");
       const renderer = () => this.bakeRenderer();
-      built = await buildLevel(source, request, parts, renderer);
+      built = await buildLevel(source, request, low, renderer);
       const shape = shapeOf(source);
       const files: Uint8Array[] = [];
       for (const { format, entry } of entries) {
@@ -278,42 +277,17 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       }
       return files;
     } finally {
-      for (const object of outermost(made)) disposeRecursive(object);
+      if (low) disposeRecursive(low);
       // A simplified build draws with the source's materials, which are freed with the source.
       if (built) disposeRecursive(built, { materials: request.type !== "simplify" });
     }
   }
 
-  /**
-   * The low shell and interior rooms a baked level names, loaded from their URLs or made with `source` in hand. What is
-   * not part of `source` goes into `made`, for the build to free.
-   */
-  private async parts(request: Extract<Derived, { type: "baked" }>, url: string, source: Object3D, made: Object3D[]): Promise<BakedParts> {
-    const own = (object: Object3D) => {
-      // Neither part of the source nor holding it, which the build refuses: the source is freed on its own.
-      if (!isPartOf(object, source) && !isPartOf(source, object)) made.push(object);
-      return object;
-    };
-    const { low, interior } = request;
-    const parts: BakedParts = {};
-    if (typeof low === "string") parts.low = own(await this.loadAsset(sourceRelativeURL(low, url)));
-    else if (low) {
-      parts.low = own(objectMade(await this.make((context) => low({ ...context, source })), "low"));
-      // The exterior's bake would project the source onto the shell it holds.
-      if (isPartOf(parts.low, source) || isPartOf(source, parts.low))
-        throw new Error("CachedLodLoader: an inline low must return a shell of its own, apart from the source");
-    }
-    if (typeof interior === "string") {
-      const scene = own(await this.loadAsset(sourceRelativeURL(interior, url)));
-      if (scene.children.length === 0) throw new Error(`CachedLodLoader: the interior "${interior}" has no rooms: its scene's children are its rooms`);
-      parts.interior = [...scene.children];
-    } else if (interior) {
-      const rooms: unknown = await this.make((context) => interior({ ...context, source }));
-      // Owned before they are checked, so that the rooms of a result refused are freed too.
-      for (const room of [rooms].flat()) if (isObject3D(room)) own(room);
-      parts.interior = roomsOf(rooms);
-    }
-    return parts;
+  /** The low shell a baked level names, loaded from its URL or made, if it names one. */
+  private async low({ low }: Extract<Derived, { type: "baked" }>, url: string): Promise<Object3D | undefined> {
+    if (typeof low === "string") return this.loadAsset(sourceRelativeURL(low, url));
+    if (low) return this.make(low, "low");
+    return undefined;
   }
 
   /** The renderer this loader bakes with, made at its first bake. */
@@ -347,12 +321,14 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
 
   private async source(ladder: Ladder): Promise<Object3D> {
     const { source } = ladder;
-    return source ? objectMade(await this.make(source), "source") : this.loadAsset(ladder.url);
+    return source ? this.make(source, "source") : this.loadAsset(ladder.url);
   }
 
-  /** What an inline function of the request returns, called with this loader's context. */
-  protected async make<T>(inline: (context: LodContext) => T | Promise<T>): Promise<T> {
-    return inline({ loader: this, manager: this.manager });
+  /** What an inline source or low shell of the request makes, called with this loader's context. */
+  protected async make(inline: LodSource, name: "source" | "low"): Promise<Object3D> {
+    const made: unknown = await inline({ loader: this, manager: this.manager });
+    if (!isObject3D(made)) throw new TypeError(`CachedLodLoader: an inline ${name} must return an Object3D`);
+    return made;
   }
 
   protected async loadAsset(url: string): Promise<Object3D> {
@@ -425,23 +401,4 @@ function objectOf(result: unknown, url: string): Object3D {
   const scene: unknown = typeof result === "object" && result !== null ? Reflect.get(result, "scene") : undefined;
   if (isObject3D(scene)) return scene;
   throw new Error(`CachedLodLoader: the handler for "${url}" did not load an Object3D or a glTF`);
-}
-
-/** What an inline `source` or `low` returned: an Object3D. */
-function objectMade(result: unknown, name: "source" | "low"): Object3D {
-  if (!isObject3D(result)) throw new TypeError(`CachedLodLoader: an inline ${name} must return an Object3D`);
-  return result;
-}
-
-/** The rooms an inline interior returned: an array of Object3Ds. */
-function roomsOf(result: unknown): Object3D[] {
-  if (!Array.isArray(result) || !result.every(isObject3D))
-    throw new TypeError("CachedLodLoader: an inline interior must return an array of Object3Ds, one per room");
-  return result;
-}
-
-/** `objects` without repeats or objects inside another of them: each tree once, to free. */
-function outermost(objects: readonly Object3D[]): Object3D[] {
-  const unique = [...new Set(objects)];
-  return unique.filter((object) => !unique.some((other) => other !== object && isPartOf(object, other)));
 }

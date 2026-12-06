@@ -1,13 +1,5 @@
 export { CachedLodLoader, type CachedLodLoaderOptions } from "./loader/index.js";
-export {
-  type LodContext,
-  type LodInterior,
-  type LodLevelContext,
-  type LodLevelRequest,
-  type LodLow,
-  type LodRequest,
-  type LodSource,
-} from "./loader/request.js";
+export { type LodContext, type LodLevelRequest, type LodRequest, type LodSource } from "./loader/request.js";
 export { type EncodeMeshOptions, encodeMeshAsync, decodeMeshAsync } from "./codec/mesh.js";
 export { Lod, type LodOptions } from "./lod.js";
 export { opaqueSort } from "./instanced/opaque-sort.js";

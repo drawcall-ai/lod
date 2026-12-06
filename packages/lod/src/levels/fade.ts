@@ -126,7 +126,7 @@ function instancesOf(object: Object3D): { matrices: StorageInstancedBufferAttrib
 
 const IDENTITY = new Matrix4();
 /** Where this draw's geometry sits in its instance's space: a Lod's plain level mesh's placement, else the identity. */
-export const placement = uniform(new Matrix4()).onObjectUpdate(({ object }) => levelOf(object)?.placement ?? IDENTITY);
+const placement = uniform(new Matrix4()).onObjectUpdate(({ object }) => levelOf(object)?.placement ?? IDENTITY);
 
 // The draw buffers below are replaced per object, so they stay out of three's texture-keyed
 // binding caches: each render object has its own bindings of this group, while its shader

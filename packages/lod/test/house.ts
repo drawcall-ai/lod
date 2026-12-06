@@ -1,6 +1,6 @@
-import { BackSide, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, type Material } from "three/webgpu";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PlaneGeometry, type Material } from "three/webgpu";
 
-// A house with one room behind one window, for the interior tests.
+// A house with a window, and what may show through it, for the tests of what glass shows.
 
 /** A 2 m box with a 1 m window of clear glass in its +z face, blended unless `glass` is given. */
 export function house(glass: Material = new MeshStandardMaterial({ color: 0xc8d8e0, roughness: 0.2, transparent: true, opacity: 0.25 })): Group {
@@ -21,16 +21,8 @@ export function house(glass: Material = new MeshStandardMaterial({ color: 0xc8d8
   return group;
 }
 
-/** Walls of a room seen from inside, one colour each: +x, -x, +y, -y, +z, -z. */
-const WALLS = [0xd03020, 0x20b040, 0xe0e0e0, 0x806040, 0x101010, 0x2040d0];
-
 /**
- * One room filling the house, its walls in `WALLS`: the far wall (-z) lit by the scene,
- * the others glowing (unlit) in their colours.
+ * A wall just behind the window, filling it from every side a bake sees it from, that gives off red light of its own and
+ * reflects none.
  */
-export function room(): Mesh {
-  const walls = WALLS.map((color, i) =>
-    i === 5 ? new MeshStandardMaterial({ color, roughness: 1, side: BackSide }) : new MeshBasicMaterial({ color, side: BackSide }),
-  );
-  return new Mesh(new BoxGeometry(1.8, 1.8, 1.8), walls);
-}
+export const emitting = (): Mesh => new Mesh(new PlaneGeometry(1.8, 1.8), new MeshStandardMaterial({ color: 0x000000, emissive: 0xff2000 })).translateZ(0.7);

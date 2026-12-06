@@ -12,18 +12,16 @@ import {
   type Material,
   type Texture,
 } from "three/webgpu";
-import { InteriorMappingMaterial } from "../baked/interior/material.js";
+import { BakedMaterial } from "../baked/material.js";
 import { Foliage, foliage } from "../foliage.js";
 import { isNode, isTexture } from "../three.js";
 import { fail, integer, list, record, refuse, string } from "./fields.js";
-import { readRooms, writeRooms } from "./rooms.js";
 
-// A mesh file's materials: each as its class and the values it sets, its maps by index (see maps.ts), and a baked
-// interior's rooms.
+// A mesh file's materials: each as its class and the values it sets, and its maps by index (see maps.ts).
 
 /**
  * The materials a mesh file stores, by name: three's lit and unlit mesh materials, plain or as node materials, as a
- * source's loader makes them, a baked level's, and foliage.
+ * source's loader makes them, a baked level's `BakedMaterial`, and foliage.
  */
 const CLASSES: Record<string, new () => Material> = {
   MeshBasicMaterial,
@@ -36,26 +34,25 @@ const CLASSES: Record<string, new () => Material> = {
   MeshPhongNodeMaterial,
   MeshStandardNodeMaterial,
   MeshPhysicalNodeMaterial,
-  InteriorMappingMaterial,
+  BakedMaterial,
   Foliage,
 };
 
 /** What identifies a material rather than how it draws. */
 const SKIPPED = new Set(["uuid", "id", "version"]);
 
-/** What a class makes for itself from values stored: an interior's rooms, stored apart, and foliage's nodes (see `foliage`). */
+/** What a class makes for itself from values stored: foliage's nodes (see `foliage`). */
 const MADE: Record<string, Set<string>> = {
-  InteriorMappingMaterial: new Set(["rooms", "bounds"]),
   Foliage: new Set(["colorNode", "opacityNode"]),
 };
 
 /**
- * `material` as metadata, its maps by their index in `maps`, which it adds them to, and an interior's room textures
- * added to `files`. Every value it sets that a fresh material of its class does not is kept: numbers, strings and
- * booleans, colours and vectors, and its user data as JSON; its nodes are left out if `dropNodes`. A material of another
- * class, or setting anything else, such as a node or a shader hook, fails with what it is.
+ * `material` as metadata, and its maps by their index in `maps`, which it adds them to. Every value it sets that a
+ * fresh material of its class does not is kept: numbers, strings and booleans, colours and vectors, and its user data as
+ * JSON; its nodes are left out if `dropNodes`. A material of another class, or setting anything else, such as a node or
+ * a shader hook, fails with what it is.
  */
-export function writeMaterial(material: Material, maps: Texture[], files: Uint8Array[], dropNodes: boolean) {
+export function writeMaterial(material: Material, maps: Texture[], dropNodes: boolean) {
   const found = Object.entries(CLASSES).find(([, Class]) => Object.getPrototypeOf(material) === Class.prototype);
   if (!found) refuse(`"${material.name}", a ${material.type} of a class of its own; a stored level draws three's mesh materials`);
   const [type, Class] = found;
@@ -81,12 +78,11 @@ export function writeMaterial(material: Material, maps: Texture[], files: Uint8A
     if (same(value, initial)) continue;
     values[key] = plain(value, key, material);
   }
-  const rooms = material instanceof InteriorMappingMaterial ? writeRooms(material.rooms ?? refuse("an interior material without rooms"), files) : null;
-  return { type, values, maps: textures, rooms };
+  return { type, values, maps: textures };
 }
 
 /** The material `writeMaterial` wrote as `value`, drawing with `maps`. */
-export function readMaterial(value: unknown, maps: readonly Texture[], files: readonly Uint8Array[]): Material {
+export function readMaterial(value: unknown, maps: readonly Texture[]): Material {
   const meta = record(value);
   const Class = CLASSES[string(meta.type)] ?? fail("unknown material class");
   const material = new Class();
@@ -101,7 +97,6 @@ export function readMaterial(value: unknown, maps: readonly Texture[], files: re
     if (!(key in material)) fail(`unknown material map ${key}`);
     Reflect.set(material, key, maps[integer(index)] ?? fail("missing map"));
   }
-  if (material instanceof InteriorMappingMaterial) material.furnish(readRooms(meta.rooms, files));
   if (material instanceof Foliage) foliage(material, { translucency: material.translucency, tint: material.tint });
   return material;
 }

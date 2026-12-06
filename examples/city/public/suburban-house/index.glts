@@ -4,9 +4,9 @@ import * as THREE from "three/webgpu";
 import { float, normalMap, texture } from "three/tsl";
 import { HOUSE_VARIANTS } from "./params.ts";
 
-// A house, ?variant=0 to 9 or ?variant=church. The detailed model supplies the bake. Nearby, the low shell
-// carries the walls and windows with rooms behind them. Farther away, a smaller bake on the same
-// shell preserves the window pattern and omits the rooms.
+// A house, ?variant=0 to 9 or ?variant=church. The detailed model, its rooms included, supplies the bake. Nearby, the
+// low shell carries the walls and the windows with the rooms seen through them. Farther away, a smaller bake on the
+// same shell.
 loadingManager.addHandler(/\.glts$/i, gltsLoader);
 const loader = new CachedLodLoader(loadingManager, {
   onLevel: (object, index) => {
@@ -27,7 +27,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=0",
       levels: [
-        { type: "baked", low: "./low.glts?variant=0", interior: "./interior.glts?variant=0", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=0", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=0", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -35,7 +35,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=1",
       levels: [
-        { type: "baked", low: "./low.glts?variant=1", interior: "./interior.glts?variant=1", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=1", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=1", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -43,7 +43,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=2",
       levels: [
-        { type: "baked", low: "./low.glts?variant=2", interior: "./interior.glts?variant=2", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=2", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=2", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -51,7 +51,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=3",
       levels: [
-        { type: "baked", low: "./low.glts?variant=3", interior: "./interior.glts?variant=3", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=3", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=3", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -59,7 +59,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=4",
       levels: [
-        { type: "baked", low: "./low.glts?variant=4", interior: "./interior.glts?variant=4", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=4", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=4", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -67,7 +67,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=5",
       levels: [
-        { type: "baked", low: "./low.glts?variant=5", interior: "./interior.glts?variant=5", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=5", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=5", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -75,7 +75,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=6",
       levels: [
-        { type: "baked", low: "./low.glts?variant=6", interior: "./interior.glts?variant=6", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=6", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=6", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -83,7 +83,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=7",
       levels: [
-        { type: "baked", low: "./low.glts?variant=7", interior: "./interior.glts?variant=7", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=7", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=7", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -91,7 +91,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=8",
       levels: [
-        { type: "baked", low: "./low.glts?variant=8", interior: "./interior.glts?variant=8", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=8", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=8", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -99,7 +99,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=9",
       levels: [
-        { type: "baked", low: "./low.glts?variant=9", interior: "./interior.glts?variant=9", textureSize: 512, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=9", textureSize: 512, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=9", textureSize: 256, maxPixels: 72 },
       ],
     }),
@@ -107,7 +107,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     loader.loadAsync({
       url: "./source.glts?variant=church",
       levels: [
-        { type: "baked", low: "./low.glts?variant=church", interior: "./interior.glts?variant=church", textureSize: 1024, maxPixels: Infinity },
+        { type: "baked", low: "./low.glts?variant=church", textureSize: 1024, maxPixels: Infinity },
         { type: "baked", low: "./low.glts?variant=church", textureSize: 512, maxPixels: 120 },
       ],
     }),

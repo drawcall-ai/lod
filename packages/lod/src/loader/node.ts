@@ -9,7 +9,7 @@ import { deviceOf } from "../blocks/encode.js";
 import type { LodLevel } from "../levels/index.js";
 import type { decodeLevel } from "./level.js";
 import { CachedLodLoader as BrowserCachedLodLoader, type CachedLodLoaderOptions } from "./index.js";
-import { normalize, type Ladder, type LodContext, type LodRequest } from "./request.js";
+import { normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { placeholderOrigin, publicPath } from "./url.js";
 
 /**
@@ -96,9 +96,9 @@ class SessionLoader extends BrowserCachedLodLoader {
     await this.scripts.dispose();
   }
 
-  protected override async make<T>(inline: (context: LodContext) => T | Promise<T>): Promise<T> {
+  protected override async make(inline: LodSource, name: "source" | "low"): Promise<Object3D> {
     await installPage();
-    return super.make(inline);
+    return super.make(inline, name);
   }
 
   /**

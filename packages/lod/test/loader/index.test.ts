@@ -1,7 +1,7 @@
 import { bakeImpostor, cache, CacheEntry, gltsScene, publicURL, sourceFixture } from "./fixture.js";
 import { describe, expect, it, vi } from "vitest";
 import { box } from "../box.js";
-import { house, room } from "../house.js";
+import { emitting, house } from "../house.js";
 import {
   BoxGeometry,
   CompressedTexture,
@@ -20,7 +20,6 @@ import {
 } from "three/webgpu";
 import { texelPixels } from "../../src/impostor/impostor.js";
 import { Lod } from "../../src/lod.js";
-import { InteriorMappingMaterial } from "../../src/baked/interior/material.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { CachedLodLoader } from "../../src/loader/index.js";
 import { GPU_TIMEOUT, eventually, nextLevel, render, renderLod, renderer } from "../renderer.js";
@@ -99,77 +98,44 @@ describe("CachedLodLoader", () => {
     });
     const handler = new Loader<Object3D>();
     const load = vi.fn(async (url: string) => {
-      const scene = url === "models/rooms.glts#bake" ? room() : url === "models/house.glts?part=low" ? box() : house().add(room());
+      const scene = url === "models/house.glts?part=low" ? box() : house().add(emitting());
       return gltsScene(...(scene instanceof Group ? [...scene.children] : [scene]));
     });
     handler.loadAsync = load;
     manager.addHandler(/\.glts$/, handler);
     const request: LodRequest = {
       url: "house.glts?variant=2",
-      levels: [{ type: "baked", low: "?part=low", interior: "rooms.glts#bake", textureSize: 32, maxPixels: 100 }],
+      levels: [{ type: "baked", low: "?part=low", textureSize: 32, maxPixels: 100 }],
     };
     const loader = new CachedLodLoader(manager).setPath("models/");
     const cold = (await loader.loadAsync(request))[1];
     if (!cold?.load) throw new Error("Expected a lazy baked level");
     await cold.load();
-    // The source measured for the shape, which the build reuses, then the low shell and rooms.
-    expect(load).toHaveBeenCalledTimes(3);
+    // The source measured for the shape, which the build reuses, then the low shell.
+    expect(load).toHaveBeenCalledTimes(2);
     const warm = await loader.loadAsync(request);
     const baked = await warm[1]?.load?.();
-    expect(load).toHaveBeenCalledTimes(3);
-    if (!(baked instanceof Mesh) || !(baked.material instanceof InteriorMappingMaterial)) throw new Error("Expected restored baked windows");
-    expect(baked.material.rooms?.boxes).toHaveLength(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    if (!(baked instanceof Mesh)) throw new Error("Expected a restored baked mesh");
     const source = warm[0];
     if (!source?.load) throw new Error("Expected deferred GLTS source");
     expect((await source.load()).children).toHaveLength(house().children.length + 1);
     expect(load).toHaveBeenLastCalledWith("models/house.glts?variant=2");
-    expect(load).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(3);
   }, 120_000);
 
-  it("bakes onto rooms picked from the source, which it frees once with the source, and frees a fresh shell and room", async () => {
+  it("frees a fresh shell once its level is built", async () => {
     const freed = vi.fn();
-    const watched = <T extends Mesh>(mesh: T, name: string) => {
-      mesh.geometry.addEventListener("dispose", () => freed(name));
-      return mesh;
+    const low = () => {
+      const shell = box();
+      shell.geometry.addEventListener("dispose", freed);
+      return shell;
     };
-    const request: LodRequest = {
-      source: () => house().add(watched(room(), "source room")),
-      levels: [
-        { type: "baked", low: () => watched(box(), "low"), interior: ({ source }) => source.children.slice(-1), textureSize: 32, maxPixels: 100 },
-        { type: "baked", low: () => box(), interior: () => [watched(room(), "fresh room")], textureSize: 32, maxPixels: 50 },
-      ],
-    };
+    const request: LodRequest = { source: () => house(), levels: [{ type: "baked", low, textureSize: 32, maxPixels: 100 }] };
     const levels = await new CachedLodLoader().loadAsync(request);
-    for (const level of levels.slice(1)) {
-      const baked = await level.load?.();
-      if (!(baked instanceof Mesh) || !(baked.material instanceof InteriorMappingMaterial)) throw new Error("Expected baked windows");
-      expect(baked.material.rooms?.boxes).toHaveLength(1);
-    }
-    // Each level builds from a source of its own, freed with its room; the shell and the fresh room are freed after their build.
-    expect(freed.mock.calls.flat().sort()).toEqual(["fresh room", "low", "source room", "source room"]);
-  }, 120_000);
-
-  it("refuses an inline low that is part of the source", async () => {
-    const request: LodRequest = { source: () => house(), levels: [{ type: "baked", low: ({ source }) => must(source.children[0]), maxPixels: 100 }] };
-    const levels = await new CachedLodLoader().loadAsync(request);
-    await expect(levels[1]?.load?.()).rejects.toThrow(/shell of its own/);
-  });
-
-  it("refuses an inline interior that returns a group of rooms, and frees it", async () => {
-    const freed = vi.fn();
-    const rooms = () => {
-      const made = room();
-      made.geometry.addEventListener("dispose", freed);
-      return new Group().add(made);
-    };
-    const level: LodLevelRequest = { type: "baked", low: () => box(), interior: () => [], maxPixels: 100 };
-    // A group, rather than its rooms in an array, as untyped code may return.
-    Reflect.set(level, "interior", rooms);
-    const request: LodRequest = { source: () => house(), levels: [level] };
-    const levels = await new CachedLodLoader().loadAsync(request);
-    await expect(levels[1]?.load?.()).rejects.toThrow(/array of Object3Ds/);
+    expect(await levels[1]?.load?.()).toBeInstanceOf(Mesh);
     expect(freed).toHaveBeenCalledOnce();
-  });
+  }, 120_000);
 
   it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
     const { manager, load } = sourceFixture(() => {

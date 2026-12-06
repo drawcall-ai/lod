@@ -13,7 +13,7 @@ export interface TextureSlot {
 /**
  * Every slot of a texture the materials of `object`'s meshes bind: their properties, the values of their nodes and of
  * the nodes' children, and the entries of the plain objects and arrays a material keeps for nodes it makes while it
- * builds (an impostor's atlases, a baked mesh's rooms). A texture bound in several slots is in each.
+ * builds (an impostor's atlases). A texture bound in several slots is in each.
  */
 export function textureSlots(object: Object3D): TextureSlot[] {
   const slots: TextureSlot[] = [];

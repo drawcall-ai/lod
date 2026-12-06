@@ -29,10 +29,10 @@ import { finestMips } from "../../src/codec/density.js";
 import { Foliage, foliage } from "../../src/foliage.js";
 import { mipmaps } from "../../src/mips.js";
 import { bakeMesh } from "../../src/baked/index.js";
-import { InteriorMappingMaterial } from "../../src/baked/interior/material.js";
 import { bakeRenderer, GPU_TIMEOUT, render } from "../renderer.js";
 import { box } from "../box.js";
-import { house, room } from "../house.js";
+import { house } from "../house.js";
+import { BakedMaterial } from "../../src/baked/material.js";
 import { must } from "../must.js";
 
 /** A `size`² sRGB map of a colour gradient, its alpha 0 left of `cut` with its colour kept. */
@@ -230,10 +230,11 @@ describe("mesh codec", () => {
   });
 
   it(
-    "renders decoded interior and cut-out bakes as baked",
+    "renders decoded glowing, glazed and cut-out bakes as baked",
     async () => {
-      const inside = room();
-      const building = await bakeMesh(house().add(inside), { low: box(), textureSize: 32, interior: [inside], renderer: bakeRenderer });
+      // A wall behind the window that glows and reflects the light that reaches it.
+      const wall = new Mesh(new PlaneGeometry(1.8, 1.8), new MeshStandardMaterial({ color: 0x8a8070, emissive: 0x802000 })).translateZ(0.7);
+      const building = await bakeMesh(house().add(wall), { low: box(), textureSize: 128, renderer: bakeRenderer });
       const plane = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map: gradient(32, 12), alphaTest: 0.5, side: DoubleSide }));
       const cutout = await bakeMesh(plane, { renderer: bakeRenderer, low: plane, textureSize: 32 });
       const camera = new PerspectiveCamera(35, 1, 0.1, 50);
@@ -248,7 +249,9 @@ describe("mesh codec", () => {
       };
       for (const original of [building, cutout]) {
         const restored = await decodedMesh(await encodeMeshAsync(original, { renderer: bakeRenderer }));
-        expect(restored.material instanceof InteriorMappingMaterial).toBe(original.material instanceof InteriorMappingMaterial);
+        const { material } = restored;
+        const glazed = material instanceof BakedMaterial && material.emissiveMap !== null && material.throughMap !== null;
+        expect(glazed).toBe(original === building);
         const before = await drawn(original);
         expect(psnr(await drawn(restored), before)).toBeGreaterThan(35);
         disposeRecursive(original);
