@@ -7,8 +7,8 @@ import { low } from "./low.ts";
 import { church } from "./church/model.ts";
 import { HOUSE_VARIANTS, houseParams, type HouseParams } from "./params.ts";
 
-// A building's three scripts: the detailed building with its rooms, the low shell its windows bake onto, and the rooms
-// alone, which the bake projects into those windows.
+// A building's two scripts: the detailed building with its rooms, and the low shell it bakes onto, windows and the rooms
+// seen through them included.
 
 /** A building's parameters and how its exterior is shaped; its rooms are always `interior`'s. */
 export interface Building {

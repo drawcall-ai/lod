@@ -135,11 +135,11 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
     };
   });
   const maps: Texture[] = [];
-  const material = materials.map((value) => writeMaterial(value, maps, files, dropNodes));
+  const material = materials.map((value) => writeMaterial(value, maps, dropNodes));
   const map = maps.length
     ? await writeMaps(maps, object, maxPixels, renderer ?? refuse("maps without a renderer to read them; pass one made with createBakeRenderer"), files)
     : [];
-  return pack({ version: 5, root, geometry, material, map }, files);
+  return pack({ version: 6, root, geometry, material, map }, files);
 }
 
 /**
@@ -149,7 +149,7 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
 export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
   const { header, files } = await unpack(input, fail);
   const meta = record(header);
-  if (meta.version !== 5) fail("unsupported version; encode it again");
+  if (meta.version !== 6) fail("unsupported version; encode it again");
   const decoder = meshoptDecoder();
   async function attribute(value: unknown): Promise<BufferAttribute> {
     const meta = record(value);
@@ -196,7 +196,7 @@ export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
     }),
   );
   const maps = await readMaps(meta.map, files);
-  const materials = list(meta.material).map((value) => readMaterial(value, maps, files));
+  const materials = list(meta.material).map((value) => readMaterial(value, maps));
   const material = (value: unknown): Material => materials[integer(value)] ?? fail("missing material");
   function node(value: unknown): Object3D {
     const meta = record(value);

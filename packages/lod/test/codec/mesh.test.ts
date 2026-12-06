@@ -29,11 +29,11 @@ import { finestMips } from "../../src/codec/density.js";
 import { Foliage, foliage } from "../../src/foliage.js";
 import { mipmaps } from "../../src/mips.js";
 import { bakeMesh } from "../../src/baked/index.js";
-import { InteriorMappingMaterial } from "../../src/baked/interior/material.js";
 import { bakeRenderer, GPU_TIMEOUT, render } from "../renderer.js";
 import { box } from "../box.js";
-import { house, room } from "../house.js";
+import { emitting, house } from "../house.js";
 import { must } from "../must.js";
+import { isStandardNode } from "../../src/three.js";
 
 /** A `size`² sRGB map of a colour gradient, its alpha 0 left of `cut` with its colour kept. */
 function gradient(size: number, cut = 0): DataTexture {
@@ -230,10 +230,9 @@ describe("mesh codec", () => {
   });
 
   it(
-    "renders decoded interior and cut-out bakes as baked",
+    "renders decoded light-mapped and cut-out bakes as baked",
     async () => {
-      const inside = room();
-      const building = await bakeMesh(house().add(inside), { low: box(), textureSize: 32, interior: [inside], renderer: bakeRenderer });
+      const building = await bakeMesh(house().add(emitting()), { low: box(), textureSize: 128, renderer: bakeRenderer });
       const plane = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map: gradient(32, 12), alphaTest: 0.5, side: DoubleSide }));
       const cutout = await bakeMesh(plane, { renderer: bakeRenderer, low: plane, textureSize: 32 });
       const camera = new PerspectiveCamera(35, 1, 0.1, 50);
@@ -248,7 +247,8 @@ describe("mesh codec", () => {
       };
       for (const original of [building, cutout]) {
         const restored = await decodedMesh(await encodeMeshAsync(original, { renderer: bakeRenderer }));
-        expect(restored.material instanceof InteriorMappingMaterial).toBe(original.material instanceof InteriorMappingMaterial);
+        const { material } = restored;
+        expect(!Array.isArray(material) && isStandardNode(material) && material.emissiveMap !== null).toBe(original === building);
         const before = await drawn(original);
         expect(psnr(await drawn(restored), before)).toBeGreaterThan(35);
         disposeRecursive(original);

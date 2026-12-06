@@ -26,6 +26,7 @@ import { Lod } from "../../src/lod.js";
 import { isStandardNode } from "../../src/three.js";
 import { GPU_TIMEOUT, bakeRenderer, render as draw } from "../renderer.js";
 import { lodOf } from "../instances.js";
+import { emitting, house } from "../house.js";
 
 /** A pattern of 8×8 colour blocks. */
 function blocks(): DataTexture {
@@ -144,7 +145,9 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
       maps: ["base", "normalDepth", "orm"],
       layers: [0, 1, 2].map(() => ({ format: RGBAFormat, mipmaps: [16, 8, 4].map((size) => new Uint8Array(size * size * 4)) })),
     };
-    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(/ImpostorMesh/);
+    await expect(bakeMesh(new Group().add(textured(new BoxGeometry()), new ImpostorMesh(impostor)), { renderer: bakeRenderer })).rejects.toThrow(
+      /ImpostorMesh/,
+    );
   });
 
   it("bakes normals that turn with an instance: a Lod turned by its instance looks like one turned whole", async () => {
@@ -210,5 +213,52 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
     expect(r).toBeLessThan(50);
     // Where nothing shows through, a cut-out source leaves the texel cut out.
     expect((await gap(half(0xff0000, 0, true)))[3]).toBe(0);
+  });
+
+  it("bakes glass as itself, and the light the source has of its own, through the glass too, into its light map", async () => {
+    const source = house().add(emitting());
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: new Mesh(new BoxGeometry(2, 2, 2)), textureSize: 128 });
+    const { material } = baked;
+    if (Array.isArray(material) || !isStandardNode(material)) throw new Error("expected a baked material");
+    expect(material.emissiveMap).not.toBeNull();
+    const eye: [number, number, number] = [0, 0.2, 4];
+    const camera = new PerspectiveCamera(40, 1, 0.1, 100);
+    camera.position.set(...eye);
+    camera.lookAt(0, 0, 0);
+    // In no light only the light map shows: the wall through the glass.
+    const dark = (object: Object3D) => {
+      const scene = new Scene().add(object);
+      return draw(scene, camera).finally(() => scene.remove(object));
+    };
+    const light = await dark(baked);
+    expect(difference(await dark(source), light)).toBeLessThan(4);
+    expect(Math.max(...light.filter((_, i) => i % 4 === 0))).toBeGreaterThan(100);
+    // Lit, the glass also shows its own colour and reflection over that light.
+    expect(difference(await render(source, eye), await render(baked, eye))).toBeLessThan(8);
+  });
+
+  it("lights what shows through glass by the scene's indirect light alone", async () => {
+    // A room behind the window: its back wall, facing it, near enough to fill it from every side a bake sees it from.
+    const source = house().add(new Mesh(new PlaneGeometry(1.8, 1.8), new MeshStandardMaterial({ color: 0x8a8070 })).translateZ(0.7));
+    const baked = await bakeMesh(source, { renderer: bakeRenderer, low: new Mesh(new BoxGeometry(2, 2, 2)), textureSize: 128 });
+    const camera = new PerspectiveCamera(20, 1, 0.1, 100);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, 0);
+    /** The window's pixels under `light`. */
+    const window = (object: Object3D, light: Object3D) => {
+      const scene = new Scene().add(object, light);
+      return draw(scene, camera).finally(() => scene.remove(object));
+    };
+    // Ambient light reaches the room behind the window as it does in the source.
+    expect(difference(await window(source, new AmbientLight(0xffffff, 2)), await window(baked, new AmbientLight(0xffffff, 2)))).toBeLessThan(8);
+    // The sun, straight in, lights the glass alone: the baked room adds nothing to the window then.
+    const sun = () => {
+      const light = new DirectionalLight(0xffffff, 2);
+      light.position.set(0, 0, 1);
+      return light;
+    };
+    const empty = await bakeMesh(house(), { renderer: bakeRenderer, low: new Mesh(new BoxGeometry(2, 2, 2)), textureSize: 128 });
+    expect(difference(await window(empty, sun()), await window(baked, sun()))).toBeLessThan(2);
+    expect(difference(await window(empty, new AmbientLight(0xffffff, 2)), await window(baked, new AmbientLight(0xffffff, 2)))).toBeGreaterThan(8);
   });
 });

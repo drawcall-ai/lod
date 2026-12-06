@@ -60,7 +60,7 @@ export interface BakeSettings {
 /**
  * The outputs a bake material writes, by name: one per atlas map, then the second way to
  * store the normals (see ImpostorAtlasMip), the specular, and how much light passes through
- * (glass, see `bakeMesh`) with the opacity `base` is multiplied by. A render target takes the ones it has
+ * (glass, see `bakeMesh`). A render target takes the ones it has
  * textures of that name for, so every material writes them all and the bake decides,
  * once it knows every material, which it uses.
  */
@@ -210,11 +210,21 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
     emissive: vec4(clamp(emissive, 0, 1), 1).mul(covers),
     turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
-    // and the opacity `base` folds into its colour, which a baked window shows its colour without (see `bakeMesh`)
-    transmittance: vec4(float(1).sub(opacity.mul(float(1).sub(transmissionOf(material)))), opacity, 0, 1).mul(covers),
+    transmittance: vec4(float(1).sub(opacity.mul(float(1).sub(transmissionOf(material)))), 0, 0, 1).mul(covers),
   };
   material.mrtNode = mrt(outputs);
   return { material, emits, specular };
+}
+
+/**
+ * Whether `material` is glass, a surface that lets what is behind it show: blended with an opacity (or `opacityNode`)
+ * below 1, or transmissive. Its share of light that passes is the bake's transmittance output, per fragment.
+ */
+export function isGlass(material: Material): boolean {
+  const source = originalOf(material);
+  const blended = source.transparent && (source.opacity < 1 || (isNodeMaterial(source) && source.opacityNode !== null));
+  const transmits = (isPhysical(source) && source.transmission > 0) || (isPhysicalNode(source) && source.transmissionNode !== null);
+  return source.visible && (blended || transmits);
 }
 
 /** The share of light `material` transmits: its `transmissionNode`, else its `transmission`; none unless it is physical. */

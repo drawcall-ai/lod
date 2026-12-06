@@ -1,30 +1,44 @@
-import { Texture, UnsignedByteType, UVMapping, type Object3D, type Renderer } from "three/webgpu";
+import { DataTexture, RGBFormat, Texture, UnsignedByteType, UnsignedInt5999Type, UVMapping, type Object3D, type Renderer } from "three/webgpu";
 import { finestMips } from "./density.js";
 import { encodeLater } from "../blocks/swap.js";
-import { file, list, record, fail, refuse } from "./fields.js";
+import { file, integer, list, record, fail, refuse } from "./fields.js";
 import { applySampling, samplingOf } from "./sampling.js";
 import { readMips } from "./readback.js";
 import { decodeWebP, encodeWebP } from "./webp.js";
 
-// A mesh file's maps: each as WebP images of the mips it draws, and how materials sample it.
+// A mesh file's maps: each as WebP images of the mips it draws, or, for light in high dynamic range, as its RGB9E5 texels
+// as they are, and how materials sample it.
 
-/** Flags of the textures a map cannot be: a level stores 2D images of 8-bit texels. */
+/** Flags of the textures a map cannot be: a level stores 2D images of 8-bit or RGB9E5 texels. */
 const UNSUPPORTED = ["isCubeTexture", "isData3DTexture", "isDataArrayTexture", "isCompressedArrayTexture", "isDepthTexture", "isVideoTexture"];
 
 /**
  * Add `maps`, those of `object`'s materials, to `files`, each as WebP images of its mips from the finest `object` shows
- * up to `maxPixels` tall (see `finestMips`) on, as `renderer`, a bake renderer, samples them (see `readMips`); returns
- * their metadata. A map that is not a UV-mapped 2D image of 8-bit texels and straight alpha fails.
+ * up to `maxPixels` tall (see `finestMips`) on, as `renderer`, a bake renderer, samples them (see `readMips`); an RGB9E5
+ * map, which holds its mips, as those mips' texels. Returns their metadata. A map that is not a UV-mapped 2D image of
+ * 8-bit texels and straight alpha, or of RGB9E5 texels with every mip, fails.
  */
 export async function writeMaps(maps: readonly Texture[], object: Object3D, maxPixels: number, renderer: Renderer, files: Uint8Array[]): Promise<unknown[]> {
   for (const map of maps) {
-    if (UNSUPPORTED.some((flag) => Reflect.get(map, flag) === true) || map.isRenderTargetTexture || map.type !== UnsignedByteType)
-      refuse(`"${map.name}", which is not a 2D map of 8-bit texels`);
+    if (
+      UNSUPPORTED.some((flag) => Reflect.get(map, flag) === true) ||
+      map.isRenderTargetTexture ||
+      (map.type !== UnsignedByteType && map.type !== UnsignedInt5999Type)
+    )
+      refuse(`"${map.name}", which is not a 2D map of 8-bit or RGB9E5 texels`);
+    if (map.type === UnsignedInt5999Type && !hdrMips(map)) refuse(`"${map.name}", an RGB9E5 map without its mips down to 1×1`);
     if (map.mapping !== UVMapping || map.premultiplyAlpha) refuse(`"${map.name}", which is not a UV-mapped map of straight alpha`);
   }
   const finest = finestMips(object, maxPixels);
   const written: unknown[] = [];
   for (const map of maps) {
+    const held = hdrMips(map);
+    if (held) {
+      const stored = held.slice(finest.get(map) ?? 0);
+      const texels = stored.map(({ data }) => files.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)) - 1);
+      written.push({ texels, width: stored[0]?.width, height: stored[0]?.height, ...samplingOf(map) });
+      continue;
+    }
     const images: number[] = [];
     for (const mip of await readMips(map, finest.get(map) ?? 0, renderer)) images.push(files.push(await encodeWebP(mip)) - 1);
     written.push({ images, ...samplingOf(map) });
@@ -37,6 +51,7 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
   return Promise.all(
     list(values).map(async (value) => {
       const meta = record(value);
+      if ("texels" in meta) return readHdr(meta, files);
       const mips = await Promise.all(list(meta.images).map((index) => decodeWebP(file(files, index))));
       const [base] = mips;
       if (!base) fail("map without images");
@@ -54,4 +69,47 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
       return map;
     }),
   );
+}
+
+/** One mip of an RGB9E5 map. */
+interface HdrMip {
+  data: Uint32Array;
+  width: number;
+  height: number;
+}
+
+const isHdrMip = (mip: unknown): mip is HdrMip =>
+  typeof mip === "object" && mip !== null && "data" in mip && mip.data instanceof Uint32Array && "width" in mip && "height" in mip;
+
+/** The mips of `map`, an RGB9E5 data texture, down to 1×1, the base first; null for another map or one missing a mip. */
+function hdrMips(map: Texture): HdrMip[] | null {
+  if (map.type !== UnsignedInt5999Type || !(map instanceof DataTexture)) return null;
+  const { width, height } = map.image;
+  const mips: unknown[] = map.mipmaps;
+  const held = mips.filter(isHdrMip);
+  const whole =
+    held.length === mips.length &&
+    held.every((mip, m) => mip.width === Math.max(1, width >> m) && mip.height === Math.max(1, height >> m) && mip.data.length === mip.width * mip.height);
+  return whole && Math.max(width, height) >> (held.length - 1) === 1 ? held : null;
+}
+
+/** An RGB9E5 map `writeMaps` wrote as `meta`, its mips' texels in `files`. */
+function readHdr(meta: Record<string, unknown>, files: readonly Uint8Array[]): Texture {
+  const [width, height] = [integer(meta.width), integer(meta.height)];
+  const mips = list(meta.texels).map((index, m) => {
+    const bytes = file(files, index);
+    // Files start at multiples of 8 bytes (see container.ts).
+    const data = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    const mip = { data, width: Math.max(1, width >> m), height: Math.max(1, height >> m) };
+    if (data.length !== mip.width * mip.height) fail("invalid mip size");
+    return mip;
+  });
+  const [base] = mips;
+  if (!base) fail("map without texels");
+  const map = new DataTexture(base.data, width, height, RGBFormat, UnsignedInt5999Type);
+  map.mipmaps = mips;
+  map.generateMipmaps = false;
+  applySampling(map, meta);
+  map.needsUpdate = true;
+  return map;
 }

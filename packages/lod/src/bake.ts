@@ -21,12 +21,12 @@ import { callEach } from "./each.js";
 import { instancesOf } from "./source/detail.js";
 import { isLod, isMesh, isStorageInstanced } from "./three.js";
 
-// What the GPU bakes (impostor frames, interior rooms) share: the renderer they draw with, one bake at a time on it,
+// What the GPU bakes (impostor frames, baked meshes) share: the renderer they draw with, one bake at a time on it,
 // and reading back what they drew.
 
 /**
  * A renderer for bakes, initialised: it clears to transparent black, only when a bake clears, and its canvas is never
- * shown or sized. Pass it to `bakeImpostor`, or to `bakeMesh` with an interior, and dispose it when done. CachedLodLoader
+ * shown or sized. Pass it to `bakeImpostor` or `bakeMesh`, and dispose it when done. CachedLodLoader
  * makes one for itself; so does a .glts script that bakes.
  */
 export function createBakeRenderer(): Promise<WebGPURenderer> {

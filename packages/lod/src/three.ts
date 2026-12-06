@@ -110,12 +110,6 @@ export function rootOf(node: Object3D): Object3D {
   return root;
 }
 
-/** Whether `node` is `root` or one of its descendants. */
-export function isPartOf(node: Object3D, root: Object3D): boolean {
-  for (let at: Object3D | null = node; at; at = at.parent) if (at === root) return true;
-  return false;
-}
-
 /** Whether `material` is the one three draws shadow maps with (a node material building for a shadow pass has it). */
 export const isShadowPass = (material: unknown): boolean => flag(material, "isShadowPassMaterial");
 
