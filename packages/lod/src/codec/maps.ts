@@ -26,17 +26,19 @@ export async function writeMaps(maps: readonly Texture[], object: Object3D, maxP
       (map.type !== UnsignedByteType && map.type !== UnsignedInt5999Type)
     )
       refuse(`"${map.name}", which is not a 2D map of 8-bit or RGB9E5 texels`);
-    if (map.type === UnsignedInt5999Type && !hdrMips(map)) refuse(`"${map.name}", an RGB9E5 map without its mips down to 1×1`);
+    if (map.type === UnsignedInt5999Type && !rgb9e5Mips(map)) refuse(`"${map.name}", an RGB9E5 map without its mips down to 1×1`);
     if (map.mapping !== UVMapping || map.premultiplyAlpha) refuse(`"${map.name}", which is not a UV-mapped map of straight alpha`);
   }
   const finest = finestMips(object, maxPixels);
   const written: unknown[] = [];
   for (const map of maps) {
-    const held = hdrMips(map);
+    const held = rgb9e5Mips(map);
     if (held) {
       const stored = held.slice(finest.get(map) ?? 0);
+      const [base] = stored;
+      if (!base) refuse(`"${map.name}", whose finest mip shown is past its last`);
       const texels = stored.map(({ data }) => files.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)) - 1);
-      written.push({ texels, width: stored[0]?.width, height: stored[0]?.height, ...samplingOf(map) });
+      written.push({ texels, width: base.width, height: base.height, ...samplingOf(map) });
       continue;
     }
     const images: number[] = [];
@@ -51,7 +53,7 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
   return Promise.all(
     list(values).map(async (value) => {
       const meta = record(value);
-      if ("texels" in meta) return readHdr(meta, files);
+      if ("texels" in meta) return readRgb9e5(meta, files);
       const mips = await Promise.all(list(meta.images).map((index) => decodeWebP(file(files, index))));
       const [base] = mips;
       if (!base) fail("map without images");
@@ -72,21 +74,21 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
 }
 
 /** One mip of an RGB9E5 map. */
-interface HdrMip {
+interface Rgb9e5Mip {
   data: Uint32Array;
   width: number;
   height: number;
 }
 
-const isHdrMip = (mip: unknown): mip is HdrMip =>
+const isRgb9e5Mip = (mip: unknown): mip is Rgb9e5Mip =>
   typeof mip === "object" && mip !== null && "data" in mip && mip.data instanceof Uint32Array && "width" in mip && "height" in mip;
 
 /** The mips of `map`, an RGB9E5 data texture, down to 1×1, the base first; null for another map or one missing a mip. */
-function hdrMips(map: Texture): HdrMip[] | null {
+function rgb9e5Mips(map: Texture): Rgb9e5Mip[] | null {
   if (map.type !== UnsignedInt5999Type || !(map instanceof DataTexture)) return null;
   const { width, height } = map.image;
   const mips: unknown[] = map.mipmaps;
-  const held = mips.filter(isHdrMip);
+  const held = mips.filter(isRgb9e5Mip);
   const whole =
     held.length === mips.length &&
     held.every((mip, m) => mip.width === Math.max(1, width >> m) && mip.height === Math.max(1, height >> m) && mip.data.length === mip.width * mip.height);
@@ -94,7 +96,7 @@ function hdrMips(map: Texture): HdrMip[] | null {
 }
 
 /** An RGB9E5 map `writeMaps` wrote as `meta`, its mips' texels in `files`. */
-function readHdr(meta: Record<string, unknown>, files: readonly Uint8Array[]): Texture {
+function readRgb9e5(meta: Record<string, unknown>, files: readonly Uint8Array[]): Texture {
   const [width, height] = [integer(meta.width), integer(meta.height)];
   const mips = list(meta.texels).map((index, m) => {
     // Its own copy, aligned: a view would keep the whole file alive with the level.

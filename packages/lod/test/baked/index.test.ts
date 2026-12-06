@@ -227,7 +227,7 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
     const camera = new PerspectiveCamera(40, 1, 0.1, 100);
     camera.position.set(...eye);
     camera.lookAt(0, 0, 0);
-    // In no light only the light map shows: the wall through the glass.
+    // In no light only the glowing wall shows, through the glass.
     const dark = (object: Object3D) => {
       const scene = new Scene().add(object);
       return draw(scene, camera).finally(() => scene.remove(object));
@@ -247,12 +247,12 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
     camera.position.set(0, 0, 4);
     camera.lookAt(0, 0, 0);
     /** The window's pixels under `light`. */
-    const window = (object: Object3D, light: Object3D) => {
+    const pane = (object: Object3D, light: Object3D) => {
       const scene = new Scene().add(object, light);
       return draw(scene, camera).finally(() => scene.remove(object));
     };
     // Ambient light reaches the room behind the window as it does in the source.
-    expect(difference(await window(source, new AmbientLight(0xffffff, 2)), await window(baked, new AmbientLight(0xffffff, 2)))).toBeLessThan(8);
+    expect(difference(await pane(source, new AmbientLight(0xffffff, 2)), await pane(baked, new AmbientLight(0xffffff, 2)))).toBeLessThan(8);
     // The sun, straight in, lights the glass alone: the baked room adds nothing to the window then.
     const sun = () => {
       const light = new DirectionalLight(0xffffff, 2);
@@ -260,8 +260,8 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
       return light;
     };
     const empty = await bakeMesh(house(), { renderer: bakeRenderer, low: new Mesh(new BoxGeometry(2, 2, 2)), textureSize: 128 });
-    expect(difference(await window(empty, sun()), await window(baked, sun()))).toBeLessThan(2);
-    expect(difference(await window(empty, new AmbientLight(0xffffff, 2)), await window(baked, new AmbientLight(0xffffff, 2)))).toBeGreaterThan(8);
+    expect(difference(await pane(empty, sun()), await pane(baked, sun()))).toBeLessThan(2);
+    expect(difference(await pane(empty, new AmbientLight(0xffffff, 2)), await pane(baked, new AmbientLight(0xffffff, 2)))).toBeGreaterThan(8);
   });
 
   it("bakes transmissive glass as dark as blended glass that lets as much through, and an unlit surface as its own light", async () => {

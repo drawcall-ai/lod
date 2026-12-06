@@ -17,7 +17,6 @@ import {
   type Material,
   type Object3D,
   type Renderer,
-  type Side,
 } from "three/webgpu";
 import { checkBakeRenderer, inTurn } from "../bake.js";
 import { boundingBox, forEachMesh } from "../source/detail.js";
@@ -75,12 +74,10 @@ export type BakeMeshOptions = {
 export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Promise<Mesh> {
   const { renderer } = options;
   checkBakeRenderer(renderer, "bakeMesh");
-  // The visible materials the source draws with.
-  const materials: Material[] = [];
   forEachMesh(source, (mesh) => {
     if (isImpostorMesh(mesh)) throw new Error(`bakeMesh: cannot bake an ImpostorMesh ("${mesh.name}"); bake from its source instead`);
-    for (const material of [mesh.material].flat()) if (material.visible) materials.push(material);
   });
+  const materials = visibleMaterials(source);
   const cutout = materials.some((material) => material.alphaTest > 0 || (material.alphaToCoverage && !material.transparent));
   const size = options.textureSize ?? (cutout ? 512 : 1024);
   if (!Number.isInteger(size) || size < 16) throw new Error(`bakeMesh: textureSize must be an integer >= 16, got ${size}`);
@@ -116,7 +113,7 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
     metalness: 1,
     alphaTest: cutout ? 0.5 : 0,
     // The sides a low mesh given draws, which knows whether it is closed; else the source's.
-    side: (options.low ? sidesOf(options.low) : materials.map((material) => material.side)).includes(DoubleSide) ? DoubleSide : FrontSide,
+    side: (options.low ? visibleMaterials(options.low) : materials).some((material) => material.side === DoubleSide) ? DoubleSide : FrontSide,
     // The glow adds as it is, as three adds an emissive map.
     ...(maps.glow && { emissiveMap: glowTexture(maps.glow, size), emissive: new Color(1, 1, 1) }),
   });
@@ -127,13 +124,13 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   return mesh;
 }
 
-/** The sides the visible materials of `object`'s meshes draw. */
-function sidesOf(object: Object3D): Side[] {
-  const sides: Side[] = [];
+/** The visible materials `object`'s meshes draw with. */
+function visibleMaterials(object: Object3D): Material[] {
+  const materials: Material[] = [];
   forEachMesh(object, (mesh) => {
-    for (const material of [mesh.material].flat()) if (material.visible) sides.push(material.side);
+    for (const material of [mesh.material].flat()) if (material.visible) materials.push(material);
   });
-  return sides;
+  return materials;
 }
 
 /** A texture of baked pixels, with `mips` as its mipmaps if given, else the GPU's. */

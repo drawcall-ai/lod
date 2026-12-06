@@ -47,9 +47,10 @@ const MADE: Record<string, Set<string>> = {
 };
 
 /**
- * `material` as metadata, and its maps by their index in `maps`, which it adds them to. Every value it sets that a fresh material of its class does not is kept: numbers, strings and
- * booleans, colours and vectors, and its user data as JSON; its nodes are left out if `dropNodes`. A material of another
- * class, or setting anything else, such as a node or a shader hook, fails with what it is.
+ * `material` as metadata, and its maps by their index in `maps`, which it adds them to. Every value it sets that a
+ * fresh material of its class does not is kept: numbers, strings and booleans, colours and vectors, and its user data as
+ * JSON; its nodes are left out if `dropNodes`. A material of another class, or setting anything else, such as a node or
+ * a shader hook, fails with what it is.
  */
 export function writeMaterial(material: Material, maps: Texture[], dropNodes: boolean) {
   const found = Object.entries(CLASSES).find(([, Class]) => Object.getPrototypeOf(material) === Class.prototype);

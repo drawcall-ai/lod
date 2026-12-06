@@ -72,7 +72,7 @@ const MAX_VIEW = 512;
  * pull in black at chart edges.
  *
  * Glass (see `isGlass`) bakes as itself. The source drawn with its own materials in no light, glass left out, shows the
- * light it has of its own, such as emissive lamps and light maps: its glow. Behind glass, the texel takes that light
+ * light it has of its own, such as emissive lamps and light maps, and a material's own `envMap`'s reflection: its glow. Behind glass, the texel takes that light
  * by the share the glass lets through, and the response to a uniform sky of what shows there, less that light, which
  * the scene's indirect light scales (see `BakedMaterial`): a room behind a window shows in its own light and the
  * daylight its own occlusion lets in, never in the sun on the facade.

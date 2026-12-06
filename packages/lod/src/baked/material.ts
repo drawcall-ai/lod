@@ -3,10 +3,9 @@ import { materialReference } from "three/tsl";
 import { contextNode, isNodeOf } from "../tsl.js";
 
 /**
- * A baked level's material whose glass shows what lies behind it by `throughMap`: its response to the sky's light, as
- * `bakeMesh` bakes it, its own occlusion included, which the scene's indirect light scales (ambient, hemisphere and probe
- * lights, and the environment), as it lights a room behind a window, which direct light such as the sun's mostly does
- * not reach. Its own light is in the emissive map.
+ * A baked level's material. Its glass adds `throughMap`, the baked response to the sky of what lies behind it, scaled by
+ * the scene's indirect light (ambient, hemisphere and probe lights, and the environment); direct light does not reach
+ * it. What glows is in the emissive map.
  */
 export class BakedMaterial extends MeshStandardNodeMaterial {
   throughMap: Texture | null = null;

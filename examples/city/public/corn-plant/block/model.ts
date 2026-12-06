@@ -23,5 +23,6 @@ export function wallOf(query: URLSearchParams): Wall | undefined {
   throw new Error(`corn block: wall must be x or z, not ${wall}`);
 }
 
-/** The shell a block's plants are baked onto: the ridged canopy, or the wall `which`. */
-export const shell = (which: Wall | undefined): THREE.Mesh => new THREE.Mesh(which ? wall(which) : canopy(1));
+/** The shell a block's plants are baked onto: the ridged canopy, or the wall `which`, open sheets seen from both sides. */
+export const shell = (which: Wall | undefined): THREE.Mesh =>
+  new THREE.Mesh(which ? wall(which) : canopy(1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
