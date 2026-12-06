@@ -207,15 +207,15 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   const covers = clamp(coverage, 0, 1);
   // The share of light that passes the glass, by its opacity and its transmission.
   const passes = float(1).sub(opacity.mul(transmissionOf(material).oneMinus()));
-  const emitted = clamp(unlit ? diffuseColor.rgb : emissive, 0, 1);
+  const emitted = unlit ? diffuseColor.rgb : emissive;
   const outputs: Record<Output, Node> = {
     base: vec4(unlit ? vec3(0) : clamp(diffuseColor.rgb.mul(passes.oneMinus()), 0, 1).mul(covers), covers),
     normalDepth: vec4(toObject(own), depth).mul(covers),
     orm: Fn((builder) => vec4(ambientOcclusion, scalar(roughness, builder), scalar(metalness, builder), front).mul(covers))(),
-    emissive: vec4(emitted, 1).mul(covers),
+    emissive: vec4(clamp(emitted, 0, 1), 1).mul(covers),
     turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
-    glass: vec4(emitted.mul(passes.oneMinus()), passes).mul(covers),
+    glass: vec4(max(emitted, 0).mul(passes.oneMinus()), passes).mul(covers),
   };
   material.mrtNode = mrt(outputs);
   return { material, emits, specular };

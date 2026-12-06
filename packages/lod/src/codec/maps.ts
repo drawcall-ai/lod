@@ -1,5 +1,6 @@
 import { DataTexture, RGBFormat, Texture, UnsignedByteType, UnsignedInt5999Type, UVMapping, type Object3D, type Renderer } from "three/webgpu";
 import { finestMips } from "./density.js";
+import { at } from "../at.js";
 import { encodeLater } from "../blocks/swap.js";
 import { file, integer, list, record, fail, refuse } from "./fields.js";
 import { applySampling, samplingOf } from "./sampling.js";
@@ -35,8 +36,7 @@ export async function writeMaps(maps: readonly Texture[], object: Object3D, maxP
     const held = rgb9e5Mips(map);
     if (held) {
       const stored = held.slice(finest.get(map) ?? 0);
-      const [base] = stored;
-      if (!base) refuse(`"${map.name}", whose finest mip shown is past its last`);
+      const base = at(stored, 0);
       const texels = stored.map(({ data }) => files.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)) - 1);
       written.push({ texels, width: base.width, height: base.height, ...samplingOf(map) });
       continue;
