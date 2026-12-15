@@ -4,7 +4,7 @@ import typegpu from "unplugin-typegpu/vite";
 import { cache } from "@drawcall/cache/vite";
 
 export default defineConfig({
-  plugins: [typegpu(), cache(), glts()],
+  plugins: [typegpu(), cache({ publicScriptExtensions: ["glts"] }), glts()],
   resolve: {
     dedupe: ["three"],
   },

@@ -15,8 +15,8 @@ importers:
   examples/city:
     dependencies:
       '@drawcall/cache':
-        specifier: ^0.15.0
-        version: 0.15.0(@oxc-project/types@0.155.0)(rolldown@1.2.15)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^0.15.1
+        version: 0.15.1(@oxc-project/types@0.155.0)(rolldown@1.2.15)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
         specifier: ^8.0.0
         version: 8.0.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
@@ -98,8 +98,8 @@ importers:
         specifier: ^7.29.13
         version: 7.29.13
       '@drawcall/cache':
-        specifier: ^0.15.0
-        version: 0.15.0(@oxc-project/types@0.155.0)(rolldown@1.2.15)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
+        specifier: ^0.15.1
+        version: 0.15.1(@oxc-project/types@0.155.0)(rolldown@1.2.15)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
       '@drawcall/glts':
         specifier: ^8.0.0
         version: 8.0.0(@types/node@24.19.1)(three@0.187.0)(typegpu@0.12.9)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))
@@ -287,8 +287,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@drawcall/cache@0.15.0':
-    resolution: {integrity: sha512-LcwupU5BNHu/f2+j/hs/GCG8Hhm8f7wY0hXyG70VnbhjrNEtAvClF0wRJeAQNg/PiQQd22a3MUAdg3Q0vobL7w==}
+  '@drawcall/cache@0.15.1':
+    resolution: {integrity: sha512-h0bguur8KOcaTmzEWcu2TTCaAF2kZOKhkaYWOzIRS6dPHSv6iAtSFmgQYVJpjXfNhJvQ6IvOYvMVp2KB6WEUyw==}
     engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
@@ -1874,7 +1874,7 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
-  '@drawcall/cache@0.15.0(@oxc-project/types@0.155.0)(rolldown@1.2.15)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
+  '@drawcall/cache@0.15.1(@oxc-project/types@0.155.0)(rolldown@1.2.15)(typescript@5.9.3)(vite@8.3.5(@types/node@24.19.1)(esbuild@0.28.2)(tsx@4.23.15))':
     dependencies:
       '@drawcall/auth': 1.2.2
       '@drawcall/project': 0.3.0
