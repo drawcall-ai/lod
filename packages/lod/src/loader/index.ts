@@ -1,24 +1,21 @@
 import { Box3, Group, Loader, LoadingManager, type Object3D, type WebGPURenderer } from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { publicURL, type CacheEntry, type CacheEntryOptions, type Input } from "@drawcall/cache";
+import { CacheEntry, resolvePublicURL, type CacheEntryOptions } from "@drawcall/cache";
 import { at } from "../at.js";
 import { createBakeRenderer } from "../bake.js";
 import { disposeRecursive } from "../dispose.js";
-import { decodeImpostorAsync } from "../impostor/codec.js";
-import { framePixels, texelPixels } from "../impostor/impostor.js";
-import { BLOCK_FORMATS, adapterFormat, type BlockFormat } from "../blocks/index.js";
+import { ImpostorMesh } from "../impostor/mesh/index.js";
+import { texelPixels } from "../impostor/impostor.js";
+import { adapterFormat, type BlockFormat } from "../blocks/index.js";
 import { encodeSourceLater } from "../blocks/swap.js";
 import { resolveThresholds, type LodLevel } from "../levels/index.js";
 import { meshoptDecoder } from "../meshopt.js";
 import { isObject3D, rejectSkinned } from "../three.js";
 import { LadderLoad } from "./ladder.js";
-import { entryOf } from "./entry.js";
-import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Derived, type Shape } from "./level.js";
-import { derived, inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
+import { filename, formats, ladderInputs } from "./entry.js";
+import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Derived } from "./level.js";
+import { inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { assetPath, publicPath, sourceRelativeURL } from "./url.js";
-
-// The loader: it describes a ladder of levels from a source, builds each level when loaded and the cache lacks it,
-// and stores it.
 
 export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> {
   /**
@@ -31,10 +28,8 @@ export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> 
 }
 
 /**
- * Loads levels of detail from asset URLs, storing each derived level, and the source's shape, in @drawcall/cache, keyed
- * by the request alone. Load it as a cached loader of @drawcall/cache, with literal requests, so that the cache plugin
- * finds every load and builds its levels in Node, saving them with the files they were built from; browsers read them,
- * and one that misses builds the level itself.
+ * Node resolves the source and low shells once, then stores the shape and derived levels as separate outputs.
+ * Browsers load the shape and fetch the levels on demand. A missing output fails the load.
  *
  * Loads asset URLs through manager handlers, else with a GLTFLoader of its own, which decodes meshopt only: register
  * a GLTFLoader configured with Draco or KTX2 decoders for models compressed with them, and a GLTSLoader for .glts
@@ -50,7 +45,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private renderer: Promise<WebGPURenderer> | undefined;
   /** How many ladders it described whose loads are not yet freed. */
   private ladders = 0;
-  /** Whether `loadAsync` builds every level with the ladder rather than when a camera needs it and the cache lacks it. */
+  /** Whether to warm every output during loadAsync. */
   protected readonly buildsAll: boolean = false;
 
   constructor(
@@ -70,13 +65,12 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   }
 
   /**
-   * Describes the ladder from its source, which the first level loaded then takes. Empty levels load with it, as does
+   * Describes the ladder from its stored shape. Empty levels load with it, as does
    * the source when it is the only drawable; other levels load when a camera needs them, including a coarse stand-in
-   * while its first detail arrives, and each derived level is built when loaded and the cache lacks it; in Node every
-   * level is built with the ladder.
+   * while its first detail arrives. Node warms the whole ladder.
    *
    * A level's object is freed once everything that loaded it, a Lod or a bake, has given it back (see
-   * `LodLevel.unload`), and loads again when one next needs it: a derived level from its stored bytes, else built again,
+   * `LodLevel.unload`), and loads again when one next needs it: a derived level from its stored bytes,
    * the source from its asset. What the levels hold then is freed when the last hold on them is released (see
    * `LodLevel.hold`), which spends them: a Lod made from them later throws, so call loadAsync again. Levels nothing ever
    * holds are never freed: they are yours until a Lod holds them. Once every ladder it described is freed, the loader
@@ -90,48 +84,47 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   protected async loadLadder(ladder: Ladder): Promise<LodLevel[]> {
     const { url, levels: requests } = ladder;
     this.ladders++;
-    const ladderLoad = new LadderLoad(
-      () => this.source(ladder),
-      this.options.onLevel,
-      () => {
-        if (--this.ladders === 0) void this.dispose();
-      },
-    );
+    const ladderLoad = new LadderLoad(this.options.onLevel, () => {
+      if (--this.ladders === 0) void this.dispose();
+    });
     this.manager.itemStart(url);
     try {
-      const last = requests.length;
-      if (!this.buildsAll && last > 0 && requests[last - 1]?.type !== "empty")
-        // A ladder that ends drawn draws its last level at any distance, and nothing before that level loads, so a
-        // browser reads it alongside the ladder's; a ladder ending empty may never draw. A failed read misses, and its
-        // load reads again.
+      const page = this.buildsAll ? undefined : this.entry(ladder);
+      const levelBytes = async (index: number, level: Derived) => {
+        const format = level.type === "impostor" ? await this.adapterFormat() : null;
+        const name = filename(index, format);
+        return (page ?? this.entry(ladder)).read(name);
+      };
+      const last = requests.at(-1);
+      // Start the coarsest drawable level alongside the shape. Retry a failed prefetch on demand.
+      if (!this.buildsAll && last && last.type !== "empty")
         ladderLoad.setDescribed(
-          last,
-          this.drawnFormat(ladder, last)
-            .then((format) => entryOf(ladder, last, this.options.root, format).load())
-            .catch(() => undefined),
+          requests.length,
+          levelBytes(requests.length, last).catch(() => undefined),
         );
-      const shape = await this.describe(ladder, () => ladderLoad.source());
+      // Warm every output, including both GPU formats, even on a shape hit.
+      const outputs: string[] = [];
+      if (this.buildsAll) {
+        for (const [position, level] of requests.entries()) {
+          if (level.type === "empty") continue;
+          for (const format of formats(level)) outputs.push(filename(position + 1, format));
+        }
+      }
+      const shape = readShape(await (page ?? this.entry(ladder)).read("shape.json", outputs));
       const box = placedBox(shape);
       if (box.isEmpty()) throw new Error("CachedLodLoader: the source has no visible geometry to measure");
-      // Building every level, the loader frees what it loaded with as loadAsync resolves (see the Node loader): no
-      // level keeps the spare source, and the source loads again only when a level asks for it.
-      if (this.buildsAll) {
-        const spare = ladderLoad.take();
-        if (spare) disposeRecursive(spare);
-      }
       let fit = 0;
       const defaults = requests.map((level) => {
         if (!inferredImpostor(level)) return { maxPixels: level.maxPixels };
-        return { texels: shape.texels ? at(shape.texels, fit++) : framePixels(level.resolution) };
+        return { texels: at(shape.texels ?? [], fit++) };
       });
       const thresholds = resolveThresholds([{}, ...defaults], "CachedLodLoader");
       const { hold } = ladderLoad;
       const unload = (object: Object3D) => ladderLoad.unload(object);
-      // Every Lod made from the levels shares each level's object while it is loaded. The source's load starts
-      // synchronously, so it takes the spare before a coarser level demanded in the same tick. Its maps draw as blocks,
+      // Every Lod shares each loaded level. The source's maps draw as blocks,
       // as stored levels' do; they are marked before onLevel runs, which may add maps the app owns.
       const loadSource = async () => {
-        const source = ladderLoad.take() ?? (await this.source(ladder));
+        const source = await this.source(ladder);
         // A source refused here holds what an earlier load drew: it is not freed, which would free that too.
         encodeSourceLater(source);
         return ladderLoad.arrive(source, 0);
@@ -143,7 +136,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
           const maxPixels = at(thresholds, index);
           if (level.type === "empty") return { ...shared(async () => ladderLoad.arrive(new Group(), index), unload), maxPixels, box: new Box3(), hold };
           const loads = shared(async () => {
-            const bytes = await this.levelBytes(ladder, index, ladderLoad.take(), ladderLoad.takeDescribed(index));
+            const bytes = (await ladderLoad.takeDescribed(index)) ?? (await levelBytes(index, level));
             return ladderLoad.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
           }, unload);
           return { ...loads, maxPixels, box: box.clone(), hold };
@@ -160,32 +153,40 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     }
   }
 
-  /**
-   * The stored shape of the ladder, else what its source measures, saved. Building every level first, it also holds the
-   * `texelPixels` of the impostors without `maxPixels`, so a browser describes them without reading their atlases.
-   */
-  private async describe(ladder: Ladder, source: () => Promise<Object3D>): Promise<Shape> {
-    const entry = entryOf(ladder, "shape", this.options.root);
-    const stored = await entry.load();
-    const texels: number[] = [];
-    if (this.buildsAll) {
-      for (const [position, level] of ladder.levels.entries()) {
-        if (level.type === "empty") continue;
-        const bytes = await this.store(ladder, position + 1, source);
-        if (!stored && inferredImpostor(level)) texels.push(texelPixels(await decodeImpostorAsync(readLevel(bytes).payload)));
-      }
-    }
-    if (stored) return readShape(stored);
-    // Loading the source also records the inputs of a new shape when every derived level hit the cache.
-    const shape = shapeOf(await source());
-    if (texels.length) shape.texels = texels;
-    await entry.save(encodeShape(shape), { dependencies: this.inputs() });
-    return shape;
-  }
-
-  /** The block format of derived level `index`'s maps that this page draws: an impostor's; none for a mesh, whose maps are images. */
-  private drawnFormat(ladder: Ladder, index: number): Promise<BlockFormat | null> {
-    return derived(ladder.levels, index).type === "impostor" ? this.adapterFormat() : Promise.resolve(null);
+  /** Share one source and dependency set across every output, including the low shells. */
+  private entry(ladder: Ladder) {
+    const owned = new Set<Object3D>();
+    const entry = new CacheEntry({
+      version: "@drawcall/lod@34",
+      root: this.options.root,
+      inputs: ladderInputs(ladder),
+      resolve: async () => {
+        const source = await this.source(ladder);
+        owned.add(source);
+        const shells = new Map<number, Object3D>();
+        for (const [index, level] of ladder.levels.entries()) {
+          if (level.type !== "baked" || !level.low) continue;
+          const low = typeof level.low === "string" ? await this.loadAsset(sourceRelativeURL(level.low, ladder.url)) : await this.make(level.low, "low");
+          owned.add(low);
+          shells.set(index, low);
+        }
+        return { source, shells };
+      },
+      compute: (_, { source, shells }) => this.build(ladder, source, shells),
+    });
+    return {
+      async read(name: string, remaining: string[] = []) {
+        try {
+          const first = await entry.load(name);
+          for (const output of remaining) await entry.load(output);
+          return first;
+        } finally {
+          // Resolution can load objects even on a remote hit, where compute never runs.
+          for (const object of owned) disposeRecursive(object);
+          owned.clear();
+        }
+      },
+    };
   }
 
   /** The block format the GPU this loader's levels draw on samples. */
@@ -198,96 +199,30 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
     return decodeLevel(...args);
   }
 
-  /**
-   * Store derived level `index`, an impostor in every block format a page may draw, built from `source` unless each is
-   * stored: what Node does for every level, as it builds them for every page.
-   */
-  private async store(ladder: Ladder, index: number, source: () => Promise<Object3D>): Promise<Uint8Array> {
-    const formats = derived(ladder.levels, index).type === "impostor" ? BLOCK_FORMATS : [null];
-    const entries = formats.map((format) => ({ format, entry: entryOf(ladder, index, this.options.root, format) }));
-    const stored = await Promise.all(entries.map(({ entry }) => entry.load()));
-    if (stored.every((bytes) => bytes !== undefined)) return at(stored, 0);
-    return at(await this.build(ladder, index, await source(), entries), 0);
-  }
-
-  /**
-   * The path below the app's base that `url`, as the manager resolved it, loads, such as `/tree/model.glts`: what its
-   * levels are stored under, alike wherever the app is served. The manager of a .glts script resolves URLs against the
-   * script.
-   */
   protected publicPath(url: string): string {
-    // The public file URL of the empty path is the app's base.
-    return publicPath(url, publicURL(""));
+    return publicPath(url, resolvePublicURL("/"));
   }
 
-  /** The files and packages what this loader built so far was built from: none in browsers, which do not save. */
-  protected inputs(): Input[] {
-    return [];
-  }
-
-  /**
-   * A deferred level's bytes in the block format this page draws: those `described`, else stored, else built from
-   * `spare`, the ladder's source, or from a source of its own. Disposes `spare` either way.
-   */
-  private async levelBytes(
-    ladder: Ladder,
-    index: number,
-    spare: Object3D | undefined,
-    described: Promise<Uint8Array | undefined> | undefined,
-  ): Promise<Uint8Array> {
-    const format = await this.drawnFormat(ladder, index);
-    const entry = entryOf(ladder, index, this.options.root, format);
-    const bytes = (await described) ?? (await entry.load());
-    if (bytes) {
-      if (spare) disposeRecursive(spare);
-      return bytes;
-    }
-    const source = spare ?? (await this.source(ladder));
-    try {
-      return at(await this.build(ladder, index, source, [{ format, entry }]), 0);
-    } finally {
-      disposeRecursive(source);
-    }
-  }
-
-  /** Build level `index` from `source`, and save it into each of `entries`, which were loaded, its maps in their format. */
-  private async build(
-    ladder: Ladder,
-    index: number,
-    source: Object3D,
-    entries: readonly { format: BlockFormat | null; entry: CacheEntry }[],
-  ): Promise<Uint8Array[]> {
-    const request = derived(ladder.levels, index);
-    // The low shell this build loaded or made for itself, freed once it is built.
-    let low: Object3D | undefined;
-    let built: Object3D | undefined;
-    try {
+  private async build(ladder: Ladder, source: Object3D, shells: Map<number, Object3D>): Promise<Record<string, Uint8Array>> {
+    const shape = shapeOf(source);
+    const outputs: Record<string, Uint8Array> = {};
+    const renderer = () => this.bakeRenderer();
+    for (const [position, level] of ladder.levels.entries()) {
+      if (level.type === "empty") continue;
       rejectSkinned(source, "CachedLodLoader");
-      if (request.type === "baked") low = await this.low(request, ladder.url);
-      // Only a miss builds: simplify, the bakes and their WASM stay out of pages whose levels are all stored.
       const { buildLevel } = await import("./build.js");
-      const renderer = () => this.bakeRenderer();
-      built = await buildLevel(source, request, low, renderer);
-      const shape = shapeOf(source);
-      const files: Uint8Array[] = [];
-      for (const { format, entry } of entries) {
-        const bytes = await encodeLevel(built, request, shape, format, renderer);
-        await entry.save(bytes, { dependencies: this.inputs() });
-        files.push(bytes);
+      const built = await buildLevel(source, level, shells.get(position), renderer);
+      try {
+        for (const format of formats(level)) {
+          outputs[filename(position + 1, format)] = await encodeLevel(built, level, shape, format, renderer);
+        }
+        if (inferredImpostor(level) && built instanceof ImpostorMesh) (shape.texels ??= []).push(texelPixels(built.impostor));
+      } finally {
+        disposeRecursive(built, { materials: level.type !== "simplify" });
       }
-      return files;
-    } finally {
-      if (low) disposeRecursive(low);
-      // A simplified build draws with the source's materials, which are freed with the source.
-      if (built) disposeRecursive(built, { materials: request.type !== "simplify" });
     }
-  }
-
-  /** The low shell a baked level names, loaded from its URL or made, if it names one. */
-  private async low({ low }: Extract<Derived, { type: "baked" }>, url: string): Promise<Object3D | undefined> {
-    if (typeof low === "string") return this.loadAsset(sourceRelativeURL(low, url));
-    if (low) return this.make(low, "low");
-    return undefined;
+    outputs["shape.json"] = encodeShape(shape);
+    return outputs;
   }
 
   /** The renderer this loader bakes with, made at its first bake. */

@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { globSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,11 +22,11 @@ const node = JSON.stringify(new URL("../../dist/node.js", import.meta.url).href)
 const run = (script: string) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, timeout: 60_000 });
 
 const saved = async () => {
-  const names = (await readdir(directory)).sort();
+  const names = globSync("entries/*/*", { cwd: directory }).sort();
   return Promise.all(names.map(async (name) => [name, (await stat(join(directory, name))).mtimeMs]));
 };
 
-it("builds and saves every level with the packages and, as the cache plugin warms it, the public files the ladder read", { timeout: 120_000 }, async () => {
+it("stores each output independently and records the public files read by the ladder", { timeout: 120_000 }, async () => {
   const request: LodRequest = {
     url: "/box.glts?size=2",
     levels: [
@@ -34,28 +34,22 @@ it("builds and saves every level with the packages and, as the cache plugin warm
       { type: "impostor", resolution: 64 },
     ],
   };
-  // The plugin's global, as it warms a load: publicURL records the public files the load reads.
-  const warming = new AsyncLocalStorage<{ inputs: unknown[]; modules: () => unknown[] }>();
-  vi.stubGlobal("drawcallCache", { root, publicDir: join(root, "public"), loaded: new Set(), warming });
-  const warm = () => warming.run({ inputs: [], modules: () => [] }, () => new CachedLodLoader().loadAsync(request));
+  const warm = () => new CachedLodLoader().loadAsync(request);
   await warm();
   const entries = await saved();
-  // The shape, the simplified level, and the impostor once per block format, each one entry file.
   expect(entries).toHaveLength(4);
-  for (const [name] of entries) {
-    // An entry file starts with its header's length as a little-endian u32, then the header as JSON.
-    const file = await readFile(join(directory, String(name)));
-    const { inputs } = JSON.parse(file.subarray(4, 4 + file.readUInt32LE(0)).toString("utf8"));
-    expect(inputs.map(({ dependency }: { dependency: unknown }) => dependency)).toEqual([
-      { path: "public/box.glts" },
-      { path: "public/box.ts" },
-      { package: "@drawcall/glts" },
-      { package: "three" },
-    ]);
-  }
+  const [resolution] = await readdir(join(directory, "resolutions"));
+  if (!resolution) throw new Error("Missing ladder resolution");
+  const { dependencies } = JSON.parse(await readFile(join(directory, "resolutions", resolution), "utf8"));
+  expect(dependencies.map(({ file }: { file: string }) => file)).toEqual(["/box.glts", "/box.ts"]);
   await warm();
   expect(await saved()).toEqual(entries);
-  vi.unstubAllGlobals();
+
+  const [missing] = globSync("entries/*/level-2-astc.bin", { cwd: directory });
+  if (!missing) throw new Error("Missing ASTC output");
+  await rm(join(directory, missing));
+  await warm();
+  expect((await stat(join(directory, missing))).size).toBeGreaterThan(0);
 });
 
 it("runs loads on one loader concurrently, each with its own GLTSLoader, baking in turn on one device", { timeout: 120_000 }, async () => {

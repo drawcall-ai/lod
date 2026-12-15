@@ -7,8 +7,8 @@ import { GPU_TIMEOUT, nextLevel } from "../renderer.js";
 import type { LodLevelRequest, LodRequest } from "../../src/loader/request.js";
 
 vi.mock("@drawcall/cache", async () => {
-  const { CacheEntry, publicURL } = await import("./fixture.js");
-  return { CacheEntry, publicURL };
+  const { CacheEntry, resolvePublicURL } = await import("./fixture.js");
+  return { CacheEntry, resolvePublicURL };
 });
 vi.mock("../../src/impostor/bake/index.js", async () => ({ bakeImpostor: (await import("./fixture.js")).bakeImpostor }));
 

@@ -1,6 +1,6 @@
 import { Loader, LoadingManager, Mesh, RGBAFormat, Scene, type Object3D, type Renderer } from "three/webgpu";
 import { beforeEach, vi } from "vitest";
-import type { CacheEntryOptions } from "@drawcall/cache";
+
 import { boundingBox } from "../../src/source/detail.js";
 import type { Impostor } from "../../src/impostor/impostor.js";
 
@@ -10,35 +10,41 @@ export const cache = {
   files: new Map<string, Uint8Array>(),
   /** Whether each load() hit. */
   loaded: new Array<boolean>(),
-  saved: new Array<{ options: CacheEntryOptions }>(),
+  saved: new Array<string>(),
 };
 
-/** Mirrors @drawcall/cache as Node runs it: an entry per version and dependencies, which save() writes after a load(). */
-export class CacheEntry {
+// Simulate warming once and then reading single outputs in the browser tests.
+export class CacheEntry<V> {
   private readonly key: string;
-  private loaded = false;
-  constructor(private readonly options: CacheEntryOptions) {
-    // Strict, as @drawcall/cache is: a non-finite number in a declaration throws.
-    this.key = JSON.stringify([options.version, options.dependencies], (_, value: unknown) => {
-      if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`CacheEntry: ${value} in a declaration`);
-      return value;
-    });
+  private pending?: Promise<Record<string, Uint8Array>>;
+  constructor(
+    private readonly options: {
+      version: string;
+      inputs: unknown;
+      resolve(): Promise<V>;
+      compute(inputs: unknown, values: V): Promise<Record<string, Uint8Array>>;
+    },
+  ) {
+    this.key = JSON.stringify([options.version, options.inputs]);
   }
-  async load() {
-    this.loaded = true;
-    const bytes = cache.files.get(this.key);
+  async load(output: string) {
+    const bytes = cache.files.get(this.key + output);
     cache.loaded.push(bytes !== undefined);
-    return bytes;
-  }
-  async save(bytes: Uint8Array) {
-    if (!this.loaded) throw new Error("Call CacheEntry.load() before computing the result to save.");
-    cache.saved.push({ options: this.options });
-    cache.files.set(this.key, bytes);
+    if (bytes) return bytes;
+    this.pending ??= this.options
+      .resolve()
+      .then((values) => this.options.compute(this.options.inputs, values))
+      .then((files) => {
+        cache.saved.push(this.key);
+        for (const [name, data] of Object.entries(files)) cache.files.set(this.key + name, data);
+        return files;
+      });
+    return (await this.pending)[output];
   }
 }
 
-/** @drawcall/cache's `publicURL` in browsers, for public file paths: the path below Vite's base. */
-export const publicURL = (path: string) => cache.base + path.replace(/^\//, "");
+/** @drawcall/cache's `resolvePublicURL` in browsers, for public file paths: the path below Vite's base. */
+export const resolvePublicURL = (path: string) => cache.base + path.replace(/^\//, "");
 
 /** A minimal impostor with the box a real bake of `source` has. */
 export function impostorOf(source: Object3D): Impostor {
