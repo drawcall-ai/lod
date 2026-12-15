@@ -110,7 +110,6 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
   };
   // What the views see of the source drawn with its own materials, glass left out: in no light, and under a uniform sky.
   const dark = target(["light"]);
-  const sky = target(["light"]);
   // The outermost surface, glass included, drawn as `swapMaterials` draws it.
   const front = target(["base", "normalDepth", "orm", "glass"]);
   const shot = new RenderTarget(size, size, { count: 4, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
@@ -150,15 +149,23 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
     const hidden = new NodeMaterial();
     hidden.visible = false;
     disposables.push(hidden);
-    const unglazed = (material: Material) => (isGlass(material) ? hidden : originalOf(material));
+    let hasGlass = false;
+    const unglazed = (material: Material) => {
+      if (!isGlass(material)) return originalOf(material);
+      hasGlass = true;
+      return hidden;
+    };
     for (const mesh of meshes) mesh.material = Array.isArray(mesh.material) ? mesh.material.map(unglazed) : unglazed(mesh.material);
     await shoot(dark);
     // A uniform sky of radiance 1, which each material takes as it takes the scene's environment: by its aoMap and, in
     // a merged mesh, its baked AO. Lambert and Phong materials do not take the scene's environment: behind glass they
     // show their own light alone.
-    scene.environmentNode = vec3(1);
-    await shoot(sky);
-    scene.environmentNode = null;
+    const sky = hasGlass ? target(["light"]) : null;
+    if (sky) {
+      scene.environmentNode = vec3(1);
+      await shoot(sky);
+      scene.environmentNode = null;
+    }
     meshes.forEach((mesh, i) => (mesh.material = at(own, i)));
     disposables.push(...swapMaterials(root, { distance, radius, textureBias: 0 }).materials);
     await shoot(front);
@@ -259,7 +266,7 @@ function shellGeometry({ positions, normals, uvs, index }: Low): BufferGeometry 
  * view lies `pixels` square in each target.
  */
 function projection(
-  { front, dark, sky }: { front: RenderTarget; dark: RenderTarget; sky: RenderTarget },
+  { front, dark, sky }: { front: RenderTarget; dark: RenderTarget; sky: RenderTarget | null },
   pixels: number,
   bases: readonly View[],
   { centre, radius, reach }: { centre: Vector3; radius: number; reach: number },
@@ -357,8 +364,9 @@ function projection(
   const orm = read(front, "orm", pixel).rgb.div(coverage);
   const shown = averaged(dark);
   // Glass glows by what lies behind it and by its own light.
-  const glow = glass.select(shown.add(pane.rgb), read(dark, "light", pixel).rgb);
-  const response = max(averaged(sky).sub(shown), 0);
+  const light = read(dark, "light", pixel).rgb;
+  const glow = sky ? glass.select(shown.add(pane.rgb), light) : light;
+  const response = sky ? max(averaged(sky).sub(shown), 0) : vec3(0);
   const uvMaterial = () => {
     const material = new NodeMaterial();
     material.side = DoubleSide;
@@ -424,54 +432,40 @@ function dilate(
   channels: number,
   size: number,
 ): void {
-  const done = new Uint8Array(state.length);
-  const queued = new Uint8Array(state.length);
-  let ring = new Int32Array(state.length);
-  let next = new Int32Array(state.length);
+  // Zero marks unvisited texels. Ring 1 holds the known ones.
+  const ring = new Int32Array(state.length);
+  const queue = new Int32Array(state.length);
+  const neighbours = new Int32Array(8);
   let length = 0;
-  for (let i = 0; i < state.length; i++) done[i] = known(state[i] ?? EMPTY) ? 1 : 0;
-  const enqueue = (i: number) => {
+  for (let i = 0; i < state.length; i++) {
+    if (!known(state[i] ?? EMPTY)) continue;
+    ring[i] = 1;
+    queue[length++] = i;
+  }
+  for (let r = 0; r < length; r++) {
+    const i = queue[r] ?? 0;
+    const current = ring[i] ?? 0;
     const x = i % size;
     const y = (i - x) / size;
+    let n = 0;
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx;
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
         const j = ny * size + nx;
-        if (done[j] || queued[j]) continue;
-        queued[j] = 1;
-        next[length++] = j;
+        const other = ring[j] ?? 0;
+        if (other === 0) {
+          ring[j] = current + 1;
+          queue[length++] = j;
+        } else if (other < current) neighbours[n++] = j * 4;
       }
-  };
-  for (let i = 0; i < state.length; i++) if (done[i]) enqueue(i);
-  while (length > 0) {
-    [ring, next] = [next, ring];
-    const count = length;
-    length = 0;
-    for (let r = 0; r < count; r++) {
-      const i = ring[r] ?? 0;
-      const x = i % size;
-      const y = (i - x) / size;
-      for (const layer of layers)
-        for (let c = first; c < first + channels; c++) {
-          let sum = 0;
-          let n = 0;
-          for (let dy = -1; dy <= 1; dy++)
-            for (let dx = -1; dx <= 1; dx++) {
-              const nx = x + dx;
-              const ny = y + dy;
-              if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-              const j = ny * size + nx;
-              if (!done[j]) continue;
-              sum += layer[j * 4 + c] ?? 0;
-              n++;
-            }
-          if (n > 0) layer[i * 4 + c] = layer instanceof Float32Array ? sum / n : Math.round(sum / n);
-        }
-    }
-    // A ring becomes a source only for the next one.
-    for (let r = 0; r < count; r++) done[ring[r] ?? 0] = 1;
-    for (let r = 0; r < count; r++) enqueue(ring[r] ?? 0);
+    if (current === 1) continue;
+    for (const layer of layers)
+      for (let c = first; c < first + channels; c++) {
+        let sum = 0;
+        for (let k = 0; k < n; k++) sum += layer[(neighbours[k] ?? 0) + c] ?? 0;
+        layer[i * 4 + c] = layer instanceof Float32Array ? sum / n : Math.round(sum / n);
+      }
   }
 }

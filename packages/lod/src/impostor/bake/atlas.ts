@@ -32,14 +32,10 @@ export class ImpostorAtlasMip {
     return layer;
   }
 
-  /** Each texel's coverage, 0..255. */
-  private coverage(texel: number): number {
-    return this.layer("base")[texel * 4 + 3] ?? 0;
-  }
-
   /** Whether any texel of any frame was covered. */
   covered(): boolean {
-    for (let t = 0; t < this.size * this.size; t++) if (this.coverage(t) > 0) return true;
+    const base = this.layer("base");
+    for (let i = 3; i < base.length; i += 4) if (base[i]) return true;
     return false;
   }
 
@@ -48,15 +44,16 @@ export class ImpostorAtlasMip {
    * averaging normals that point every which way shortens.
    */
   agreement(): { own: number; turned: number } {
+    const base = this.layer("base");
     const own = this.layer("normalDepth");
     const length = (layer: Uint8Array, i: number) =>
       Math.hypot(((layer[i] ?? 0) / 255) * 2 - 1, ((layer[i + 1] ?? 0) / 255) * 2 - 1, ((layer[i + 2] ?? 0) / 255) * 2 - 1);
     const sum = { own: 0, turned: 0 };
-    for (let t = 0; t < this.size * this.size; t++) {
-      const cover = this.coverage(t) / 255;
+    for (let i = 0; i < base.length; i += 4) {
+      const cover = (base[i + 3] ?? 0) / 255;
       if (cover === 0) continue;
-      sum.own += cover * length(own, t * 4);
-      sum.turned += cover * length(this.turned, t * 4);
+      sum.own += cover * length(own, i);
+      sum.turned += cover * length(this.turned, i);
     }
     return sum;
   }

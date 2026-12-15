@@ -214,8 +214,7 @@ function resolver(renderer: Renderer, sheet: Map<string, Texture>) {
 
 /**
  * Clear `target`, with `zero` for its colours, and render each frame, its camera at `matrix`, into its `side` square at
- * (x, y), counted from the bottom left as the atlas is. The GPU makes the target's mips after the last frame (and the
- * first, which allocates them), not after each one.
+ * (x, y), counted from the bottom left as the atlas is. The GPU makes the target's mips once the sheet is complete.
  */
 function renderSheet(
   renderer: Renderer,
@@ -229,11 +228,12 @@ function renderSheet(
   const previous = renderer.getRenderTarget();
   renderer.setRenderTarget(target);
   try {
+    for (const texture of target.textures) texture.mipmapsAutoUpdate = false;
     renderer.clear(false, true, true);
     target.viewport.set(0, 0, target.width, target.height);
     zero.quad.render(renderer);
     frames.forEach(({ matrix, x, y }, i) => {
-      for (const texture of target.textures) texture.generateMipmaps = i === 0 || i === frames.length - 1;
+      if (i === frames.length - 1) for (const texture of target.textures) texture.mipmapsAutoUpdate = true;
       // WebGPU counts viewport rows from the top.
       target.viewport.set(x, target.height - y - side, side, side);
       camera.matrix.copy(matrix);
