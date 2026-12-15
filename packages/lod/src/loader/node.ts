@@ -1,8 +1,10 @@
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import type { Canvas } from "@drawcall/webgpu";
 import type { GLTSLoader } from "@drawcall/glts";
 import { resolve as resolveImport } from "import-meta-resolve";
 import { Loader, LoadingManager, WebGPURenderer, type Object3D } from "three/webgpu";
-import { publicFile, publicURL, type Input } from "@drawcall/cache";
+import { resolvePublicURL } from "@drawcall/cache";
 import { createBakeRenderer, setUpBakeRenderer } from "../bake.js";
 import type { BlockFormat } from "../blocks/index.js";
 import { deviceOf } from "../blocks/encode.js";
@@ -14,10 +16,9 @@ import { placeholderOrigin, publicPath } from "./url.js";
 
 /**
  * CachedLodLoader in Node, as the cache plugin and the glts CLI run it: `loadAsync` builds and saves every level of
- * the ladder, each with the installed versions of three and of the packages its .glts sources import; while the cache
- * plugin warms the load, it adds the public files the load read. Served paths such as `/trees/oak.glts`, and `file:`
+ * the ladder with the public files it reads. Served paths such as `/trees/oak.glts`, and `file:`
  * URLs in the public directory, as a headless .glts script's manager resolves them to, load at the placeholder origin,
- * which its manager maps to @drawcall/cache's `publicURL` of the path; a load that requests any other URL through it,
+ * which its manager maps to @drawcall/cache's `resolvePublicURL` of the path; a load that requests any other URL through it,
  * or a .glts source that imports a module from a CDN, fails, since no stored level could be checked against it. `.glts`
  * sources load through a GLTSLoader of the load's own; bakes draw on a canvas of the process's document, as a glts host
  * has one, or else on a WebGPU device of @drawcall/webgpu, which every load running shares. In a process without a
@@ -57,7 +58,7 @@ export class CachedLodLoader extends BrowserCachedLodLoader {
    */
   protected override publicPath(url: string): string {
     if (!url.startsWith("file:")) return publicPath(url, "/");
-    const base = publicFile("/");
+    const base = publicDirectory(this.options.root);
     if (!url.startsWith(base)) throw new Error(`CachedLodLoader: cannot precompute "${url}", which lies outside the public directory ${base}`);
     return `/${url.slice(base.length)}`;
   }
@@ -77,7 +78,7 @@ class SessionLoader extends BrowserCachedLodLoader {
     // An inline source's own loadAsync calls resolve against the served path of the loader it was given.
     if (ladder.source) this.setPath(ladder.key);
     // A .glts script resolves its own URLs against itself, after the manager's modifier has seen them as written.
-    this.scripts = new ScriptLoader(publicManager());
+    this.scripts = new ScriptLoader(publicManager(), options.root);
     this.manager.addHandler(/\.glts$/i, this.scripts);
   }
 
@@ -132,11 +133,6 @@ class SessionLoader extends BrowserCachedLodLoader {
     await installPage();
     return super.decode(...args);
   }
-
-  protected override inputs(): Input[] {
-    // three builds every level, whatever its source imports.
-    return [...new Set(["three", ...this.scripts.packages])].sort().map((name) => ({ package: name }));
-  }
 }
 
 let warnedFallback = false;
@@ -156,41 +152,44 @@ function warnOnFallback(renderer: WebGPURenderer): void {
 }
 
 /**
- * A manager that maps URLs at the placeholder origin to @drawcall/cache's `publicURL` of their path, which reads the public
+ * A manager that maps URLs at the placeholder origin to @drawcall/cache's `resolvePublicURL` of their path, which reads the public
  * file, and fails any other http(s) URL. Given `base`, it first resolves URLs against it.
  */
 function publicManager(base?: string): LoadingManager {
   const manager = new LoadingManager();
   manager.setURLModifier((written) => {
     const url = base ? new URL(written, base).href : written;
-    if (url.startsWith(`${placeholderOrigin}/`)) return publicURL(url.slice(placeholderOrigin.length));
+    if (url.startsWith(`${placeholderOrigin}/`)) return resolvePublicURL(new URL(url).pathname);
     if (/^https?:/i.test(url)) throw new Error(`CachedLodLoader: cannot precompute a load that fetches ${url}, which a stored level cannot be checked against`);
     return url;
   });
   return manager;
 }
 
-/**
- * Loads `.glts` sources with a GLTSLoader made at the first load, resolving their packages as the app does, and
- * records the packages each imports.
- */
+function publicDirectory(root = process.cwd()) {
+  return pathToFileURL(resolve(root, "public") + "/").href;
+}
+
 class ScriptLoader extends Loader<Object3D> {
-  /** The installed packages the sources it loaded import. */
-  readonly packages = new Set<string>();
+  constructor(
+    manager: LoadingManager,
+    private readonly root: string | undefined,
+  ) {
+    super(manager);
+  }
   private loader: Promise<GLTSLoader> | undefined;
 
   override async loadAsync(url: string): Promise<Object3D> {
     // Packages resolve from the public directory, as the app's do.
     this.loader ??= import("@drawcall/glts").then(
-      ({ GLTSLoader }) => new GLTSLoader(this.manager, { resolve: (specifier) => resolveImport(specifier, publicFile("/")) }),
+      ({ GLTSLoader }) => new GLTSLoader(this.manager, { resolve: (specifier) => resolveImport(specifier, publicDirectory(this.root)) }),
     );
     const scene = await (await this.loader).loadAsync(url);
-    const { packages, runtimeModules } = scene.source;
+    const { runtimeModules } = scene.source;
     if (runtimeModules.length > 0)
       throw new Error(
         `CachedLodLoader: cannot precompute "${url}": it imports ${runtimeModules.join(", ")} from a CDN at runtime, which a stored level cannot be checked against`,
       );
-    for (const name of packages) this.packages.add(name);
     return scene;
   }
 

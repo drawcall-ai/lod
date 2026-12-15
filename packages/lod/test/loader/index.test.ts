@@ -1,4 +1,4 @@
-import { bakeImpostor, cache, CacheEntry, gltsScene, publicURL, sourceFixture } from "./fixture.js";
+import { bakeImpostor, cache, gltsScene, resolvePublicURL, sourceFixture } from "./fixture.js";
 import { describe, expect, it, vi } from "vitest";
 import { box } from "../box.js";
 import { emitting, house } from "../house.js";
@@ -31,8 +31,8 @@ import { sizeOf } from "../../src/textures.js";
 import { must } from "../must.js";
 
 vi.mock("@drawcall/cache", async () => {
-  const { CacheEntry, publicURL } = await import("./fixture.js");
-  return { CacheEntry, publicURL };
+  const { CacheEntry, resolvePublicURL } = await import("./fixture.js");
+  return { CacheEntry, resolvePublicURL };
 });
 vi.mock("../../src/impostor/bake/index.js", async () => ({ bakeImpostor: (await import("./fixture.js")).bakeImpostor }));
 
@@ -65,7 +65,7 @@ describe("CachedLodLoader", () => {
     expect(make).toHaveBeenCalledTimes(1);
     new Lod(warm).dispose();
 
-    // The shape is cached, but a different simplification still needs a fresh source to build.
+    // A different simplification needs a fresh source.
     const changed = await loader.loadAsync({ source: request.source, levels: [{ type: "simplify", ratio: 1, maxPixels: 73 }] });
     expect((await changed[1]?.load?.())?.isObject3D).toBe(true);
     new Lod(changed).dispose();
@@ -137,7 +137,7 @@ describe("CachedLodLoader", () => {
     expect(freed).toHaveBeenCalledOnce();
   }, 120_000);
 
-  it("builds a deferred level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
+  it("loads a stored level only on demand, from a source without onLevel effects, with materials and maps of its own", async () => {
     const { manager, load } = sourceFixture(() => {
       const map = new DataTexture(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]), 2, 1);
       map.needsUpdate = true;
@@ -158,7 +158,7 @@ describe("CachedLodLoader", () => {
     const request: LodRequest = { url: "tree.glb?seed=2", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }, { type: "impostor" }] };
     await loader.loadAsync(request);
     expect(load).toHaveBeenCalledExactlyOnceWith("/models/tree.glb?seed=2");
-    // Only the shape: the impostor's default threshold needs no build.
+    // A single bake supplies the ladder, including both impostor formats.
     expect(cache.saved).toHaveLength(1);
     const warm = await loader.loadAsync(request);
     expect(load).toHaveBeenCalledOnce();
@@ -167,10 +167,10 @@ describe("CachedLodLoader", () => {
     if (!source?.load || !detail?.load) throw new Error("Expected deferred mesh levels");
     // The simplified level is built from a source without onLevel effects, and loads without the source.
     const simplified = await detail.load();
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(cache.saved).toHaveLength(2);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(cache.saved).toHaveLength(1);
     const original = await source.load();
-    expect(load).toHaveBeenCalledTimes(3);
+    expect(load).toHaveBeenCalledTimes(2);
     const released = vi.fn();
     for (let index = 0; index < 2; index++) {
       const sourceMesh = original.children[index];
@@ -190,8 +190,8 @@ describe("CachedLodLoader", () => {
     const rewarmed = (await loader.loadAsync(request))[1];
     if (!rewarmed?.load) throw new Error("Expected lazy simplified level");
     await rewarmed.load();
-    expect(load).toHaveBeenCalledTimes(3);
-    expect(cache.saved).toHaveLength(2);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(cache.saved).toHaveLength(1);
   });
 
   it("frees what it loaded once the last Lod holding the levels, clones included, is disposed", { timeout: GPU_TIMEOUT }, async () => {
@@ -225,7 +225,7 @@ describe("CachedLodLoader", () => {
     }
   });
 
-  it("gives a level without maxPixels half its finer neighbour's threshold, without building it", async () => {
+  it("gives a level without maxPixels half its finer neighbour's threshold", async () => {
     const { manager } = sourceFixture(() => new Mesh(new SphereGeometry(1, 24, 16), new MeshStandardMaterial()), /\.glb$/);
     const levels = await new CachedLodLoader(manager).loadAsync({
       url: "/defaulted.glb",
@@ -235,7 +235,7 @@ describe("CachedLodLoader", () => {
       ],
     });
     expect(levels.map((level) => level.maxPixels)).toEqual([Infinity, 512, 20]);
-    // The shape alone.
+    // One entry for the entire ladder.
     expect(cache.saved).toHaveLength(1);
   });
 
@@ -245,36 +245,8 @@ describe("CachedLodLoader", () => {
       /\.glb$/,
     );
     const request: LodRequest = { url: "/shell.glb", levels: [{ type: "baked", low: "?part=low", textureSize: 32, maxPixels: 100 }] };
-    const baked = (await new CachedLodLoader(manager).loadAsync(request))[1];
-    await expect(baked?.load?.()).rejects.toThrow("extends beyond the source's bounds");
-    expect(cache.saved.map(({ options }) => options.dependencies?.level)).toEqual([{ value: { url: "/shell.glb", level: { type: "shape", impostors: [] } } }]);
-  });
-
-  it("disposes the source measured for the shape once no level is left to build from it", async () => {
-    const sources: Mesh[] = [];
-    const { manager, load } = sourceFixture(() => sources[sources.push(new Mesh(new BoxGeometry(), new MeshStandardMaterial())) - 1]);
-    const request: LodRequest = { url: "/spare.glb", levels: [{ type: "impostor", maxPixels: 100 }] };
-    const loader = new CachedLodLoader(manager);
-    await (await loader.loadAsync(request))[1]?.load?.();
-    // A cached level and a shape to measure again: the source measured is left over once the level has loaded.
-    for (const [key] of cache.files) if (key.includes('"type":"shape"')) cache.files.delete(key);
-    const levels = await loader.loadAsync(request);
-    expect(load).toHaveBeenCalledTimes(2);
-    const disposed = vi.fn();
-    sources[1]?.geometry.addEventListener("dispose", disposed);
-    await levels[1]?.load?.();
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(disposed).toHaveBeenCalledOnce();
-  });
-
-  it("disposes the source measured for the shape with a Lod disposed before any level loaded", async () => {
-    const sources: Mesh[] = [];
-    const { manager } = sourceFixture(() => sources[sources.push(new Mesh(new BoxGeometry(), new MeshStandardMaterial())) - 1]);
-    const levels = await new CachedLodLoader(manager).loadAsync({ url: "/unused.glb", levels: [{ type: "impostor", maxPixels: 100 }] });
-    const disposed = vi.fn();
-    sources[0]?.geometry.addEventListener("dispose", disposed);
-    new Lod(levels).dispose();
-    expect(disposed).toHaveBeenCalledOnce();
+    await expect(new CachedLodLoader(manager).loadAsync(request)).rejects.toThrow("extends beyond the source's bounds");
+    expect(cache.saved).toHaveLength(0);
   });
 
   it("loads the source level once however often its load is called while it stays loaded", async () => {
@@ -432,10 +404,12 @@ describe("CachedLodLoader", () => {
     expect(cache.loaded).toEqual([true]);
   });
 
-  it("preloads a placed source when it is the only drawable, on cold and warm loads", async () => {
+  it("preloads a placed source once per page when it is the only drawable", async () => {
     const { manager, load } = sourceFixture(() => new Mesh(new BoxGeometry(), new MeshStandardMaterial()).translateX(7), /\.glb$/);
     const request: LodRequest = { url: "/source.glb", levels: [{ type: "empty", maxPixels: 1 }] };
     const loader = new CachedLodLoader(manager);
+    new Lod(await loader.loadAsync(request)).dispose();
+    load.mockClear();
     for (let run = 0; run < 2; run++) {
       const levels = await loader.loadAsync(request);
       expect(levels[0]?.object?.position.x).toBe(7);
@@ -492,35 +466,15 @@ describe("CachedLodLoader", () => {
     const source = () => new Mesh(new BoxGeometry(), new MeshStandardMaterial());
     cache.base = "/app/";
     const prefixed = sourceFixture(source, /\.glb$/).manager;
-    prefixed.setURLModifier((url) => (url.startsWith("/") ? publicURL(url) : url));
+    prefixed.setURLModifier((url) => (url.startsWith("/") ? resolvePublicURL(url) : url));
     const cold = await new CachedLodLoader(prefixed).loadAsync(request);
     await cold[1]?.load?.();
-    expect(cache.saved).toHaveLength(2);
+    expect(cache.saved).toHaveLength(1);
     cache.base = "/";
     cache.loaded.length = 0;
     const root = await new CachedLodLoader(sourceFixture(source, /\.glb$/).manager).loadAsync(request);
     await root[1]?.load?.();
     expect(cache.loaded).toEqual([true, true]);
-  });
-
-  it("builds a deferred level again when the cache skips saving", async () => {
-    const save = vi.spyOn(CacheEntry.prototype, "save").mockResolvedValue();
-    try {
-      const { manager, load } = sourceFixture(() => new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial()), /\.glb$/);
-      const levels = await new CachedLodLoader(manager).loadAsync({
-        url: "/unsaved.glb",
-        levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }, { type: "impostor" }],
-      });
-      expect(save).toHaveBeenCalled();
-      expect(cache.files.size).toBe(0);
-      const simplified = levels[1];
-      if (!simplified?.load) throw new Error("Expected lazy simplified level");
-      expect(await simplified.load()).toBeInstanceOf(Mesh);
-      // Built from the source measured for the shape, and drawn without it.
-      expect(load).toHaveBeenCalledOnce();
-    } finally {
-      save.mockRestore();
-    }
   });
 
   it("finishes the empty level's hook before the first update, which draws nothing before the coarsest level that draws, on cold and warm loads", async () => {

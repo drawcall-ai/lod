@@ -1,4 +1,4 @@
-import { publicURL } from "@drawcall/cache";
+import { resolvePublicURL } from "@drawcall/cache";
 import { GLTSLoader } from "@drawcall/glts";
 import * as THREE from "three/webgpu";
 
@@ -9,7 +9,11 @@ import * as THREE from "three/webgpu";
  * default one, at paths without the base.
  */
 export const manager = new THREE.LoadingManager();
-manager.setURLModifier((url) => (url.startsWith("/") ? publicURL(url) : url));
+manager.setURLModifier((url) => {
+  if (!url.startsWith("/")) return url;
+  const { pathname, search, hash } = new URL(url, location.origin);
+  return resolvePublicURL(pathname) + search + hash;
+});
 export const scripts = new GLTSLoader(manager);
 manager.addHandler(/\.glts$/, scripts);
 import.meta.hot?.dispose(() => scripts.dispose());

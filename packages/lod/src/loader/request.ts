@@ -3,7 +3,6 @@ import type { CachedLodLoader } from "./index.js";
 import type { ImpostorMeshOptions } from "../impostor/mesh/index.js";
 import type { BakeImpostorOptions } from "../impostor/bake/index.js";
 import type { SimplifyOptions } from "../simplify/index.js";
-import type { Derived } from "./level.js";
 import { loaderPathURL } from "./url.js";
 
 // What a CachedLodLoader is asked for, normalised.
@@ -80,11 +79,4 @@ export function normalize(request: LodRequest, path: string, publicPath: (url: s
     if (level.type === "impostor") throw new Error("CachedLodLoader: an impostor's maxPixels sizes its bake, so it cannot be Infinity");
   });
   return { url, key: publicPath(url), source: request.source, levels };
-}
-
-/** The request of ladder level `index`, which must be a derived level. */
-export function derived(levels: readonly LodLevelRequest[], index: number): Derived {
-  const level = levels[index - 1];
-  if (!level || level.type === "empty") throw new Error(`CachedLodLoader: level ${index} is not derived`);
-  return level;
 }

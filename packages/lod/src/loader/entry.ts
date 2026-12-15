@@ -1,37 +1,24 @@
-import { CacheEntry, type Value } from "@drawcall/cache";
-import type { BlockFormat } from "../blocks/index.js";
+import type { Value } from "@drawcall/cache";
+import { REVISION } from "three/webgpu";
+import { BLOCK_FORMATS, type BlockFormat } from "../blocks/index.js";
 import type { Derived } from "./level.js";
-import { derived, inferredImpostor, type Ladder } from "./request.js";
+import type { Ladder } from "./request.js";
 
-// What a level is stored under.
-
-/**
- * What builds and lays out a stored level, and so what identifies it beside its request: bump it with any change to
- * the bytes a level or shape entry holds.
- */
-const version = "lod-level@33";
-
-/**
- * The entry of derived level `of` of `ladder` with its maps in `format`, or of its shape, keyed by the request alone. An
- * impostor is stored once per block format; a mesh level, whose maps are images, once. A shape holds the `texelPixels`
- * of the impostors without `maxPixels`, so their requests key it too.
- */
-export function entryOf(
-  ladder: Ladder,
-  of: number | "shape",
-  root: string | undefined,
-  format: BlockFormat | null = null,
-): CacheEntry {
-  const level = of === "shape" ? { type: of, impostors: ladder.levels.filter(inferredImpostor).map(parameters) } : parameters(derived(ladder.levels, of));
-  const value = { url: ladder.key, ...(ladder.source && { source: ladder.source }), level, ...(format && { format }) };
-  return new CacheEntry({ root, version, dependencies: { level: { value } } });
+// Draw options and empty-level thresholds do not affect the stored geometry.
+export function ladderInputs({ key, source, levels }: Ladder) {
+  let count = levels.length;
+  while (count && levels[count - 1]?.type === "empty") count--;
+  return {
+    url: key,
+    source: source ?? null,
+    three: REVISION,
+    levels: levels.slice(0, count).map((level) => (level.type === "empty" ? null : parameters(level))),
+  };
 }
 
-/**
- * What derives a level's content, by its role rather than its ladder position, so adding or removing another level
- * keeps this one's entry. Impostor draw options apply at decode, so changing one reuses it; `maxPixels` sizes an
- * impostor's bake and a mesh level's maps.
- */
+export const formats = (level: Derived): readonly (BlockFormat | null)[] => (level.type === "impostor" ? BLOCK_FORMATS : [null]);
+export const filename = (index: number, format: BlockFormat | null) => (format ? `level-${index}-${format}.bin` : `level-${index}.bin`);
+
 function parameters(level: Derived): Value {
   switch (level.type) {
     case "simplify":
