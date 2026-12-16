@@ -1,5 +1,4 @@
-import { Document, WebIO, type GLTF } from "@gltf-transform/core";
-import { EXTMeshoptCompression, EXTTextureWebP, KHRMaterialsEmissiveStrength, KHRMeshQuantization } from "@gltf-transform/extensions";
+import type { GLTF } from "@gltf-transform/core";
 import { MeshoptEncoder } from "meshoptimizer";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { BufferAttribute, DoubleSide, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, type Renderer, type Texture } from "three/webgpu";
@@ -32,6 +31,11 @@ export async function encodeBakedAsync(mesh: Mesh, { renderer, maxPixels = Infin
   if (!(material instanceof MeshStandardNodeMaterial)) refuse();
   const { map, normalMap, roughnessMap, emissiveMap } = material;
   if (!map || !normalMap || !roughnessMap || material.metalnessMap !== roughnessMap || material.aoMap !== roughnessMap) refuse();
+  // Loaded only to encode: pages that load stored levels never do.
+  const [{ Document, WebIO }, { EXTMeshoptCompression, EXTTextureWebP, KHRMaterialsEmissiveStrength, KHRMeshQuantization }] = await Promise.all([
+    import("@gltf-transform/core"),
+    import("@gltf-transform/extensions"),
+  ]);
   const document = new Document();
   document.getRoot().getAsset().generator = "@drawcall/lod";
   document.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER });
