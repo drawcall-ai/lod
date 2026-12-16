@@ -18,6 +18,7 @@ import { decodeMeshAsync, encodeMeshAsync } from "../../src/codec/mesh.js";
 import { disposeRecursive } from "../../src/dispose.js";
 import { bakeRenderer, GPU_TIMEOUT, render, renderer } from "../renderer.js";
 import { must } from "../must.js";
+import { psnr } from "../images.js";
 
 /** A decoded plane drawing `map`, its colour node sampling the map too. */
 async function decoded(map: Texture): Promise<{ mesh: Mesh; material: MeshBasicNodeMaterial }> {
@@ -67,13 +68,6 @@ function plane(map: Texture): { mesh: Mesh; material: MeshBasicNodeMaterial; sce
   const camera = new PerspectiveCamera(40, 1, 0.1, 10);
   camera.position.z = 3;
   return { mesh, material, scene: new Scene().add(mesh), camera };
-}
-
-/** Peak signal-to-noise ratio of `after` against `before`, in dB. */
-function psnr(before: Uint8Array, after: Uint8Array): number {
-  let squared = 0;
-  for (let i = 0; i < after.length; i++) squared += ((after[i] ?? 0) - (before[i] ?? 0)) ** 2;
-  return 10 * Math.log10((255 ** 2 * after.length) / squared);
 }
 
 /** A 32 px gradient as an image bitmap. */

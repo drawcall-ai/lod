@@ -1,14 +1,17 @@
-import { Box3, Matrix4, type Object3D, type Renderer } from "three/webgpu";
+import { Box3, Matrix4, Mesh, type Object3D, type Renderer } from "three/webgpu";
+import { decodeBakedAsync, encodeBakedAsync } from "../baked/codec.js";
+import { readKtx2, writeKtx2 } from "../codec/ktx2.js";
 import type { BlockFormat } from "../blocks/index.js";
 import { boundingBox } from "../source/detail.js";
-import { decodeImpostorAsync, encodeImpostorAsync } from "../impostor/codec.js";
+import { impostorFile, readImpostorFile } from "../impostor/codec.js";
 import { ImpostorMesh, type ImpostorMeshOptions } from "../impostor/mesh/index.js";
 import { isImpostorMesh } from "../three.js";
 import { mapsOf } from "../textures.js";
 import { decodeMeshAsync, encodeMeshAsync } from "../codec/mesh.js";
 import type { LodLevelRequest } from "./request.js";
 
-// A cached level: the source's shape, what places the level, then its payload.
+// A cached level, placed as it was built: an impostor as a KTX2 file, a baked level as a GLB, a simplified one as a mesh
+// file.
 
 /** A level the loader builds from the source and caches. */
 export type Derived = Exclude<LodLevelRequest, { type: "empty" }>;
@@ -53,26 +56,13 @@ function parseShape(meta: Record<string, unknown>): Shape {
 /** The bounds every drawable level declares, in the space of the Lod that holds it. */
 export const placedBox = ({ box, matrix }: Shape): Box3 => box.clone().applyMatrix4(matrix);
 
-interface Metadata {
-  name: string;
-  matrix: Matrix4;
-  matrixAutoUpdate: boolean;
-  castShadow: boolean;
-  receiveShadow: boolean;
-}
-
-export interface Entry {
-  shape: Shape;
-  level: Metadata;
-  payload: Uint8Array;
-}
-
-const MAGIC = 0x33444f4c;
+/** An impostor level's shadow flags; a mesh level's file holds them itself. */
+const LEVEL = "drawcall.level";
 
 /**
  * `object`, the level `request` asks for, built from a source of `shape`, encoded with `renderer`, a bake renderer: an
- * impostor's maps as blocks of `format`, which it needs, a mesh's as the images its `maxPixels` shows (see
- * `encodeMeshAsync`).
+ * impostor as a KTX2 file of its maps as blocks of `format`, which it needs (see `encodeImpostorAsync`), a baked or
+ * simplified level with its maps as the images its `maxPixels` shows (see `encodeBakedAsync` and `encodeMeshAsync`).
  */
 export async function encodeLevel(
   object: Object3D,
@@ -94,75 +84,36 @@ export async function encodeLevel(
       .containsBox(box)
   )
     throw new Error(`CachedLodLoader: the ${kind} level extends beyond the source's bounds; derived shapes, such as a low shell, must stay inside the source`);
-  const payload = await encodePayload(object, request, format, renderer);
-  const header = new TextEncoder().encode(
-    JSON.stringify({
-      ...shapeFields(shape),
-      name: object.name,
-      matrix: object.matrix.toArray(),
-      matrixAutoUpdate: object.matrixAutoUpdate,
-      castShadow: object.castShadow,
-      receiveShadow: object.receiveShadow,
-    }),
-  );
-  const bytes = new Uint8Array(8 + header.length + payload.length);
-  const data = new DataView(bytes.buffer);
-  data.setUint32(0, MAGIC, true);
-  data.setUint32(4, header.length, true);
-  bytes.set(header, 8);
-  bytes.set(payload, 8 + header.length);
-  return bytes;
-}
-
-async function encodePayload(object: Object3D, request: Derived, format: BlockFormat | null, renderer: () => Promise<Renderer>): Promise<Uint8Array> {
-  if (request.type !== "impostor")
+  if (request.type === "baked") {
+    if (!(object instanceof Mesh)) throw new Error("CachedLodLoader: baked level is not a mesh");
+    return encodeBakedAsync(object, { renderer: await renderer(), maxPixels: request.maxPixels });
+  }
+  if (request.type === "simplify")
     return encodeMeshAsync(object, {
       // Only maps need one: a renderer is a WebGPU device of its own.
       renderer: mapsOf(object).size ? await renderer() : undefined,
       maxPixels: request.maxPixels,
-      dropNodes: request.type === "simplify" && (request.dropNodes ?? false),
+      dropNodes: request.dropNodes ?? false,
     });
   if (!format) throw new Error("CachedLodLoader: an impostor level's maps need a block format");
   if (!isImpostorMesh(object)) throw new Error("CachedLodLoader: impostor level is not an ImpostorMesh");
-  return encodeImpostorAsync(object.impostor, await renderer(), format);
+  const file = await impostorFile(object.impostor, await renderer(), format);
+  file.metadata[LEVEL] = { castShadow: object.castShadow, receiveShadow: object.receiveShadow };
+  return writeKtx2(file);
 }
 
-/** Decode a level of `kind` placed as it was built. */
-export async function decodeLevel(kind: Kind, { level, payload }: Entry, draw: ImpostorMeshOptions | undefined): Promise<Object3D> {
-  const object = kind === "impostor" ? new ImpostorMesh(await decodeImpostorAsync(payload), 1, draw) : await decodeMeshAsync(payload);
-  object.name = level.name;
-  level.matrix.decompose(object.position, object.quaternion, object.scale);
-  object.matrix.copy(level.matrix);
-  object.matrixAutoUpdate = level.matrixAutoUpdate;
-  object.castShadow = level.castShadow;
-  object.receiveShadow = level.receiveShadow;
-  return object;
-}
-
-export function readLevel(bytes: Uint8Array): Entry {
-  if (bytes.length < 8) fail("missing header");
-  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const length = data.getUint32(4, true);
-  if (data.getUint32(0, true) !== MAGIC || length > bytes.length - 8) fail("invalid header");
-  const meta = object(JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length))));
-  if (
-    typeof meta.name !== "string" ||
-    typeof meta.castShadow !== "boolean" ||
-    typeof meta.receiveShadow !== "boolean" ||
-    typeof meta.matrixAutoUpdate !== "boolean"
-  )
-    fail("invalid level settings");
-  return {
-    shape: parseShape(meta),
-    level: {
-      name: meta.name,
-      matrix: new Matrix4().fromArray(numbers(meta.matrix, 16)),
-      matrixAutoUpdate: meta.matrixAutoUpdate,
-      castShadow: meta.castShadow,
-      receiveShadow: meta.receiveShadow,
-    },
-    payload: bytes.subarray(8 + length),
-  };
+/** Decode a level of `kind` from what `encodeLevel` stored, placed as it was built: an impostor as its source, at `placement`. */
+export async function decodeLevel(kind: Kind, bytes: Uint8Array, draw: ImpostorMeshOptions | undefined, placement: Matrix4): Promise<Object3D> {
+  if (kind === "baked") return decodeBakedAsync(bytes);
+  if (kind === "simplify") return decodeMeshAsync(bytes);
+  const file = await readKtx2(bytes, fail);
+  const meta = object(file.metadata[LEVEL]);
+  if (typeof meta.castShadow !== "boolean" || typeof meta.receiveShadow !== "boolean") fail("invalid shadow flags");
+  const level = new ImpostorMesh(readImpostorFile(file), 1, draw);
+  placement.decompose(level.position, level.quaternion, level.scale);
+  level.castShadow = meta.castShadow;
+  level.receiveShadow = meta.receiveShadow;
+  return level;
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -177,6 +128,6 @@ function numbers(value: unknown, count: number): number[] {
   if (!Array.isArray(value) || value.length !== count) fail(`expected ${count} numbers`);
   return value.map(finite);
 }
-function fail(reason: string): never {
-  throw new Error(`CachedLodLoader: invalid cache (${reason})`);
+function fail(reason: string, cause?: unknown): never {
+  throw new Error(`CachedLodLoader: invalid cache (${reason})`, { cause });
 }

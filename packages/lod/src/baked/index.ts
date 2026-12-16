@@ -1,10 +1,8 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  Color,
   DataTexture,
   DoubleSide,
-  FrontSide,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
@@ -21,13 +19,12 @@ import {
 import { checkBakeRenderer, inTurn } from "../bake.js";
 import { boundingBox, forEachMesh } from "../source/detail.js";
 import { area, merge } from "../source/surface.js";
-import { mipmaps, type Mip } from "../mips.js";
+import { mipmaps, preserveCoverage, type Mip } from "../mips.js";
 import { isImpostorMesh, placeLike } from "../three.js";
 import { layOut, simplified } from "./low.js";
 import { project } from "./project.js";
-import { preserveCoverage } from "./coverage.js";
-import { glowTexture } from "./glow.js";
-import { BakedMaterial } from "./material.js";
+import { glowTexels } from "./glow.js";
+import { bakedMaterial } from "./material.js";
 
 export type BakeMeshOptions = {
   /** texels per side of each baked map; default 1024, or 512 when the source cuts out (foliage) */
@@ -56,14 +53,14 @@ export type BakeMeshOptions = {
 /**
  * Bake `source` (in its own space, ignoring its own transform) onto one low-poly mesh with
  * its own textures: base colour (alpha: cut out or not), tangent-space normal and
- * occlusion/roughness/metalness, drawn with a MeshStandardNodeMaterial that also lights what
- * shows through glass. The mesh is placed
+ * occlusion/roughness/metalness, drawn with glTF's metallic-roughness material (see
+ * `bakedMaterial`). The mesh is placed
  * like `source`. The source is drawn unlit with its own materials, as `bakeImpostor` draws
  * it; clearcoat and the like are not baked. The mesh shows what the source shows from
- * outside: glass as itself, and what lies behind it by its own light and the scene's
- * indirect light (see `project`). The light the source has of its own, such as emissive
- * lamps and light maps, is the material's `emissiveMap`, in high dynamic range, which three
- * adds whatever the scene's lights.
+ * outside: glass as itself, with the colour of what lies behind it (see `project`). The light
+ * the source has of its own, such as emissive lamps and light maps, is the material's
+ * `emissiveMap` scaled by its `emissiveIntensity`, which three adds whatever the scene's
+ * lights (see `glowTexels`).
  *
  * Nested LODs are baked at their level 0; InstancedMeshes, and the source level of a
  * Lod, once per instance: a field of plants bakes as a whole. Skinned meshes
@@ -101,24 +98,18 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   geometry.setIndex(new BufferAttribute(low.index, 1));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
-  const orm = bakedTexture({ data: maps.orm, width: size, height: size }, NoColorSpace);
   const color = { data: new Uint8ClampedArray(maps.color.buffer), width: size, height: size };
-  const material = new BakedMaterial({
+  const glow = maps.glow && glowTexels(maps.glow);
+  const material = bakedMaterial({
     // Cut-outs get mips that preserve their coverage; else the GPU's are as good.
     map: bakedTexture(color, SRGBColorSpace, cutout ? preserveCoverage(mipmaps(color, true)) : undefined),
     normalMap: bakedTexture({ data: maps.normal, width: size, height: size }, NoColorSpace),
-    aoMap: orm,
-    roughnessMap: orm,
-    metalnessMap: orm,
-    roughness: 1,
-    metalness: 1,
-    alphaTest: cutout ? 0.5 : 0,
+    orm: bakedTexture({ data: maps.orm, width: size, height: size }, NoColorSpace),
+    glow: glow && { map: bakedTexture({ data: glow.texels, width: size, height: size }, SRGBColorSpace), intensity: glow.intensity },
+    cutout,
     // The sides a low mesh given draws, which knows whether it is closed; else the source's.
-    side: (options.low ? visibleMaterials(options.low) : materials).some((material) => material.side === DoubleSide) ? DoubleSide : FrontSide,
-    // The glow adds as it is, as three adds an emissive map.
-    ...(maps.glow && { emissiveMap: glowTexture(maps.glow, size), emissive: new Color(1, 1, 1) }),
+    doubleSided: (options.low ? visibleMaterials(options.low) : materials).some((material) => material.side === DoubleSide),
   });
-  if (maps.through) material.throughMap = bakedTexture({ data: maps.through, width: size, height: size }, SRGBColorSpace);
   const mesh = new Mesh(geometry, material);
   mesh.name = `${source.name || "object"} baked`;
   placeLike(mesh, source);
@@ -140,7 +131,6 @@ function bakedTexture(base: { data: Uint8Array | Uint8ClampedArray; width: numbe
   texture.colorSpace = colorSpace;
   texture.minFilter = LinearMipmapLinearFilter;
   texture.magFilter = LinearFilter;
-  texture.anisotropy = 4;
   if (mips) {
     texture.mipmaps = mips.map(({ data, width, height }) => ({ data: new Uint8Array(data.buffer), width, height }));
     texture.generateMipmaps = false;

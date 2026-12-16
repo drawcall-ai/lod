@@ -9,6 +9,7 @@ export { type CullDistance } from "./instanced/cull.js";
 export { type LodLevel } from "./levels/index.js";
 export { type SimplifyOptions, simplify } from "./simplify/index.js";
 export { type BakeMeshOptions, bakeMesh } from "./baked/index.js";
+export { type EncodeBakedOptions, encodeBakedAsync, decodeBakedAsync } from "./baked/codec.js";
 export { type BakeImpostorOptions, bakeImpostor } from "./impostor/bake/index.js";
 export { createBakeRenderer } from "./bake.js";
 export { type ImpostorMeshOptions, ImpostorMesh } from "./impostor/mesh/index.js";

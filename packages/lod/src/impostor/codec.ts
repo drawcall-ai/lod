@@ -1,33 +1,42 @@
 import { RGBAFormat, type Renderer } from "three/webgpu";
-import { pack, unpack } from "../codec/container.js";
 import { threeFormat, type BlockFormat } from "../blocks/index.js";
 import { encodeBlocks } from "../blocks/encode.js";
+import { readKtx2, writeKtx2, type Ktx2File } from "../codec/ktx2.js";
 import { validateImpostor, type Impostor } from "./impostor.js";
 
+// A stored impostor is a KTX2 array texture, a layer per map in the order of `maps`, and every other field as JSON under
+// `KEY` in its key/value data. Its `base` and `emissive` layers hold sRGB colour.
+
+const KEY = "drawcall.impostor";
+
 /**
- * Serializes a baked `impostor`: every field but the layers as JSON, then each map's mip levels as blocks of `format`,
- * encoded on `renderer`'s device. A page samples one format (see `BlockFormat`), so store a file per format to serve
- * every page.
+ * Serializes a baked `impostor` as a KTX2 array texture, a layer per map in `maps` order, its other fields JSON
+ * metadata under "drawcall.impostor". A page samples one format (see `BlockFormat`),
+ * so store a file per format to serve every page.
  */
 export async function encodeImpostorAsync(impostor: Impostor, renderer: Renderer, format: BlockFormat): Promise<Uint8Array> {
-  validateImpostor(impostor);
-  const { layers, ...meta } = impostor;
-  if (layers.some((layer) => layer.format !== RGBAFormat)) throw new Error("encodeImpostorAsync: encode a baked impostor; this one holds compressed blocks");
-  const maps = await Promise.all(layers.map((layer) => encodeBlocks(renderer, format, layer.mipmaps, impostor.size)));
-  return pack({ ...meta, format }, maps.flat());
+  return writeKtx2(await impostorFile(impostor, renderer, format));
 }
 
 /** Parses a file written by `encodeImpostorAsync`; its maps' blocks are drawn as they are. */
 export async function decodeImpostorAsync(bytes: Uint8Array): Promise<Impostor> {
-  const { header, files } = await unpack(bytes, fail);
-  if (typeof header !== "object" || header === null) fail("metadata is not an object");
-  const { format, ...meta } = Object.fromEntries(Object.entries(header));
-  if (format !== "bc7" && format !== "astc") fail("unknown block format");
-  const maps: unknown = meta.maps;
-  if (!Array.isArray(maps) || maps.length === 0 || files.length % maps.length !== 0) fail("files do not match the maps");
-  const levels = files.length / maps.length;
-  const layers = maps.map((_, i) => ({ format: threeFormat(format), mipmaps: files.slice(i * levels, (i + 1) * levels) }));
-  const impostor: unknown = { ...meta, layers };
+  return readImpostorFile(await readKtx2(bytes, fail));
+}
+
+/** A baked `impostor`'s maps as blocks of `format`, encoded on `renderer`'s device, its other fields as metadata. */
+export async function impostorFile(impostor: Impostor, renderer: Renderer, format: BlockFormat): Promise<Ktx2File> {
+  validateImpostor(impostor);
+  const { layers, size, ...meta } = impostor;
+  if (layers.some((layer) => layer.format !== RGBAFormat)) throw new Error("@drawcall/lod: encode a baked impostor; this one holds compressed blocks");
+  const encoded = await Promise.all(layers.map((layer) => encodeBlocks(renderer, format, layer.mipmaps, size)));
+  return { format, size, layers: encoded, metadata: { [KEY]: meta } };
+}
+
+/** The impostor `file` holds, as `impostorFile` made it. */
+export function readImpostorFile({ format, size, layers, metadata }: Ktx2File): Impostor {
+  const meta = metadata[KEY];
+  if (typeof meta !== "object" || meta === null) fail(`missing "${KEY}" metadata`);
+  const impostor: unknown = { ...meta, size, layers: layers.map((mipmaps) => ({ format: threeFormat(format), mipmaps })) };
   validateImpostor(impostor);
   return impostor;
 }

@@ -1,4 +1,5 @@
 import { AmbientLight, DirectionalLight, IcosahedronGeometry, Mesh, MeshStandardMaterial, PerspectiveCamera, RGBAFormat, Scene } from "three/webgpu";
+import { KHR_SUPERCOMPRESSION_ZLIB, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK, read } from "ktx-parse";
 import { describe, expect, it } from "vitest";
 import { BLOCK_FORMATS, adapterFormat, threeFormat } from "../../src/blocks/index.js";
 import { bakeImpostor } from "../../src/impostor/bake/index.js";
@@ -28,6 +29,16 @@ function make(maps: ImpostorMap[], size = 64, frames = 8): Impostor {
 }
 
 describe("impostor codec", () => {
+  it("writes a KTX2 array texture with a layer per map and the format's blocks", async () => {
+    for (const format of BLOCK_FORMATS) {
+      const file = read(await encodeImpostorAsync(make(["base", "normalDepth", "orm"]), bakeRenderer, format));
+      expect(file.vkFormat).toBe(format === "bc7" ? VK_FORMAT_BC7_UNORM_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK);
+      expect([file.pixelWidth, file.pixelHeight, file.layerCount, file.levelCount]).toEqual([64, 64, 3, 4]);
+      expect(file.supercompressionScheme).toBe(KHR_SUPERCOMPRESSION_ZLIB);
+      expect(file.levels.map((level) => level.uncompressedByteLength)).toEqual([4096, 1024, 256, 64].map((bytes) => bytes * 3));
+    }
+  });
+
   it("decodes the metadata as encoded and every map's levels as the blocks of the format it was encoded in", async () => {
     const source = make(["base", "normalDepth", "orm", "emissive"]);
     source.specular = [0.03, 0.06, 0.08, 1];

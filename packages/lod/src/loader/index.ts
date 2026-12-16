@@ -13,7 +13,7 @@ import { meshoptDecoder } from "../meshopt.js";
 import { isObject3D, rejectSkinned } from "../three.js";
 import { LadderLoad } from "./ladder.js";
 import { filename, formats, ladderInputs } from "./entry.js";
-import { decodeLevel, encodeLevel, encodeShape, placedBox, readLevel, readShape, shapeOf, type Derived } from "./level.js";
+import { decodeLevel, encodeLevel, encodeShape, placedBox, readShape, shapeOf, type Derived } from "./level.js";
 import { inferredImpostor, normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { assetPath, publicPath, sourceRelativeURL } from "./url.js";
 
@@ -92,7 +92,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       const page = this.buildsAll ? undefined : this.entry(ladder);
       const levelBytes = async (index: number, level: Derived) => {
         const format = level.type === "impostor" ? await this.adapterFormat() : null;
-        const name = filename(index, format);
+        const name = filename(index, level, format);
         return (page ?? this.entry(ladder)).read(name);
       };
       const last = requests.at(-1);
@@ -107,7 +107,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       if (this.buildsAll) {
         for (const [position, level] of requests.entries()) {
           if (level.type === "empty") continue;
-          for (const format of formats(level)) outputs.push(filename(position + 1, format));
+          for (const format of formats(level)) outputs.push(filename(position + 1, level, format));
         }
       }
       const shape = readShape(await (page ?? this.entry(ladder)).read("shape.json", outputs));
@@ -137,7 +137,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
           if (level.type === "empty") return { ...shared(async () => ladderLoad.arrive(new Group(), index), unload), maxPixels, box: new Box3(), hold };
           const loads = shared(async () => {
             const bytes = (await ladderLoad.takeDescribed(index)) ?? (await levelBytes(index, level));
-            return ladderLoad.arrive(await this.decode(level.type, readLevel(bytes), level.type === "impostor" ? level.draw : undefined), index);
+            return ladderLoad.arrive(await this.decode(level.type, bytes, level.type === "impostor" ? level.draw : undefined, shape.matrix), index);
           }, unload);
           return { ...loads, maxPixels, box: box.clone(), hold };
         }),
@@ -157,7 +157,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private entry(ladder: Ladder) {
     const owned = new Set<Object3D>();
     const entry = new CacheEntry({
-      version: "@drawcall/lod@34",
+      version: "@drawcall/lod@35",
       root: this.options.root,
       inputs: ladderInputs(ladder),
       resolve: async () => {
@@ -214,7 +214,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       const built = await buildLevel(source, level, shells.get(position), renderer);
       try {
         for (const format of formats(level)) {
-          outputs[filename(position + 1, format)] = await encodeLevel(built, level, shape, format, renderer);
+          outputs[filename(position + 1, level, format)] = await encodeLevel(built, level, shape, format, renderer);
         }
         if (inferredImpostor(level) && built instanceof ImpostorMesh) (shape.texels ??= []).push(texelPixels(built.impostor));
       } finally {

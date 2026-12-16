@@ -37,10 +37,13 @@
   },
   "dependencies": {
     "@drawcall/webgpu": "^0.3.0",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
     "@jsquash/webp": "^1.5.0",
     "fflate": "^0.8.2",
     "gputex": "^0.16.0",
     "import-meta-resolve": "^4.2.0",
+    "ktx-parse": "^2.0.0",
     "meshoptimizer": "^1.3.0",
     "typegpu": "^0.12.9"
   },
@@ -61,6 +64,7 @@
     "@types/three": "^0.187.0",
     "@vitest/browser-playwright": "4.1.11",
     "@webgpu/types": "^0.1.74",
+    "gltf-validator": "2.0.0-dev.3.10",
     "playwright": "1.63.0",
     "three": "^0.187.0",
     "typescript": "^5.9.3",

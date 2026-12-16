@@ -1,5 +1,10 @@
-// A map's RGBA8 mip chain on the GPU, for gputex to encode: a decoded map's mips as they are, or those the GPU makes of
-// a source's image, each filtered from the one before, an sRGB map's averaged in linear values, as three's mipmaps are.
+import { at } from "../at.js";
+import { own } from "../bytes.js";
+import type { Mip } from "../mips.js";
+
+// A map's RGBA8 mip chain on the GPU, for gputex to encode: a decoded map's mips as they are, those the GPU makes of an
+// image, each filtered from the one before, an sRGB map's averaged in linear values, as three's mipmaps are, or for a
+// cut-out map those that keep its coverage.
 
 /** A decoded map's mips, its images, as an `rgba8unorm` texture on `device`; the caller destroys it. */
 export function heldChain(device: GPUDevice, images: readonly ImageBitmap[]): GPUTexture {
@@ -98,5 +103,22 @@ export function madeChain(device: GPUDevice, image: ImageBitmap, flipY: boolean,
     pass.end();
   }
   device.queue.submit([commands.finish()]);
+  return texture;
+}
+
+/** `mips`, the base first, as an `rgba8unorm` texture on `device`; the caller destroys it. */
+export function writtenChain(device: GPUDevice, mips: Mip[]): GPUTexture {
+  const { width, height } = at(mips, 0);
+  const texture = device.createTexture({
+    size: [width, height],
+    format: "rgba8unorm",
+    mipLevelCount: mips.length,
+    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  for (const [mipLevel, { data, width, height }] of mips.entries())
+    device.queue.writeTexture({ texture, mipLevel }, own(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)), { bytesPerRow: width * 4 }, [
+      width,
+      height,
+    ]);
   return texture;
 }

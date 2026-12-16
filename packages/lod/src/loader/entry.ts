@@ -17,7 +17,14 @@ export function ladderInputs({ key, source, levels }: Ladder) {
 }
 
 export const formats = (level: Derived): readonly (BlockFormat | null)[] => (level.type === "impostor" ? BLOCK_FORMATS : [null]);
-export const filename = (index: number, format: BlockFormat | null) => (format ? `level-${index}-${format}.bin` : `level-${index}.bin`);
+/** The output a level stores at ladder position `index`: an impostor as a KTX2 file per block format, a baked level as a GLB, a simplified one as a mesh file. */
+export function filename(index: number, { type }: Derived, format: BlockFormat | null): string {
+  if (type === "impostor") {
+    if (!format) throw new Error("CachedLodLoader: an impostor level's file needs a block format");
+    return `level-${index}-${format}.ktx2`;
+  }
+  return type === "baked" ? `level-${index}.glb` : `level-${index}.bin`;
+}
 
 function parameters(level: Derived): Value {
   switch (level.type) {

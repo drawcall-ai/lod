@@ -45,7 +45,7 @@ it("stores each output independently and records the public files read by the la
   await warm();
   expect(await saved()).toEqual(entries);
 
-  const [missing] = globSync("entries/*/level-2-astc.bin", { cwd: directory });
+  const [missing] = globSync("entries/*/level-2-astc.ktx2", { cwd: directory });
   if (!missing) throw new Error("Missing ASTC output");
   await rm(join(directory, missing));
   await warm();

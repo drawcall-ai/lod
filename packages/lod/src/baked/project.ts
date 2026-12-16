@@ -31,7 +31,7 @@ import type { Low } from "./low.js";
 
 /** The baked maps, RGBA8 each but the glow, row 0 at v = 0. */
 export interface Maps {
-  /** sRGB base colour; alpha 255 where the surface is, 0 where it is cut out */
+  /** sRGB base colour, on glass what shows through it added; alpha 255 where the surface is, 0 where it is cut out */
   color: Uint8Array;
   /** tangent-space normal, in the frame three derives from the low mesh's UVs */
   normal: Uint8Array;
@@ -39,12 +39,6 @@ export interface Maps {
   orm: Uint8Array;
   /** the glow: the light the surface has of its own, whatever the scene's lights, linear RGBA floats; null when nothing glows */
   glow: Float32Array | null;
-  /**
-   * sRGB response to the sky's light of what shows through glass, through the glass: the light it sends back under a
-   * uniform sky of radiance 1, as its own materials, their occlusion included, reflect it, averaged over the views (see
-   * `projection`); null where nothing does
-   */
-  through: Uint8Array | null;
 }
 
 /** The directions the source is seen from: toward the faces, edges and corners of a cube. */
@@ -73,9 +67,9 @@ const MAX_VIEW = 512;
  *
  * Glass (see `isGlass`) bakes as itself. The source drawn with its own materials in no light, glass left out, shows the
  * light it has of its own, such as emissive lamps and light maps, and a material's own `envMap`'s reflection: its glow.
- * Behind glass, the texel takes that light by the share the glass lets through, and the response to a uniform sky of
- * what shows there, less that light, which the scene's indirect light scales (see `BakedMaterial`): a room behind a
- * window shows in its own light and the daylight its own occlusion lets in, never in the sun on the facade.
+ * Behind glass, the texel takes that light by the share the glass lets through, and adds to the glass's colour the
+ * response to a uniform sky of what shows there, less that light: the colour a room behind a window shows by the
+ * daylight its own occlusion lets in, which the scene then lights as it lights the glass.
  */
 export async function project(source: Object3D, low: Low, size: number, texelSize: number, reach: number, cutout: boolean, renderer: Renderer): Promise<Maps> {
   const copy = await bakeCopy(source);
@@ -112,9 +106,9 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
   const dark = target(["light"]);
   // The outermost surface, glass included, drawn as `swapMaterials` draws it.
   const front = target(["base", "normalDepth", "orm", "glass"]);
-  const shot = new RenderTarget(size, size, { count: 4, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
-  ["color", "normal", "orm", "through"].forEach((name, i) => (at(shot.textures, i).name = name));
-  at(shot.textures, 0).colorSpace = at(shot.textures, 3).colorSpace = SRGBColorSpace;
+  const shot = new RenderTarget(size, size, { count: 3, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter });
+  ["color", "normal", "orm"].forEach((name, i) => (at(shot.textures, i).name = name));
+  at(shot.textures, 0).colorSpace = SRGBColorSpace;
   disposables.push(shot);
   const glowShot = target(["light"], size);
   const bases = VIEWS.map(basisOf);
@@ -175,7 +169,7 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
     disposables.push(shell.geometry);
     shell.frustumCulled = false;
     const shellScene = new Scene().add(shell);
-    const zero = zeroes(["color", "normal", "orm", "through"]);
+    const zero = zeroes(["color", "normal", "orm"]);
     disposables.push(zero.material);
     renderer.setRenderTarget(shot);
     zero.quad.render(renderer);
@@ -184,10 +178,10 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
     renderer.clear(true, false, false);
     shell.material = materials.glow;
     renderer.render(shellScene, camera);
-    const [color, normal, orm, through] = await Promise.all([0, 1, 2, 3].map((i) => readBytes(renderer, shot, i)));
-    if (!color || !normal || !orm || !through) throw new Error("bakeMesh: a baked map is missing");
+    const [color, normal, orm] = await Promise.all([0, 1, 2].map((i) => readBytes(renderer, shot, i)));
+    if (!color || !normal || !orm) throw new Error("bakeMesh: a baked map is missing");
     const glow = await readFloats(renderer, glowShot, 0);
-    const maps = { color, normal, orm, glow: shows(glow, orm) ? glow : null, through: shows(through, orm) ? through : null };
+    const maps = { color, normal, orm, glow: shows(glow, orm) ? glow : null };
     finish(maps, size, cutout);
     return maps;
   } finally {
@@ -198,7 +192,7 @@ export async function project(source: Object3D, low: Low, size: number, texelSiz
 }
 
 /** Whether `layer`, RGBA per texel, has colour at a texel covered (orm's alpha). */
-function shows(layer: Float32Array | Uint8Array, orm: Uint8Array): boolean {
+function shows(layer: Float32Array, orm: Uint8Array): boolean {
   for (let t = 0; t < orm.length / 4; t++)
     if (orm[t * 4 + 3] && ((layer[t * 4] ?? 0) > 0 || (layer[t * 4 + 1] ?? 0) > 0 || (layer[t * 4 + 2] ?? 0) > 0)) return true;
   return false;
@@ -360,13 +354,13 @@ function projection(
   const n = seen.rgb.mul(2).sub(1);
   const det = tangent.dot(bitangent.cross(smooth));
   const solved = vec3(n.dot(bitangent.cross(smooth)), n.dot(smooth.cross(tangent)), n.dot(tangent.cross(bitangent))).div(det);
-  const color = min(base.rgb.div(coverage), 1);
   const orm = read(front, "orm", pixel).rgb.div(coverage);
   const shown = averaged(dark);
-  // Glass glows by what lies behind it and by its own light.
+  // Glass glows by what lies behind it and by its own light, and takes the colour of what lies behind it as well.
   const light = read(dark, "light", pixel).rgb;
   const glow = sky ? glass.select(shown.add(pane.rgb), light) : light;
-  const response = sky ? max(averaged(sky).sub(shown), 0) : vec3(0);
+  const behind = sky ? glass.select(max(averaged(sky).sub(shown), 0), vec3(0)) : vec3(0);
+  const color = min(base.rgb.div(coverage).add(behind), 1);
   const uvMaterial = () => {
     const material = new NodeMaterial();
     material.side = DoubleSide;
@@ -381,7 +375,6 @@ function projection(
     color: found.select(vec4(color, 1), vec4(0)),
     normal: found.select(vec4(normalize(solved).mul(0.5).add(0.5), 1), vec4(0)),
     orm: found.select(vec4(orm, 1), vec4(0, 0, 0, 1)),
-    through: found.and(glass).select(vec4(min(response, 1), 1), vec4(0, 0, 0, 1)),
   });
   const glowing = uvMaterial();
   glowing.fragmentNode = found.select(vec4(glow, 1), vec4(0));
@@ -398,14 +391,14 @@ const OPEN = 2;
  * edges do not fringe; coverage spreads only into texels no triangle covers. A texel is covered where orm's alpha is,
  * baked where colour's is.
  */
-function finish({ color, normal, orm, glow, through }: Maps, size: number, cutout: boolean): void {
+function finish({ color, normal, orm, glow }: Maps, size: number, cutout: boolean): void {
   const count = size * size;
   const state = new Uint8Array(count);
   for (let t = 0; t < count; t++) state[t] = (color[t * 4 + 3] ?? 0) > 0 ? BAKED : (orm[t * 4 + 3] ?? 0) > 0 ? OPEN : EMPTY;
   dilate(
     state,
     (texel) => texel === BAKED,
-    [color, normal, orm, glow, through].filter((layer) => layer !== null),
+    [color, normal, orm, glow].filter((layer) => layer !== null),
     0,
     3,
     size,
@@ -417,7 +410,6 @@ function finish({ color, normal, orm, glow, through }: Maps, size: number, cutou
     for (let i = 3; i < color.length; i += 4) color[i] = (color[i] ?? 0) >= 128 ? 255 : 0;
   } else for (let i = 3; i < color.length; i += 4) color[i] = 255;
   for (let i = 3; i < color.length; i += 4) normal[i] = orm[i] = 255;
-  if (through) for (let i = 3; i < through.length; i += 4) through[i] = 255;
 }
 
 /**

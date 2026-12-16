@@ -12,7 +12,6 @@ import {
   type Material,
   type Texture,
 } from "three/webgpu";
-import { BakedMaterial } from "../baked/material.js";
 import { Foliage, foliage } from "../foliage.js";
 import { isNode, isTexture } from "../three.js";
 import { fail, integer, list, record, refuse, string } from "./fields.js";
@@ -21,7 +20,7 @@ import { fail, integer, list, record, refuse, string } from "./fields.js";
 
 /**
  * The materials a mesh file stores, by name: three's lit and unlit mesh materials, plain or as node materials, as a
- * source's loader makes them, a baked level's `BakedMaterial`, and foliage.
+ * source's loader makes them, and foliage.
  */
 const CLASSES: Record<string, new () => Material> = {
   MeshBasicMaterial,
@@ -34,7 +33,6 @@ const CLASSES: Record<string, new () => Material> = {
   MeshPhongNodeMaterial,
   MeshStandardNodeMaterial,
   MeshPhysicalNodeMaterial,
-  BakedMaterial,
   Foliage,
 };
 

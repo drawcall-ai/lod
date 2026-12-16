@@ -1,7 +1,9 @@
 import { Cache, CompressedTexture, SRGBColorSpace, UnsignedByteType, UVMapping, type Object3D, type Renderer, type Texture } from "three/webgpu";
 import { sampleLike } from "../codec/sampling.js";
 import { textureSlots } from "../textures.js";
-import { madeChain, heldChain } from "./chain.js";
+import { preserveCoverage } from "../mips.js";
+import { readMips } from "../codec/readback.js";
+import { heldChain, madeChain, writtenChain } from "./chain.js";
 import { deviceOf, encodeTexture } from "./encode.js";
 import { formatOf, threeFormat } from "./index.js";
 
@@ -9,17 +11,20 @@ import { formatOf, threeFormat } from "./index.js";
 // a quarter of the memory of their RGBA8 texels.
 
 /**
- * Each map to encode: a decoded map, which holds its mips as images of its own, or a source's, whose one image the GPU
- * makes mips of; once its encode started, the renderer encoding it and its blocks.
+ * Where a map's mips come from: `held`, its own images of them; `made`, the GPU makes them of its one image; `covered`,
+ * filtered from its one image, each keeping the share of texels a cut-out's alpha test passes (see `preserveCoverage`).
  */
-const swaps = new WeakMap<Texture, { mips: "held" | "made"; renderer?: Renderer; blocks?: Promise<Texture> }>();
+export type MipSource = "held" | "made" | "covered";
+
+/** Each map to encode, how its mips are made, and once its encode started, the renderer encoding it and its blocks. */
+const swaps = new WeakMap<Texture, { mips: MipSource; renderer?: Renderer; blocks?: Promise<Texture> }>();
 
 /** The renderer each set of blocks was encoded on: they drop their bytes once uploaded, so they draw on it alone. */
 const owners = new WeakMap<Texture, Renderer>();
 
-/** Let `encodeMaps` replace `map`, an image texture with its mips as images, with blocks. */
-export function encodeLater(map: Texture): void {
-  swaps.set(map, { mips: "held" });
+/** Let `encodeMaps` replace `map`, an image texture, with blocks of the mips `mips` says it has. */
+export function encodeLater(map: Texture, mips: MipSource): void {
+  swaps.set(map, { mips });
 }
 
 /**
@@ -82,7 +87,7 @@ export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<
     const entry = swaps.get(texture);
     if (!entry) return [];
     entry.renderer = renderer;
-    if (entry.mips === "made" && isBitmap(texture.image)) images.add(texture.image);
+    if (entry.mips !== "held" && isBitmap(texture.image)) images.add(texture.image);
     entry.blocks ??= encode(texture, renderer, entry.mips);
     return [
       entry.blocks.then((blocks) => {
@@ -99,7 +104,7 @@ export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<
   for (const image of images) if (!bound.has(image)) image.close();
 }
 
-async function encode(map: Texture, renderer: Renderer, mips: "held" | "made"): Promise<Texture> {
+async function encode(map: Texture, renderer: Renderer, mips: MipSource): Promise<Texture> {
   const images: unknown[] = mips === "held" ? map.mipmaps : [map.image];
   const bitmaps = images.map((image) => (isBitmap(image) ? image : fail(map)));
   const [base] = bitmaps;
@@ -109,9 +114,14 @@ async function encode(map: Texture, renderer: Renderer, mips: "held" | "made"): 
   if (width % 4 || height % 4) return map;
   const device = deviceOf(renderer);
   const format = formatOf(device);
-  const bytes = await encodeTexture(device, format, () =>
-    mips === "held" ? heldChain(device, bitmaps) : madeChain(device, base, map.flipY, map.colorSpace === SRGBColorSpace),
-  );
+  const srgb = map.colorSpace === SRGBColorSpace;
+  const covered = mips === "covered" && preserveCoverage(await readMips(map, 0, renderer));
+  const chain = covered
+    ? () => writtenChain(device, covered)
+    : mips === "held"
+      ? () => heldChain(device, bitmaps)
+      : () => madeChain(device, base, map.flipY, srgb);
+  const bytes = await encodeTexture(device, format, chain);
   const levels = bytes.map((data, m) => ({ data, width: Math.max(1, width >> m), height: Math.max(1, height >> m) }));
   const blocks = new CompressedTexture(levels, width, height, threeFormat(format), UnsignedByteType);
   sampleLike(blocks, map);

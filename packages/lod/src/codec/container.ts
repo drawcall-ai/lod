@@ -1,4 +1,6 @@
-// The file layout the codecs share: a JSON header, then files that each start at a multiple of 8 bytes so decode can
+import { own, piped } from "../bytes.js";
+
+// The file layout of a stored mesh: a JSON header, then files that each start at a multiple of 8 bytes so decode can
 // view them in place, all gzip-compressed. Browsers check the gzip trailer's CRC when they inflate, so a corrupt file
 // fails to decode instead of decoding to wrong values.
 
@@ -17,14 +19,14 @@ export async function pack(header: unknown, files: readonly Uint8Array[]): Promi
     parts.push(new Uint8Array(padding), file);
     length += padding + file.byteLength;
   }
-  return transform(new Blob(parts.map(own)), new CompressionStream("gzip"));
+  return piped(new Blob(parts.map(own)), new CompressionStream("gzip"));
 }
 
 /** What `pack` stored; `fail` reports why `bytes` is not such a file. */
 export async function unpack(bytes: Uint8Array, fail: (why: string, cause?: unknown) => never): Promise<Contents> {
   let raw: Uint8Array;
   try {
-    raw = await transform(new Blob([own(bytes)]), new DecompressionStream("gzip"));
+    raw = await piped(new Blob([own(bytes)]), new DecompressionStream("gzip"));
   } catch (error) {
     fail("corrupt or truncated", error);
   }
@@ -53,12 +55,3 @@ export async function unpack(bytes: Uint8Array, fail: (why: string, cause?: unkn
 
 /** The next multiple of 8, the largest element size. */
 const align = (offset: number): number => Math.ceil(offset / 8) * 8;
-
-/** `bytes` on a plain ArrayBuffer, as Blob takes it; copied only when it is a view of a shared buffer. */
-function own(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.slice();
-}
-
-async function transform(input: Blob, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-  return new Uint8Array(await new Response(input.stream().pipeThrough(stream)).arrayBuffer());
-}

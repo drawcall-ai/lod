@@ -1,6 +1,5 @@
 import type { Node, NodeBuilder } from "three/webgpu";
 import { cross, dot, max, vec3, vec4 } from "three/tsl";
-import { isNode } from "./three.js";
 
 // Matrix access for the shaders, in operations three's typings know: they type no
 // columns, inverses or transposes of matrix nodes. A product with a unit vector picks a
@@ -56,13 +55,6 @@ export function affine(m: Node<"mat4">): Affine {
     normal: (v) => c0.mul(v.x).add(c1.mul(v.y)).add(c2.mul(v.z)),
     normalColumns: [c0, c1, c2],
   };
-}
-
-/** The node at `path` in the context `builder` builds with, which three's typings leave open. */
-export function contextNode(builder: NodeBuilder, ...path: string[]): Node {
-  const value = path.reduce<unknown>((at, key) => (typeof at === "object" && at !== null ? Reflect.get(at, key) : undefined), builder.context);
-  if (!isNode(value)) throw new Error(`@drawcall/lod: the shader's context has no ${path.join(".")}`);
-  return value;
 }
 
 /**

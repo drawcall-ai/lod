@@ -1,5 +1,6 @@
 import { inNode } from "../node-process.js";
 import type { Mip } from "../mips.js";
+import { own } from "../bytes.js";
 
 // Maps as WebP: libwebp's encoder as WebAssembly, alike in Node and browsers, and the browser's decoder.
 
@@ -27,12 +28,12 @@ export async function encodeWebP({ data, width, height }: Mip): Promise<Uint8Arr
     return (image) => encode(image, { quality: QUALITY, exact: 1 });
   })();
   const encode = await encoder;
-  const own = data.buffer instanceof ArrayBuffer ? new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength) : data.slice();
-  return new Uint8Array(await encode({ data: own, width, height, colorSpace: "srgb" }));
+  const bytes = own(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  const texels = new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return new Uint8Array(await encode({ data: texels, width, height, colorSpace: "srgb" }));
 }
 
 /** The texels `encodeWebP` stored, as they are: straight alpha, no colour conversion. */
 export function decodeWebP(bytes: Uint8Array): Promise<ImageBitmap> {
-  const own = bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes.slice();
-  return createImageBitmap(new Blob([own], { type: "image/webp" }), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  return createImageBitmap(new Blob([own(bytes)], { type: "image/webp" }), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
 }

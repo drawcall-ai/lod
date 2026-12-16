@@ -7,7 +7,7 @@ import { sizeOf } from "../textures.js";
 // Reading a map's texels back from the GPU, which samples every texture three can draw alike: images, data and blocks.
 
 /**
- * `map`'s mips from `first` on, down to 1×1, as `renderer`, a bake renderer, samples them, rows in the order a material
+ * `map`'s mips from `first` on, down to 1×1, as `renderer` samples them, rows in the order a material
  * samples them: its own as far as it has them, then those `mipmaps` filters from the last, an sRGB map's averaged in
  * linear values.
  */
@@ -35,10 +35,13 @@ async function read(map: Texture, level: number, renderer: Renderer): Promise<Mi
   const quad = new QuadMesh(material);
   try {
     const data = await inTurn(renderer, async () => {
-      const previous = renderer.getRenderTarget();
+      // The drawing renderer may have outputs of its own set; the target has one.
+      const [previous, mrt] = [renderer.getRenderTarget(), renderer.getMRT()];
       renderer.setRenderTarget(target);
+      renderer.setMRT(null);
       quad.render(renderer);
       renderer.setRenderTarget(previous);
+      renderer.setMRT(mrt);
       return readBytes(renderer, target, 0);
     });
     return { data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width, height };
