@@ -40,6 +40,7 @@ import type { Card } from "./card.js";
 
 /** What the surface of one impostor reads besides its card. */
 export interface SurfaceInputs {
+  layer?: Node<"uint">;
   radius: Node<"float">;
   halfSize: Node<"float">;
   frames: Node<"float">;
@@ -121,7 +122,10 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const inset = exp2(ceil(mip))
     .mul(0.5 / cell)
     .toVar();
-  const read = (map: Texture, uv: Node<"vec2">) => texture(map, uv).level(mip);
+  const read = (map: Texture, uv: Node<"vec2">) => {
+    const sample = texture(map, uv).level(mip);
+    return inputs.layer ? sample.depth(inputs.layer) : sample;
+  };
   const atlas = (frame: Node<"vec2">, uv: Node<"vec2">) => frame.add(clamp(uv, inset, inset.oneMinus())).div(frames);
   const inside = (uv: Node<"vec2">) => step(0, uv.x).mul(step(0, uv.y)).mul(step(uv.x, 1)).mul(step(uv.y, 1));
 

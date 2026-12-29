@@ -1,37 +1,46 @@
-import { StorageBufferAttribute, StorageInstancedBufferAttribute, type Camera, type Frustum, type IndirectStorageBufferAttribute, type Renderer, type Sphere, type Vector3 } from "three/webgpu";
-import type { d } from "typegpu";
-import { MAX_LEVELS, type DrawLevels } from "../levels/draw.js";
+import { StorageBufferAttribute, StorageInstancedBufferAttribute, type Camera, type Frustum, type Sphere } from "three/webgpu";
+import type { Loading, LocalCamera } from "./camera.js";
+import { Key } from "./key.js";
+import { MAX_LEVELS } from "../levels/draw.js";
 import type { InstanceSlots } from "../levels/fade.js";
-import type { LodLiveCount } from "./clusters.js";
+import type { ClusterView, LodLiveCount } from "./clusters.js";
 import type { Cull } from "./cull.js";
-import { BLOCKS_AT, FLOATS_AT, INTS_AT, NO_LIVE_COUNT, UNLISTED, argsBuffer, countsBuffer, drawWords, floatsBuffer, forcedWord, wordsBuffer, type IndirectDraw } from "./rows.js";
+import {
+  BLOCKS_AT,
+  FLOATS_AT,
+  INTS_AT,
+  NO_LIVE_COUNT,
+  UNLISTED,
+  argsBuffer,
+  countsBuffer,
+  drawWords,
+  floatsBuffer,
+  forcedWord,
+  wordsBuffer,
+  type IndirectDraw,
+} from "./rows.js";
 import { BLOCK, MAX_BLOCKS, sortPasses, type SortPasses } from "./update.js";
 
-// A Lod sorts its instances for each camera with two passes of its own (see update.ts), one renderer.compute call at
-// the camera's first level mesh draw. A camera's buffers, its row, blocks, lists and indirect draws, are its own, so a
+// A Lod sorts its instances for each camera with two passes of its own (see update.ts), submitted together
+// with the other Lods drawing for that camera. A camera's buffers, its row, blocks, lists and indirect draws, are its own, so a
 // camera's sort reads only what the Lod wrote for it; the counts, which the indirect pass clears, and the draws are
 // shared. After the draws change, every camera sorts again with the values it last sorted with before it next draws.
 
 /** What a Lod sorts by for a camera, everything in its space. */
-export interface RowValues {
-  levels: d.Infer<typeof DrawLevels>;
-  /** The level loading state levelsToDraw reads (see LodLevelLoadManager). */
-  loaded: number;
-  before: number;
-  progress: number;
-  eye: Vector3;
-  /** Pixels per unit of subtense (or of size, for an orthographic camera). */
-  scale: number;
-  ortho: boolean;
+export interface SortInputs extends LocalCamera, Loading {
   cull: Cull | null;
-  /** One instance's source sphere, and how far its levels and their sway reach. */
   source: Sphere;
   reach: number;
   frustum: Frustum;
+  view: ClusterView;
+  onlyLevel: number;
+  version: number;
 }
 
 /** One camera's buffers. */
 interface CameraBuffers {
+  readonly key: Key;
+  slots: InstanceSlots;
   /** Its row's u32s, followed by the blocks of instances it sorts (see rows.ts), and its f32s. */
   words: StorageBufferAttribute;
   readonly floats: StorageBufferAttribute;
@@ -39,18 +48,13 @@ interface CameraBuffers {
   blockCount: number;
   /** The live counts of the ranges it sorts; null while none has one. */
   liveCounts: LodLiveCount["attribute"] | null;
-  /** Its lists: per slot, the instance it draws and its signed fade; `listSize` slots per listed level. */
-  indices: StorageBufferAttribute;
-  fades: StorageBufferAttribute;
   listSize: number;
-  /** Its indirect draws, five words each, in the order of the draws. */
-  args: IndirectStorageBufferAttribute;
   /** Whether it sorts at its next draw. */
   due: boolean;
 }
 
 /** One Lod's sorts: every camera's buffers, and the passes sorting into them. */
-export class Sorter {
+export class InstanceLists {
   private readonly cameras = new Map<Camera, CameraBuffers>();
   private draws: readonly IndirectDraw[] = [];
   private drawBuffer = drawWords([]);
@@ -72,8 +76,8 @@ export class Sorter {
     this.drawBuffer.dispose();
     this.drawBuffer = drawWords(this.draws);
     for (const buffers of this.cameras.values()) {
-      buffers.args.dispose();
-      buffers.args = argsBuffer(this.draws.length);
+      buffers.slots.args.dispose();
+      buffers.slots = { ...buffers.slots, args: argsBuffer(this.draws.length) };
       this.place(buffers);
       buffers.due = true;
     }
@@ -89,21 +93,25 @@ export class Sorter {
   }
 
   /** Where `camera`'s lists and indirect draws lie; null before a sort was written for it. */
-  slotsOf(camera: Camera): InstanceSlots | null {
-    const buffers = this.cameras.get(camera);
-    return buffers ? { indices: buffers.indices, fades: buffers.fades, args: { attribute: buffers.args, offset: 0 } } : null;
+  slots(camera: Camera): InstanceSlots | null {
+    return this.cameras.get(camera)?.slots ?? null;
   }
 
-  /**
-   * Write `values` as what `camera` sorts by, over the instances of `ranges` (start, count and item of `liveCounts`,
-   * flat), `instances` in all, sorted at the camera's next draw. Its lists grow to hold them, within `limit` bytes per
-   * buffer.
-   */
-  write(camera: Camera, values: RowValues, ranges: readonly number[], liveCounts: LodLiveCount["attribute"] | null, instances: number, limit: number): void {
+  /** Keep the last sort while its inputs match. A live count can change on the GPU at any time. */
+  sort(camera: Camera, values: SortInputs, limit: number): void {
+    const { ranges, instances, liveCounts } = values.view;
+    if (!ranges.length) return;
     const buffers = this.cameras.get(camera) ?? this.makeBuffers();
     this.cameras.set(camera, buffers);
-    if (instances > buffers.listSize) this.grow(buffers, instances, limit);
-    this.writeBlocks(buffers, ranges);
+    if (!buffers.key.changed(values) && !liveCounts) return;
+    try {
+      if (instances > buffers.listSize) this.grow(buffers, instances, limit);
+      this.writeBlocks(buffers, ranges);
+    } catch (error) {
+      this.cameras.delete(camera);
+      disposeBuffers(buffers);
+      throw error;
+    }
     buffers.liveCounts = liveCounts;
     const { levels, loaded, before, progress, eye, scale, ortho, cull, source, reach, frustum } = values;
     const words = buffers.words.array;
@@ -122,12 +130,16 @@ export class Sorter {
     buffers.due = true;
   }
 
-  /** Sort for `camera` on `renderer`, in one compute call, if due: before a level mesh draws for it. */
-  run(renderer: Renderer, camera: Camera, matrices: StorageInstancedBufferAttribute): void {
+  due(camera: Camera): boolean {
+    return this.cameras.get(camera)?.due === true;
+  }
+
+  prepare(camera: Camera, matrices: StorageInstancedBufferAttribute): SortPasses | undefined {
     const buffers = this.cameras.get(camera);
     if (!buffers?.due) return;
     const sort = {
       ...buffers,
+      ...buffers.slots,
       matrices,
       liveCounts: buffers.liveCounts ?? this.noLiveCounts,
       scaled: this.scaled?.attribute ?? this.unscaled,
@@ -136,18 +148,24 @@ export class Sorter {
     };
     const passes = (this.passes ??= sortPasses(sort));
     passes.point(sort, buffers.blockCount);
-    renderer.compute([passes.update, passes.indirect]);
+    return passes;
+  }
+
+  submitted(camera: Camera): void {
+    const buffers = this.cameras.get(camera);
+    if (!buffers) return;
     buffers.due = false;
     // The pass made the scaled matrices' buffer: only the GPU writes them.
     if (this.scaled && this.scaled.attribute.array.length > 0) this.scaled.attribute.array = new Float32Array(0);
   }
 
-  /** `camera` no longer draws the Lod: its buffers are freed. */
-  release(camera: Camera): void {
-    const buffers = this.cameras.get(camera);
-    if (!buffers) return;
-    this.cameras.delete(camera);
-    disposeBuffers(buffers);
+  /** Drop transient cameras as soon as the load manager stops tracking them. */
+  prune(camera: Camera, rendering: (camera: Camera) => boolean): void {
+    for (const [other, buffers] of this.cameras) {
+      if (other === camera || rendering(other)) continue;
+      this.cameras.delete(other);
+      disposeBuffers(buffers);
+    }
   }
 
   dispose(): void {
@@ -164,14 +182,18 @@ export class Sorter {
 
   private makeBuffers(): CameraBuffers {
     return {
+      key: new Key(),
+
       words: wordsBuffer(1),
       floats: floatsBuffer(),
       blockCount: 1,
       liveCounts: null,
-      indices: new StorageBufferAttribute(new Uint32Array(1), 1),
-      fades: new StorageBufferAttribute(new Float32Array(1), 1),
       listSize: 0,
-      args: argsBuffer(this.draws.length),
+      slots: {
+        indices: new StorageBufferAttribute(new Uint32Array(1), 1),
+        fades: new StorageBufferAttribute(new Float32Array(1), 1),
+        args: argsBuffer(this.draws.length),
+      },
       due: false,
     };
   }
@@ -185,10 +207,13 @@ export class Sorter {
       throw new RangeError(
         `Lod: lists of ${size} instances for each of its ${countBits(this.listed)} levels take ${slots * 4} bytes, more than the device's storage binding of ${limit} bytes: draw fewer instances in view of one camera per Lod, or raise maxStorageBufferBindingSize in the renderer's requiredLimits`,
       );
-    buffers.indices.dispose();
-    buffers.fades.dispose();
-    buffers.indices = new StorageBufferAttribute(new Uint32Array(slots), 1);
-    buffers.fades = new StorageBufferAttribute(new Float32Array(slots), 1);
+    buffers.slots.indices.dispose();
+    buffers.slots.fades.dispose();
+    buffers.slots = {
+      indices: new StorageBufferAttribute(new Uint32Array(slots), 1),
+      fades: new StorageBufferAttribute(new Float32Array(slots), 1),
+      args: buffers.slots.args,
+    };
     buffers.listSize = size;
   }
 
@@ -218,6 +243,8 @@ export class Sorter {
   /** Write the layout of `buffers`' lists and the draw count into its row. */
   private place(buffers: CameraBuffers): void {
     const words = buffers.words.array;
+    // A fresh identity tells grouped draws when the GPU will rewrite this list.
+    buffers.slots = { ...buffers.slots };
     words[INTS_AT.flags * 4 + 3] = this.draws.length;
     words[INTS_AT.layout * 4] = buffers.listSize;
     let next = 0;
@@ -230,7 +257,7 @@ export class Sorter {
   }
 }
 
-function disposeBuffers({ words, floats, indices, fades, args }: CameraBuffers): void {
+function disposeBuffers({ words, floats, slots: { indices, fades, args } }: CameraBuffers): void {
   for (const attribute of [words, floats, indices, fades, args]) attribute.dispose();
 }
 

@@ -1,6 +1,7 @@
 import {
   Box3,
   Color,
+  Frustum,
   Float32BufferAttribute,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -22,20 +23,21 @@ import { FADE } from "./levels/draw.js";
 import { fadeSourceOf, type DrawnInstances } from "./levels/fade.js";
 import { levelsToLoad } from "./levels/load.js";
 import { LodLevelLoadManager, type LodEventMap } from "./levels/manager.js";
-import { inShadowMap, maxStorageBinding } from "./levels/renderer.js";
-import { isRenderer, isStorageInstanced, sameClass } from "./three.js";
+import { callDepth, deviceOf, inShadowMap } from "./levels/renderer.js";
+import { rootOf, isScene, isRenderer, isStorageInstanced, sameClass } from "./three.js";
 import { WIND } from "./wind/hooks.js";
 import { copyWind } from "./wind/index.js";
-import { localCamera, shownBy, type LocalCamera } from "./instanced/camera.js";
+import { frustumIn, localCamera, shownBy, type LocalCamera } from "./instanced/camera.js";
 import { Areas, ClusterView, measuredBox, type LodCluster } from "./instanced/clusters.js";
 import { cullIn, emptyCull, type CullDistance } from "./instanced/cull.js";
 import { Instances, measure } from "./instanced/instances.js";
 import { MeshesByLevel, type Drawing } from "./instanced/levels.js";
-import { InstanceLists, frustumIn, listedOf } from "./instanced/lists.js";
+import { InstanceLists } from "./instanced/sort.js";
 import { MAX_SURVIVOR_SCALE, instanceLevel } from "./instanced/measure.js";
 import { drawInstances, freeMesh } from "./instanced/meshes.js";
 import { raycastInstances } from "./instanced/raycast.js";
 import { InstanceShape } from "./instanced/shape.js";
+import { collect, take, type Pass } from "./instanced/batch.js";
 
 /** How a Lod is made. */
 export interface LodOptions {
@@ -131,6 +133,7 @@ export class Lod extends Object3D<LodEventMap> {
   private readonly bounds = { sphere: new Sphere(), box: new Box3() };
   /** The clusters as the CPU tests them. */
   private readonly areas = new Areas();
+  private readonly frustum = new Frustum();
   private readonly view = new ClusterView();
   /** What `cullIn` writes cullDistance into, in this Lod's space. */
   private readonly cull = emptyCull();
@@ -223,14 +226,15 @@ export class Lod extends Object3D<LodEventMap> {
   /** What this Lod is made of for `inputs`: its levels, their meshes and their loading. */
   private init(inputs: readonly LodLevel[]): Built {
     const shape = new InstanceShape(inputs);
-    const lists = new InstanceLists(listedOf(inputs));
+    const empty = emptyLevels(inputs);
+    const lists = new InstanceLists(((1 << inputs.length) - 1) & ~empty);
     const drawing = { shape, lists, drawn: this.drawn };
     this.inputs = inputs;
     if (inputs.length > 0) this.levels.push(...levelsFrom(inputs, "Lod"));
-    const encoded = new EncodedLevels(this.levels, emptyLevels(inputs), "Lod");
+    const encoded = new EncodedLevels(this.levels, empty, "Lod");
     const drawFor = (renderer: unknown, camera: Camera) =>
       this.built.loads.guard(() => {
-        this.built.lists.drawFor(this.see(renderer), camera, this.instances.matrixStorage);
+        this.drawFor(this.see(renderer), camera);
       });
     const meshes = new MeshesByLevel(this, this.levels, drawing, this.bounds, drawFor);
     // Its sorts show them.
@@ -344,7 +348,7 @@ export class Lod extends Object3D<LodEventMap> {
   private sort(renderer: Renderer, camera: Camera, shadow: boolean): void {
     const { loads, shape, lists, encoded, meshes } = this.built;
     this.refresh();
-    const limit = maxStorageBinding(renderer);
+    const limit = deviceOf(renderer).limits.maxStorageBufferBindingSize;
     const bytes = this.instanceMatrix.count * 64;
     if (bytes > limit)
       throw new RangeError(
@@ -352,9 +356,9 @@ export class Lod extends Object3D<LodEventMap> {
       );
     const local = this.localCamera(camera, renderer, shadow);
     const cull = cullIn(this.cullDistance, this.matrixWorld, this.cull);
-    const found = lists.of(camera);
+    const frustum = frustumIn(this.frustum, camera, this.matrixWorld);
     const { view } = this;
-    view.see(this.areas, this, this.instances.measured, shape, frustumIn(found, camera, this.matrixWorld), local, cull);
+    view.see(this.areas, this, this.instances.measured, shape, frustum, local, cull);
     if (this.areas.unbounded && !this.warned) {
       this.warned = true;
       console.warn(
@@ -381,17 +385,40 @@ export class Lod extends Object3D<LodEventMap> {
         progress,
         source: shape.source,
         reach: shape.reach,
-        ranges: view.ranges,
-        instances: view.instances,
-        liveCounts: view.liveCounts,
-        inside: view.inside,
-        onlyLevel: cull === null ? only : 0,
+        frustum,
+        view,
+        onlyLevel: only,
         version: this.instances.version,
       },
       limit,
     );
     // Nothing draws from the camera's indirect draws before a sort writes them, which a level mesh's draw runs first.
-    meshes.show(found.written ? shown : 0);
+    const depth = this.autoUpdate && shown ? callDepth(renderer) : -1;
+    const batch = depth >= 0 ? collect(renderer, camera, this) : undefined;
+    const scene = depth === 0 && !shadow && !Lod.debug ? rootOf(this) : null;
+    meshes.show(shown, isScene(scene) && !scene.overrideMaterial ? batch : undefined);
+  }
+
+  private drawFor(renderer: Renderer, camera: Camera): void {
+    const batch = take(camera, this);
+    if (!batch && !this.built.lists.due(camera)) return;
+    const nodes: Pass[] = [];
+    const ready: Lod[] = [];
+    for (const lod of batch?.lods ?? [this]) {
+      if (lod.disposed) continue;
+      const { lists, loads } = lod.built;
+      loads.guard(() => {
+        const passes = lists.prepare(camera, lod.instances.matrixStorage);
+        if (!passes) return;
+        nodes.push(passes.update, passes.indirect);
+        ready.push(lod);
+      });
+    }
+    if (batch) for (const { draw, visible } of batch.groups.values()) draw.prepare(camera, visible, nodes);
+    if (!nodes.length) return;
+    renderer.compute(nodes);
+    for (const lod of ready) lod.built.lists.submitted(camera);
+    if (batch) for (const { draw } of batch.groups.values()) draw.submitted();
   }
 
   /** `camera` in this Lod's space, drawn by `renderer` (see `localCamera`). */
@@ -449,6 +476,7 @@ export class Lod extends Object3D<LodEventMap> {
     this.cullDistance = source.cullDistance && { ...source.cullDistance };
     this.forceLevel = source.forceLevel;
     this.autoUpdate = source.autoUpdate;
+    this.built.meshes.dispose();
     this.built.lists.dispose();
     this.built.loads.dispose(() => {});
     this.built = this.init(inputs);

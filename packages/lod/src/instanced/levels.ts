@@ -7,7 +7,9 @@ import { has } from "../levels/draw.js";
 import type { DrawnInstances } from "../levels/fade.js";
 import type { PreparedLevel } from "../levels/manager.js";
 import { refreshWind } from "../wind/index.js";
-import type { InstanceLists } from "./lists.js";
+import type { Batch } from "./batch.js";
+import { project, leave } from "./group.js";
+import type { InstanceLists } from "./sort.js";
 import { levelOrder } from "./opaque-sort.js";
 import { freeMesh, levelMeshes, partsOf, type LevelMeshes, type Part } from "./meshes.js";
 import type { IndirectDraw } from "./rows.js";
@@ -51,7 +53,12 @@ export class MeshesByLevel {
       for (const mesh of made.meshes) parent.add(mesh);
     });
     this.placeDraws();
+    parent.addEventListener("added", this.register);
+    parent.addEventListener("removed", this.leave);
   }
+
+  private readonly register = () => this.byLevel.forEach((level) => level.register());
+  private readonly leave = () => this.all().forEach(leave);
 
   /** The source level's parts, which a raycast hits. */
   get source(): readonly Part[] {
@@ -79,9 +86,12 @@ export class MeshesByLevel {
   }
 
   /** Show the meshes of the levels of the bits `levels`, and hide the others. */
-  show(levels: number): void {
+  show(levels: number, batch?: Batch): void {
     this.byLevel.forEach((made, level) => {
-      for (const mesh of made.meshes) mesh.visible = has(levels, level);
+      for (const mesh of made.meshes) {
+        mesh.visible = has(levels, level);
+        if (batch && mesh.visible) project(mesh, batch);
+      }
     });
   }
 
@@ -124,6 +134,7 @@ export class MeshesByLevel {
         if (index === 0) this.sourceParts = parts;
         for (const mesh of made.meshes) this.parent.add(mesh);
         this.placeDraws();
+        made.register();
       },
       discard: () => {
         for (const mesh of made.meshes) freeMesh(mesh);
@@ -156,6 +167,8 @@ export class MeshesByLevel {
       mesh.removeFromParent();
       freeMesh(mesh);
     }
+    this.parent.removeEventListener("added", this.register);
+    this.parent.removeEventListener("removed", this.leave);
     this.byLevel.length = 0;
   }
 

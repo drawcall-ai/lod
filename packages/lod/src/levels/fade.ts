@@ -66,7 +66,7 @@ export interface InstanceSlots {
   /** its signed fade */
   readonly fades: StorageBufferAttribute;
   /** Where the camera's indirect draws of the Lod's meshes start (see rows.ts). */
-  readonly args: { readonly offset: number; readonly attribute: IndirectStorageBufferAttribute };
+  readonly args: IndirectStorageBufferAttribute;
 }
 
 /** What a Lod's level meshes draw their instances from: every instance's matrix, and its colour (RGB and a pad). */
@@ -77,6 +77,8 @@ export interface DrawnInstances {
 
 /** How a mesh drawing instances is drawn: where its fade and shadow size come from. */
 export interface FadeSource {
+  /** A grouped draw stores RGB and fade, then the array layer, in two vec4s per instance. */
+  grouped?: boolean;
   /** per camera, the instance and signed fade of each slot; null for none (an ImpostorMesh of its own, drawing every instance) */
   slots: ((camera: Camera) => InstanceSlots | null) | null;
   /** one instance's bounding radius in its own space */
@@ -178,17 +180,21 @@ const colors = storage(white, "vec4", 0)
   .setGroup(instanceGroup)
   .toReadOnly()
   .onObjectUpdate(({ object }) => (object && instancesOf(object)?.colors) || white);
-const colorIndex = uniform(0, "uint").onObjectUpdate(({ object }) => {
+const colorStride = uniform(0, "uint").onObjectUpdate(({ object }) => {
+  if (of(object)?.grouped) return 2;
   const colors = object && instancesOf(object)?.colors;
   return Number(!!colors && colors !== white);
 });
+
+const packed = () => colors.element(instanceIndex.mul(2));
+export const textureLayer = varying(colors.element(instanceIndex.mul(2).add(1)).x.toUint()).setInterpolation("flat");
 
 /**
  * Pass this draw's instance colour (white without colours) on through three's varying instanceColor, written in the
  * vertex stage: no varying of its own, of the 16 a vertex stage passes on every WebGPU device.
  */
 export function passInstanceColor(): void {
-  instanceColor.assign(colors.element(instance().mul(colorIndex)).xyz);
+  instanceColor.assign(colors.element(instance().mul(colorStride)).xyz);
 }
 
 /**
@@ -216,7 +222,8 @@ const viewport = uniform(new Vector4())
 /** The levels share a screen-space mask anchored to the instance pivot, so a pan carries it with the object. */
 export const keepsPixel = Fn((builder): Node<"bool"> => {
   const card = isImpostorMesh(builder.object);
-  if (!card && !of(builder.object)?.slots) return bool(true);
+  const source = of(builder.object);
+  if (!card && !source?.slots && !source?.grouped) return bool(true);
   const slot = card ? instanceIndex.mul(slotted) : instanceIndex;
   const pivot = cameraProjectionMatrix
     .mul(cameraViewMatrix)
@@ -225,7 +232,7 @@ export const keepsPixel = Fn((builder): Node<"bool"> => {
   // Bound the offset for meshes whose pivot crosses the eye or lies far outside the viewport.
   const ndc = clamp(pivot.xy.div(max(pivot.w, 1e-4)), -2, 2);
   const offset = ndc.mul(vec2(0.5, -0.5)).mul(viewport.zw).round();
-  const mask = varying(vec3(offset, fades.element(slot)), "vLodFade").setInterpolation("flat");
+  const mask = varying(vec3(offset, source?.grouped ? packed().w : fades.element(slot)), "vLodFade").setInterpolation("flat");
   const f = mask.z;
   const d = dither(screenCoordinate.xy.sub(mask.xy));
   return select(f.greaterThanEqual(0), d.greaterThanEqual(f), d.lessThan(f.negate()));

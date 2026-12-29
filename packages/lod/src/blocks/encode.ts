@@ -1,3 +1,4 @@
+import { deviceOf } from "../levels/renderer.js";
 import type { Encoder } from "gputex";
 import type { Renderer } from "three/webgpu";
 import type { BlockFormat } from "./index.js";
@@ -62,12 +63,3 @@ function encoderOf(device: GPUDevice, format: BlockFormat): Promise<Encoder> {
   }
   return encoder;
 }
-
-/** The GPUDevice a WebGPURenderer draws with, which three's backend types leave out. */
-export function deviceOf(renderer: Renderer): GPUDevice {
-  const device: unknown = Reflect.get(renderer.backend, "device");
-  if (!isDevice(device)) throw new Error("@drawcall/lod: maps encode on a WebGPURenderer's device; initialise one with WebGPU");
-  return device;
-}
-
-const isDevice = (value: unknown): value is GPUDevice => typeof value === "object" && value !== null && "queue" in value && "createComputePipeline" in value;

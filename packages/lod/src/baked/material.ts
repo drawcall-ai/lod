@@ -1,4 +1,7 @@
-import { Color, DoubleSide, FrontSide, MeshStandardNodeMaterial, Vector2, type Texture } from "three/webgpu";
+import { Color, DoubleSide, FrontSide, MeshStandardNodeMaterial, Vector2, type Material, type Texture } from "three/webgpu";
+
+const baked = new WeakSet<Material>();
+export const isBaked = (material: Material): material is MeshStandardNodeMaterial => baked.has(material);
 
 /** What a baked level's material draws. */
 export interface BakedMaps {
@@ -18,7 +21,7 @@ export interface BakedMaps {
 /** A baked level's material: glTF's metallic-roughness material of its maps, each filtered anisotropically. */
 export function bakedMaterial({ map, normalMap, normalScale = new Vector2(1, 1), orm, glow, cutout, doubleSided }: BakedMaps): MeshStandardNodeMaterial {
   for (const texture of [map, normalMap, orm, glow?.map]) if (texture) texture.anisotropy = 4;
-  return new MeshStandardNodeMaterial({
+  const material = new MeshStandardNodeMaterial({
     map,
     normalMap,
     normalScale,
@@ -32,4 +35,6 @@ export function bakedMaterial({ map, normalMap, normalScale = new Vector2(1, 1),
     alphaTest: cutout ? 0.5 : 0,
     side: doubleSided ? DoubleSide : FrontSide,
   });
+  baked.add(material);
+  return material;
 }

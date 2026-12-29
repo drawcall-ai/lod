@@ -37,14 +37,14 @@ export function checkRenderer(renderer: Renderer, who: string): void {
   if (!renderer.hasFeature("indirect-first-instance")) throw new Error(`${who}: needs the GPU feature indirect-first-instance, which this device lacks`);
 }
 
-/** The largest storage binding `renderer`'s device takes: r187's WebGPU backend's `device`, which three's types omit. */
-export function maxStorageBinding(renderer: Renderer): number {
+/** The GPUDevice a WebGPURenderer draws with, which three's backend types leave out. */
+export function deviceOf(renderer: Renderer): GPUDevice {
   const device: unknown = Reflect.get(renderer.backend, "device");
-  const limits: unknown = typeof device === "object" && device !== null ? Reflect.get(device, "limits") : null;
-  const size: unknown = typeof limits === "object" && limits !== null ? Reflect.get(limits, "maxStorageBufferBindingSize") : null;
-  if (typeof size !== "number") throw new Error("Lod: its renderer has no WebGPU device (lod mirrors three r187)");
-  return size;
+  if (!isDevice(device)) throw new Error("@drawcall/lod: initialise the renderer with WebGPU");
+  return device;
 }
+
+const isDevice = (value: unknown): value is GPUDevice => typeof value === "object" && value !== null && "queue" in value && "createComputePipeline" in value;
 
 /**
  * Whether the scene `node` is in is being drawn into a shadow map: three's shadow map render

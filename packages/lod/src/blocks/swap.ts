@@ -4,7 +4,8 @@ import { textureSlots } from "../textures.js";
 import { preserveCoverage } from "../mips.js";
 import { readMips } from "../codec/readback.js";
 import { heldChain, madeChain, writtenChain } from "./chain.js";
-import { deviceOf, encodeTexture } from "./encode.js";
+import { deviceOf } from "../levels/renderer.js";
+import { encodeTexture } from "./encode.js";
 import { formatOf, threeFormat } from "./index.js";
 
 // The maps of a decoded mesh or of a source: images until a renderer draws them, then GPU blocks encoded on its device,

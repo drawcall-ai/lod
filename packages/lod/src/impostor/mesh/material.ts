@@ -71,10 +71,11 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
   constructor(
     readonly impostor: Impostor,
     readonly shading: ImpostorShading,
+    group?: Pick<CardInputs, "centre" | "extent" | "halfSize"> & Pick<SurfaceInputs, "radius" | "layer"> & { textures: readonly Texture[] },
   ) {
     super({ roughness: 1, metalness: 1, alphaToCoverage: true, side: DoubleSide });
     this.name = "impostor";
-    const textures = impostorTextures(impostor);
+    const textures = group?.textures ?? impostorTextures(impostor);
     this.textures = textures;
     this.mipBias = uniform(shading.mipBias);
     this.specular = uniform(new Vector4().fromArray(impostor.specular ?? [0.04, 0.04, 0.04, 1]));
@@ -86,10 +87,11 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     this.inputs = {
       layout: impostor.layout,
       leafLayer: impostor.foliage,
-      centre: uniform(new Vector3(...boxCentre(impostor.box))),
-      extent: uniform(new Vector3(...boxExtent(impostor.box))),
-      radius: uniform(boundingRadius(impostor.box)),
-      halfSize: uniform(impostor.halfSize),
+      layer: group?.layer,
+      centre: group?.centre ?? uniform(new Vector3(...boxCentre(impostor.box))),
+      extent: group?.extent ?? uniform(new Vector3(...boxExtent(impostor.box))),
+      radius: group?.radius ?? uniform(boundingRadius(impostor.box)),
+      halfSize: group?.halfSize ?? uniform(impostor.halfSize),
       frames: uniform(impostor.frames),
       placement,
       cell: impostor.size / impostor.frames,

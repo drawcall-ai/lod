@@ -7,7 +7,7 @@ import { Loader, LoadingManager, WebGPURenderer, type Object3D } from "three/web
 import { resolvePublicURL } from "@drawcall/cache";
 import { createBakeRenderer, setUpBakeRenderer } from "../bake.js";
 import type { BlockFormat } from "../blocks/index.js";
-import { deviceOf } from "../blocks/encode.js";
+import { deviceOf } from "../levels/renderer.js";
 import type { LodLevel } from "../levels/index.js";
 import type { decodeLevel } from "./level.js";
 import { CachedLodLoader as BrowserCachedLodLoader, type CachedLodLoaderOptions } from "./index.js";

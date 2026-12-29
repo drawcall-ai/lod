@@ -60,8 +60,8 @@ export async function sortedLists(lod: Lod, camera: Camera) {
     drawnMeshes(lod).map(async (mesh, index) => {
       const { indices, fades, args } = drawnSlots(mesh, camera);
       // One draw per mesh, in the order of the meshes.
-      const offset = args.offset + index * DRAW_BYTES;
-      const words = new Uint32Array(await readBack(args.attribute));
+      const offset = index * DRAW_BYTES;
+      const words = new Uint32Array(await readBack(args));
       const count = words[offset / 4 + 1] ?? 0;
       // The level's first slot: the draw's first instance (after its base vertex, indexed).
       const first = words[offset / 4 + (mesh.geometry.index ? 4 : 3)] ?? 0;

@@ -5,6 +5,7 @@ import {
   BoxGeometry,
   Color,
   DirectionalLight,
+  Group,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -81,7 +82,7 @@ const color = (pixels: Uint8Array, x: number, y: number, expected: "white" | "re
 };
 
 it.each([false, true])(
-  "shares one impostor shader across Lods (first draw colored: %s)",
+  "shares one impostor shader across individual Lod draws under separate parents (first draw colored: %s)",
   { timeout: GPU_TIMEOUT },
   async (colored) => {
     const source = new Mesh(new BoxGeometry(1.5, 1.5, 1.5), new MeshStandardMaterial());
@@ -96,7 +97,7 @@ it.each([false, true])(
       [0, 1, 2].map((index) => at(2, 2 - index * 2)),
       { colors: colored ? undefined : [0, 1, 2].map(() => new Color("blue")) },
     );
-    const scene = new Scene().add(left, right, new AmbientLight(0xffffff, 3));
+    const scene = new Scene().add(left, new Group().add(right), new AmbientLight(0xffffff, 3));
     const eye = camera();
     const setup = vi.spyOn(template.material, "setup");
     try {

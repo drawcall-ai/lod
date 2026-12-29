@@ -14,6 +14,8 @@ import { setFadeSource, type DrawnInstances, type InstanceSlots } from "../level
 import { levelMaterial } from "../levels/material.js";
 import { impostorInstances, type ImpostorMesh } from "../impostor/mesh/index.js";
 import { isImpostorMesh, isInstancedMesh, isLOD, isLine, isMesh, isPoints, isSprite, rejectSkinned } from "../three.js";
+import { register, leave } from "./group.js";
+import { at } from "../at.js";
 import { DRAW_BYTES, type IndirectDraw } from "./rows.js";
 
 // The meshes that draw a Lod's level: one plain three Mesh per mesh and material group of its object, or an
@@ -90,14 +92,17 @@ export interface LevelMeshes {
   readonly draws: IndirectDraw[];
   /** Draw from the camera's draw `first` on, where its Lod laid `draws` (see `InstanceSlots.args`). */
   drawFrom(first: number): void;
+  register(): void;
 }
 
 /** The meshes drawing `parts`, tinted by `tint`. */
 export function levelMeshes(parts: readonly Part[], tint: Color, inputs: MeshInputs): LevelMeshes {
   let first: number | null = null;
   const offset = (i: number) => (first === null ? null : (first + i) * DRAW_BYTES);
+  const meshes = parts.map((part, i) => levelMesh(part, () => offset(i), tint, inputs));
   return {
-    meshes: parts.map((part, i) => levelMesh(part, () => offset(i), tint, inputs)),
+    meshes,
+    register: () => meshes.forEach((mesh, i) => register(mesh, inputs, () => offset(i), at(parts, i))),
     draws: parts.map((part) => part.draw),
     drawFrom: (start) => void (first = start),
   };
@@ -108,6 +113,7 @@ export function levelMeshes(parts: readonly Part[], tint: Color, inputs: MeshInp
  * mesh's geometry becomes a spare: disposing it would destroy buffers other meshes draw.
  */
 export function freeMesh(mesh: Mesh): void {
+  leave(mesh);
   // ImpostorMesh.dispose also destroys its instance buffers, which are the Lod's.
   if (isImpostorMesh(mesh)) mesh.material.release();
   // A geometry of its own, or one over buffers already disposed, goes now.
@@ -150,7 +156,7 @@ function levelMesh({ template, placement, group }: Part, offset: () => number | 
   // pushes what it bound, null for nothing, and the end of a nested one binds the outer render's draw again.
   type Bound = { args: InstanceSlots["args"] | null; start: number };
   const active: (Bound | null)[] = [];
-  const bind = ({ args, start }: Bound) => mesh.geometry.setIndirect(args?.attribute ?? NOTHING, args ? args.offset + start : 0);
+  const bind = ({ args, start }: Bound) => mesh.geometry.setIndirect(args ?? NOTHING, args ? start : 0);
   const before = mesh.onBeforeRender;
   const after = mesh.onAfterRender;
   // Each camera draws the instances in its own lists. A level compiling to join draws nothing yet: its pipelines do not

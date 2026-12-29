@@ -99,7 +99,7 @@ describe("cullDistance", { timeout: GPU_TIMEOUT }, () => {
       const { matrices } = instancesOf(source);
       // The instance the source level's list holds first: the draw's first instance.
       const { indices, args } = drawnSlots(source, camera);
-      const first = new Uint32Array(await readBack(args.attribute))[args.offset / 4 + 4] ?? 0;
+      const first = new Uint32Array(await readBack(args))[4] ?? 0;
       const index = new Uint32Array(await readBack(indices))[first] ?? 0;
       const scaled = new Matrix4().fromArray(new Float32Array(await readBack(matrices)), index * 16);
       expect(scaled.getMaxScaleOnAxis()).toBeCloseTo(2, 3);

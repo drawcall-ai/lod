@@ -275,14 +275,26 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
     const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
     lod.traverse((node) => (node.castShadow = true));
     // 64 texels over 32 units: the box, about 3.5 units across, is 7 texels: the coarsest level.
-    const { scene, sun, dispose } = sunlit([lod], { z: -distanceAt(50), height: 50, texels: 64, extent: 16 });
+    const peer = lodOf([{ object: box() }], onAxis([6]));
+    peer.traverse((node) => (node.castShadow = true));
+    peer.cullDistance = { camera, near: 10, far: 20, scaleSurvivors: true };
+    const { scene, sun, dispose } = sunlit([lod, peer], { z: -distanceAt(50), height: 50, texels: 64, extent: 16 });
     try {
-      for (let i = 0; i < 2; i++) await render(scene, camera, SIZE);
+      await render(scene, camera, SIZE);
+      peer.instanceMatrix.needsUpdate = true;
+      lod.instanceMatrix.needsUpdate = true;
+      const compute = vi.spyOn(renderer, "compute");
+      await render(scene, camera, SIZE);
+      // One submit per camera, each with both Lods' update and indirect dispatches.
+      expect(compute.mock.calls.map(([nodes]) => (Array.isArray(nodes) ? nodes.length : 1))).toEqual([4, 4]);
       expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(50))], [], []]);
       expect((await distances(lod, sun.shadow.camera)).map((list) => list.length)).toEqual([0, 0, 2]);
+      expect(await distances(peer, camera)).toEqual([[6]]);
+      expect(await distances(peer, sun.shadow.camera)).toEqual([[6]]);
     } finally {
       dispose();
       lod.dispose();
+      peer.dispose();
     }
   });
 
@@ -488,6 +500,32 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
       logged.mockRestore();
     } finally {
       lod.dispose();
+    }
+  });
+
+  it("waits for a manually updated Lod's draw to read its live count across scenes", async () => {
+    const lod = lodOf([{ object: box() }], onAxis([10, 20]));
+    const other = lodOf([{ object: box() }], onAxis([5]));
+    const count = new StorageBufferAttribute(new Uint32Array([1]), 1);
+    const write = Fn(() => void storage(count, "uint", 1).element(0).assign(2))().compute(1);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+    const scene = new Scene().add(lod);
+    const second = new Scene().add(other);
+    lod.clusters = [{ start: 0, count: 2, boundingBox: new Box3(new Vector3(-1, -1, -21), new Vector3(1, 1, -9)), liveCount: { attribute: count, index: 0 } }];
+    try {
+      await render(scene, camera);
+      await render(second, camera);
+      lod.autoUpdate = false;
+      lod.update(camera);
+      await render(second, camera);
+      await renderer.computeAsync(write);
+      await render(scene, camera);
+      expect(await distances(lod, camera)).toEqual([[10, 20]]);
+    } finally {
+      lod.dispose();
+      other.dispose();
+      write.dispose();
+      count.dispose();
     }
   });
 
