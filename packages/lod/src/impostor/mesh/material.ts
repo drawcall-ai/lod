@@ -244,9 +244,12 @@ class ImpostorLightingModel extends PhysicalLightingModel {
     const lightColor = new ConvertNode<"vec3">(input.lightColor, "vec3");
     // three's terms, its diffuse into a throwaway.
     super.direct({ ...input, reflectedLight: { ...reflectedLight, directDiffuse: vec3(0).toVar() } }, builder);
-    // Lambert: the diffuse colour over π.
-    const reflected = lightColor.mul(TSL.diffuseContribution);
-    directDiffuse.addAssign(cosine(this.spread, lightDirection).mul(reflected).div(Math.PI));
-    if (this.term) directDiffuse.addAssign(this.term(lightDirection).mul(reflected));
+    // Match three's diffuse layer. Light reflected at the interface is unavailable to it.
+    const view = TSL.positionViewDirection;
+    const dotVH = view.dot(lightDirection.add(view).normalize()).clamp();
+    const fresnel = new ConvertNode<"vec3">(TSL.F_Schlick({ f0: specularColor, f90: specularF90, dotVH }), "vec3");
+    const diffuse = lightColor.mul(TSL.diffuseContribution);
+    directDiffuse.addAssign(cosine(this.spread, lightDirection).mul(diffuse).mul(fresnel.oneMinus()).div(Math.PI));
+    if (this.term) directDiffuse.addAssign(this.term(lightDirection).mul(diffuse));
   }
 }
