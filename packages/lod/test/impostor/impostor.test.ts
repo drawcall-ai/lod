@@ -44,7 +44,7 @@ describe("validateImpostor", () => {
     ["an unknown map", { maps: ["base", "normalDepth", "height"] }, /maps must be/],
     ["names joined into one map", { maps: ["base", "normalDepth,orm", "emissive"] }, /maps must be/],
     ["a missing orm map", { maps: ["base", "normalDepth"], layers: [] }, /maps must be/],
-    ["missing foliage channel", { version: 5, foliage: "emissive" }, /foliage layer/],
+    ["missing foliage channel", { version: 6, foliage: "emissive" }, /foliage layer/],
     ["a missing layer", { layers: [chain(bytes)] }, /one layer per map/],
     ["a missing mip level", { layers: [0, 1, 2].map(() => ({ ...chain(bytes), mipmaps: chain(bytes).mipmaps.slice(0, 2) })) }, /mip chain of 3 levels/],
     ["a short level", { layers: [0, 1, 2].map(() => chain(() => new Uint8Array(4))) }, /level 0 must be a Uint8Array of 1024 bytes/],

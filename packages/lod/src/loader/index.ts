@@ -157,7 +157,7 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
   private entry(ladder: Ladder) {
     const owned = new Set<Object3D>();
     const entry = new CacheEntry({
-      version: "@drawcall/lod@41",
+      version: "@drawcall/lod@44",
       root: this.options.root,
       inputs: ladderInputs(ladder),
       resolve: async () => {

@@ -86,7 +86,6 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     this.inputs = {
       layout: impostor.layout,
       leafLayer: impostor.foliage,
-      splitNormal: impostor.version === 6,
       centre: uniform(new Vector3(...boxCentre(impostor.box))),
       extent: uniform(new Vector3(...boxExtent(impostor.box))),
       radius: uniform(boundingRadius(impostor.box)),
@@ -212,7 +211,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
 
   /** Baked F0 (RGB) and F90 (A) are uniforms so different asset averages share a shader. */
   override setupSpecular(): void {
-    // foliageModel converts physical cut-outs to standard Foliage after the source has been baked.
+    // Leaves are standard dielectrics even when bark or metal changes the asset’s average reflectance.
     const specular = this.leafShare ? mix(this.specular, vec4(0.04, 0.04, 0.04, 1), this.leafShare) : this.specular;
     const f0 = specular.rgb;
     specularColor.assign(f0);

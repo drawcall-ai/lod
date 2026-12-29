@@ -1,26 +1,17 @@
-import { isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, foliageModel, Lod, type LodLevel } from "@drawcall/lod";
+import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
+import { CachedLodLoader, Lod, type LodLevel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
+import { plantLevel } from "../plant.ts";
 
 // Poly Haven's grass clumps, ?variant=tiny_a, tiny_b, tiny_c, tiny_d, tiny_e, tiny_f, small_a, small_b, mid_a,
 // mid_b, mid_c, large_a, large_b, large_c, tall_a, tall_b or tall_c, at levels of detail: the scan, a 128 px
 // hemispherical impostor, gone below 3 px. Its leaves are foliage. It receives shadows and casts none.
-/** How light passes through its leaves. */
-const FOLIAGE = { translucency: 0.6 };
-const loader = new CachedLodLoader(loadingManager, {
-  onLevel: (object) => {
-    foliageModel(object, FOLIAGE);
-    foliageLevels(object, FOLIAGE);
-    object.traverse((node) => {
-      node.castShadow = false;
-      node.receiveShadow = true;
-    });
-  },
-});
+loadingManager.addHandler(/\.glts$/i, gltsLoader);
+const loader = new CachedLodLoader(loadingManager, { onLevel: (object) => plantLevel(object, false) });
 const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
   tiny_a: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tiny_a_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tiny_a_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -28,7 +19,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tiny_b: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tiny_b_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tiny_b_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -36,7 +27,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tiny_c: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tiny_c_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tiny_c_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -44,7 +35,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tiny_d: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tiny_d_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tiny_d_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -52,7 +43,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tiny_e: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tiny_e_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tiny_e_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -60,7 +51,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tiny_f: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tiny_f_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tiny_f_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -68,7 +59,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   small_a: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_small_a_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_small_a_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -76,7 +67,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   small_b: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_small_b_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_small_b_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -84,7 +75,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   mid_a: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_mid_a_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_mid_a_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -92,7 +83,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   mid_b: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_mid_b_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_mid_b_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -100,7 +91,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   mid_c: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_mid_c_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_mid_c_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -108,7 +99,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   large_a: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_large_a_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_large_a_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -116,7 +107,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   large_b: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_large_b_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_large_b_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -124,7 +115,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   large_c: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_large_c_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_large_c_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -132,7 +123,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tall_a: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tall_a_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tall_a_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -140,7 +131,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tall_b: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tall_b_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tall_b_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -148,7 +139,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   tall_c: () =>
     loader.loadAsync({
-      url: "./grass_medium_01_tall_c_LOD0.glb",
+      url: "../plant.glts?model=grass-tufts/grass_medium_01_tall_c_LOD0.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },

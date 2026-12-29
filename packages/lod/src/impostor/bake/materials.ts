@@ -8,17 +8,21 @@ import {
   type NodeBuilder,
   type NodeMaterial,
   type Object3D,
+  type TextureNode,
 } from "three/webgpu";
 import {
   ambientOcclusion,
   cameraViewMatrix,
   Fn,
   clamp,
+  context,
   diffuseColor,
   emissive,
   faceDirection,
   float,
+  materialColor,
   materialMetalness,
+  materialNormal,
   materialOpacity,
   materialRoughness,
   max,
@@ -31,16 +35,16 @@ import {
   specularColor,
   specularF90,
   step,
+  texture,
   vec3,
   vec4,
 } from "three/tsl";
 import { isFoliage, isMesh, isNodeMaterial, isPhysical, isPhysicalNode, isStandard, isStandardNode, toNodeMaterial } from "../../three.js";
-import { affine, isNodeOf } from "../../tsl.js";
+import { affine, isNodeOf, textureMip } from "../../tsl.js";
 import { placeInstances } from "../../levels/fade.js";
 import { originalOf } from "../../levels/material.js";
-import { isLeaf } from "../../foliage.js";
+import type { Foliage } from "../../foliage.js";
 import type { Impostor } from "../impostor.js";
-import { filterTextures } from "./textures.js";
 
 /** What every bake material reads, shared by all of them and set per bake. */
 export interface BakeSettings {
@@ -63,7 +67,7 @@ export function foliageLayer(root: Object3D): Impostor["foliage"] {
     for (const material of [node.material].flat()) {
       const source = originalOf(material);
       if (!source.visible || !source.colorWrite) continue;
-      leaves ||= isLeaf(source);
+      leaves ||= isFoliage(source);
       metal ||= (isStandard(source) && source.metalness > 0) || (isStandardNode(source) && (source.metalness > 0 || source.metalnessNode !== null));
     }
   });
@@ -144,6 +148,25 @@ const STANDARD_KEYS = [
 /** Built-in materials whose look the standard keys carry over; others carry only their color/map. */
 const MAPPED = new Set(["MeshBasicMaterial", "MeshLambertMaterial", "MeshPhongMaterial", "MeshToonMaterial", "MeshMatcapMaterial"]);
 
+/** Keep the cut-out sharp, but sample leaf colour, normal and roughness at the handoff footprint. */
+function filterTextures(material: NodeMaterial, bias: number, leaf: Foliage | null): void {
+  const cutOut = material.alphaTest > 0 || material.alphaTestNode !== null;
+  const map = cutOut && !material.colorNode ? leaf?.map : null;
+  if (map) material.colorNode = vec4(materialColor.rgb, texture(map).level(float(0)).a);
+  const sampling = {
+    getTextureLevel: (node: TextureNode) => {
+      const tex = node.value;
+      if (node.uvNode || !tex.width || !tex.height) return null;
+      if (cutOut && (!map || tex === leaf?.alphaMap)) return float(0);
+      // Two atlas texels span a pixel at the switch.
+      return textureMip(tex).add(map ? bias + 1 : bias);
+    },
+  };
+  material.contextNode = context(sampling);
+  // Three resets the texture context when it builds normalView. Enter it inside the normal node.
+  if (map && leaf?.normalMap && !leaf.normalNode) leaf.normalNode = materialNormal.context(sampling);
+}
+
 /** A node material that renders like `source`: a copy of a node or standard one, else the standard keys carried over. */
 function toStandard(source: Material): NodeMaterial {
   if (isNodeMaterial(source) || isStandard(source)) return toNodeMaterial(source);
@@ -194,7 +217,8 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   material.transparent = false;
   material.blending = NoBlending;
   material.depthWrite = true;
-  const leaf = settings.foliage !== undefined && isLeaf(source);
+  // A baked mesh stores authored normals on both sides. Only an impostor has a leaf layer.
+  const leaf = settings.foliage && isFoliage(material) ? material : null;
   if (settings.textureBias !== undefined) filterTextures(material, settings.textureBias, leaf);
 
   // The orthographic bake looks down -Z. Store visible leaf normals and a second,

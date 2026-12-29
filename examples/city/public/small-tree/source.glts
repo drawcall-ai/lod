@@ -3,7 +3,7 @@ import { foliageModel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { LEAF_FOLIAGE } from "./leaf.ts";
+import { leaves } from "../plant.ts";
 
 const loader = new GLTFLoader(loadingManager).setMeshoptDecoder(MeshoptDecoder);
 const tree = (await loader.loadAsync("./tree_small_02_LOD0.glb")).scene;
@@ -18,6 +18,6 @@ for (const material of materials) {
   if (material instanceof THREE.MeshStandardMaterial && !material.alphaTest) material.color.multiply(bark);
 }
 
-foliageModel(tree, LEAF_FOLIAGE);
+foliageModel(tree, leaves);
 scene.add(tree);
 onDispose(() => disposeRecursive(scene));

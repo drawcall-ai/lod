@@ -12,7 +12,6 @@ import {
   exp2,
   float,
   floor,
-  fract,
   fwidth,
   hash,
   length,
@@ -25,7 +24,6 @@ import {
   rotate,
   screenCoordinate,
   select,
-  sin,
   sqrt,
   step,
   texture,
@@ -49,7 +47,6 @@ export interface SurfaceInputs {
   cell: number;
   maps: { base: Texture; normalDepth: Texture; orm: Texture; emissive: Texture | null };
   leafLayer: Impostor["foliage"];
-  splitNormal: boolean;
   /** coverage below which a pixel is empty */
   cutoff: number;
   /** depth disagreement at which a frame's sample counts half in the blend */
@@ -161,22 +158,33 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const c1 = read(maps.base, r1.at).toVar();
   const c2 = read(maps.base, r2.at).toVar();
   const minified = clamp(texels.sub(1), 0, 1);
+  // Anchor gaps and surface sides to the card. Tilt the grid so a subpixel pan
+  // does not switch whole rows together. One cell spans a pixel at handoff.
+  const grid = floor(rotate(card.plane, Math.PI / 8).mul(cell / 2))
+    .add(cell)
+    .toVar();
   const grain = dither(screenCoordinate.xy.add(17));
   // A block can decode transparent texels one code above zero. Never dither those
   // errors into visible samples scattered across the empty part of the card.
   const threshold = mix(float(cutoff), max(grain, 1 / 255 + 1e-6), minified);
   // The final coverage is a weighted average of the three alphas. Even their
   // maximum cannot pass here, so skip the last depth read in each parallax walk.
-  if (pass.lit && !pass.multisampled && pass.parallax > 0) Discard(max(c0.a, max(c1.a, c2.a)).add(1e-6).lessThan(threshold));
+  if (pass.lit && pass.parallax > 0 && (!pass.multisampled || pass.shadeLeaves)) {
+    const minimum = pass.multisampled ? float(1 / 255) : threshold;
+    Discard(max(c0.a, max(c1.a, c2.a)).add(1e-6).lessThan(minimum));
+  }
   const trusted = vec3(r0.weight.mul(r0.trust()), r1.weight.mul(r1.trust()), r2.weight.mul(r2.trust()));
+  const trustSum = max(trusted.x.add(trusted.y).add(trusted.z), 1e-4);
   const covered = trusted
     .mul(vec3(r0.inside, r1.inside, r2.inside))
     .mul(vec3(c0.a, c1.a, c2.a))
-    .div(max(trusted.x.add(trusted.y).add(trusted.z), 1e-4));
+    .div(trustSum);
   const cover = covered.x.add(covered.y).add(covered.z).toVar();
-  const w = covered.div(max(cover, 1e-4)).toVar();
+  const visible = covered.div(max(cover, 1e-4));
+  // The derivative of the leaf normal includes empty neighbours. Blend their
+  // padded normals by view weight and trust, since their coverage is zero.
+  const w = (pass.lit && pass.shadeLeaves ? select(cover.greaterThan(0), visible, trusted.div(trustSum)) : visible).toVar();
   const blend = (a: Node<"vec4">, b: Node<"vec4">, c: Node<"vec4">) => a.mul(w.x).add(b.mul(w.y)).add(c.mul(w.z));
-  const strong = select(w.x.greaterThanEqual(max(w.y, w.z)), r0.at, select(w.y.greaterThanEqual(w.z), r1.at, r2.at));
   const rgb = blend(c0, c1, c2).rgb;
 
   // Baked coverage to screen coverage. Magnified (a texel spans pixels), the edge is
@@ -195,30 +203,10 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
       0,
       1,
     );
-    if (pass.shadeLeaves) {
-      // Keep gaps on the card across view changes. One cell spans two texels (a pixel at
-      // handoff). Tilt the grid so a subpixel pan doesn't switch whole rows together.
-      const amount = mix(sharp, cover, min(texels, 1));
-      const grid = floor(rotate(card.plane, Math.PI / 8).mul(cell / 2));
-      const noise = hash(dot(grid.add(cell), vec2(1, cell)));
-      alpha = mix(amount, select(noise.lessThan(amount), float(1), float(0)), minified.mul(0.25)).toVar();
-    } else {
-      // Dither by one sample step (4x MSAA), faded out toward 0 and 1 so empty stays empty
-      // and solid stays solid. Hardware alpha-to-coverage rounds to a sample count, some
-      // GPUs down, some to nearest; offsetting the noise by a quarter step keeps either
-      // within 1/8 sample, where centred noise loses coverage.
-      const dithered = clamp(
-        cover.add(
-          grain
-            .sub(0.25)
-            .mul(0.25)
-            .mul(min(min(cover, cover.oneMinus()).mul(4), 1)),
-        ),
-        0,
-        1,
-      );
-      alpha = mix(sharp, dithered, minified).toVar();
-    }
+    // Leaves already contain fractional coverage at native resolution.
+    const noise = hash(dot(grid, vec2(1, cell)));
+    const amount = mix(sharp, cover, pass.shadeLeaves ? min(texels, 1) : minified);
+    alpha = mix(amount, select(noise.lessThan(amount), float(1), float(0)), minified.mul(0.25)).toVar();
     covers = cover.greaterThan(1 / 255).and(alpha.greaterThan(0));
   } else {
     alpha = float(1);
@@ -241,41 +229,37 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   let lighting: Lighting | undefined;
   const light = (): Lighting => {
     if (lighting) return lighting;
-    const normal = (n: Node<"vec4">, props: Node<"vec4">) => (inputs.splitNormal ? vec3(n.r, props.a, n.b) : n.rgb).mul(2).sub(1);
     const surface = blend(r0.sample(), r1.sample(), r2.sample()).toVar();
     const orm = blend(read(maps.orm, r0.at), read(maps.orm, r1.at), read(maps.orm, r2.at)).toVar();
-    const mean = normal(surface, orm).toVar();
+    const mean = (inputs.leafLayer ? vec3(surface.r, orm.a, surface.b) : surface.rgb).mul(2).sub(1).toVar();
     // Rounding a unit normal to RGB8 can shorten each signed component by 1/255.
     // That much shortening alone should neither roughen nor tilt a glossy surface.
     const agreed = clamp(length(mean).mul(1 / (1 - Math.sqrt(3) / 255)), 1e-3, 1).toVar();
     // Toksvig: the spread of the averaged normal widens the specular lobe, so distant
     // foliage and bumpy rock stop sparkling.
     const roughness = sqrt(min(orm.g.mul(orm.g).add(agreed.oneMinus().div(agreed)), 1));
-    // Pick a side per texel of the strongest frame's mip, fixed on the object.
-    const front = inputs.splitNormal ? surface.g : orm.a;
-    const texel = floor(strong.mul(frames).div(inset.mul(2)));
-    const random = fract(sin(dot(texel, vec2(12.9898, 78.233))).mul(43758.5453));
+    // Use a different noise sequence so visible samples do not favour a side.
+    const front = inputs.leafLayer ? surface.g : orm.a;
+    const random = dither(grid);
     const side = select(random.lessThan(front), float(1), float(-1));
     const spread: Node<"vec3"> = card.toView(mean).mul(side).mul(agreed).toVar();
-    // Lean the shading normal toward the view by what unit normals agreeing this little have beside their mean. A heuristic,
-    // not their visible mean, whose lean grows with the view angle: what it fixes is the mean of grass pointing up, into
-    // glare from a low sun ahead.
-    const deviation = sqrt(agreed.mul(agreed).oneMinus());
-    const leaned = normalize(spread.add(positionViewDirection.mul(deviation)));
     const emission = maps.emissive ? blend(read(maps.emissive, r0.at), read(maps.emissive, r1.at), read(maps.emissive, r2.at)).toVar() : null;
     const metalness = inputs.leafLayer === "orm" ? float(0) : orm.b;
     const leafShare = inputs.leafLayer === "orm" ? orm.b : inputs.leafLayer === "emissive" && emission ? emission.a : float(0);
-    let shading = leaned;
+    // The RMS deviation of unit normals measures how much averaging hid. For
+    // ordinary surfaces, lean toward the view to suppress spurious grazing glare.
+    const deviation = sqrt(agreed.mul(agreed).oneMinus());
+    let lean: Node<"float"> = deviation;
     if (pass.shadeLeaves) {
-      // The finest mip tells us which way these leaves tilt from their mean.
-      // The length of the filtered mean sets the RMS spread of unit normals.
-      const detail = normal(texture(maps.normalDepth, strong).level(float(0)), texture(maps.orm, strong).level(float(0)));
-      const tilt = normalize(detail).sub(normalize(mean)).toVar();
-      const offset = tilt.mul(deviation.div(max(length(tilt), 1 / 255)));
-      const leaf = card.toView(mean.add(offset)).mul(side);
-      // Once many leaves share a pixel, fade back to the glare-free mean.
-      shading = normalize(mix(leaned, leaf, leafShare.mul(2).div(max(texels, 2))));
+      // Edge-on leaves catch backlight that the mean misses. Estimate their tilt from
+      // the local change in the mean's view component. Limit it to the length lost
+      // to averaging and keep it below the remaining length to avoid a normal flip.
+      const toward = dot(spread, positionViewDirection).toVar();
+      const tilt = min(fwidth(toward), min(agreed.oneMinus(), agreed.sub(1e-4)));
+      lean = mix(deviation, tilt.negate(), leafShare);
     }
+    // Three expects a unit normal even where leaves and bark share a texel.
+    const shading = normalize(spread.add(positionViewDirection.mul(lean)));
     lighting = { normal: shading, spread, roughness, metalness, occlusion: orm.r, emissive: emission?.rgb ?? null, leafShare };
     return lighting;
   };

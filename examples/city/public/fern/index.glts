@@ -1,25 +1,16 @@
-import { isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, foliageModel, Lod, type LodLevel } from "@drawcall/lod";
+import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
+import { CachedLodLoader, Lod, type LodLevel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
+import { plantLevel } from "../plant.ts";
 
 // Poly Haven's fern, ?variant=a, b, c or d, at levels of detail: the scan, a 128 px hemispherical impostor, gone
 // below 3 px. Its leaves are foliage. It receives shadows and casts none.
-/** How light passes through its leaves. */
-const FOLIAGE = { translucency: 0.6 };
-const loader = new CachedLodLoader(loadingManager, {
-  onLevel: (object) => {
-    foliageModel(object, FOLIAGE);
-    foliageLevels(object, FOLIAGE);
-    object.traverse((node) => {
-      node.castShadow = false;
-      node.receiveShadow = true;
-    });
-  },
-});
+loadingManager.addHandler(/\.glts$/i, gltsLoader);
+const loader = new CachedLodLoader(loadingManager, { onLevel: (object) => plantLevel(object, false) });
 const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
   a: () =>
     loader.loadAsync({
-      url: "./fern_02_a.glb",
+      url: "../plant.glts?model=fern/fern_02_a.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -27,7 +18,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   b: () =>
     loader.loadAsync({
-      url: "./fern_02_b.glb",
+      url: "../plant.glts?model=fern/fern_02_b.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -35,7 +26,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   c: () =>
     loader.loadAsync({
-      url: "./fern_02_c.glb",
+      url: "../plant.glts?model=fern/fern_02_c.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },
@@ -43,7 +34,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   d: () =>
     loader.loadAsync({
-      url: "./fern_02_d.glb",
+      url: "../plant.glts?model=fern/fern_02_d.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8 },
         { type: "empty", maxPixels: 3 },

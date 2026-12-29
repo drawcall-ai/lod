@@ -223,6 +223,7 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
     const left = new Mesh(new PlaneGeometry(1, 2), material);
     left.position.x = -0.5;
     const leaves = new Group().add(left, grazing, flat);
+    foliageModel(leaves, { translucency: 0.6 });
     try {
       const atlas = await bakeImpostor(leaves, bakeRenderer, { layout: "hemi", frames: 4, resolution: 4, supersample: 4 });
       expect(centres(atlas, 0).at(-1)?.normal[0]).toBeGreaterThan(0.8);
@@ -299,14 +300,10 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
       return { data, width, height };
     });
     const card = (alphaTest: number) => new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map, normalMap, alphaTest, side: DoubleSide }));
-    const [solid, needles] = await Promise.all([bake(card(0), "hemi"), bake(card(0.5), "hemi")]);
-    // A runtime conversion before baking should give the same atlas as conversion in onLevel.
+    const solid = await bake(card(0), "hemi");
     const plant = card(0.5);
     foliageModel(plant, { translucency: 0.6 });
-    const converted = await bake(plant, "hemi");
-    for (const [i, layer] of needles.layers.entries()) {
-      expect(layer.mipmaps[0]?.every((byte, j) => byte === converted.layers[i]?.mipmaps[0]?.[j])).toBe(true);
-    }
+    const needles = await bake(plant, "hemi");
     expect(centres(needles, 0).at(-1)?.normal[0]).toBeGreaterThan(0.9);
     // Summed coverage: partial texels count by their share.
     const cover = (impostor: Impostor, m: number) => base(impostor, m).reduce((sum, v, i) => (i % 4 === 3 ? sum + v : sum), 0);

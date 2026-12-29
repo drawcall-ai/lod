@@ -1,18 +1,10 @@
 import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, Lod } from "@drawcall/lod";
+import { CachedLodLoader, Lod } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
-import { LEAF_FOLIAGE } from "./leaf.ts";
+import { plantLevel } from "../plant.ts";
 
 loadingManager.addHandler(/\.glts$/i, gltsLoader);
-const loader = new CachedLodLoader(loadingManager, {
-  onLevel: (object) => {
-    foliageLevels(object, LEAF_FOLIAGE);
-    object.traverse((node) => {
-      node.castShadow = node.receiveShadow = true;
-      if (node instanceof THREE.Mesh) for (const material of [node.material].flat()) material.shadowSide = THREE.DoubleSide;
-    });
-  },
-});
+const loader = new CachedLodLoader(loadingManager, { onLevel: (object) => plantLevel(object, true) });
 const levels = await loader.loadAsync({
   url: "./source.glts",
   levels: [

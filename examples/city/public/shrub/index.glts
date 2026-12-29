@@ -1,28 +1,18 @@
-import { isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, foliageModel, Lod, type LodLevel } from "@drawcall/lod";
+import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
+import { CachedLodLoader, Lod, type LodLevel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
+import { plantLevel } from "../plant.ts";
 
 // Poly Haven's shrub, ?variant=a, b, c or d, at levels of detail: the scan, a 128 px hemispherical impostor, a 16 px
 // one from 20 px, gone below 2 px. Its leaves are foliage. It receives shadows, and casts none unless ?shadow=1.
-/** How light passes through its leaves. */
-const FOLIAGE = { translucency: 0.6 };
 const shadow = new URL(import.meta.url).searchParams.get("shadow") ?? "0";
 if (shadow !== "0" && shadow !== "1") throw new Error(`shrub_02: shadow must be 0 or 1, not ${shadow}`);
-const loader = new CachedLodLoader(loadingManager, {
-  onLevel: (object) => {
-    foliageModel(object, FOLIAGE);
-    foliageLevels(object, FOLIAGE);
-    object.traverse((node) => {
-      node.castShadow = shadow === "1";
-      node.receiveShadow = true;
-      if (node.castShadow && node instanceof THREE.Mesh) for (const material of [node.material].flat()) material.shadowSide = THREE.DoubleSide;
-    });
-  },
-});
+loadingManager.addHandler(/\.glts$/i, gltsLoader);
+const loader = new CachedLodLoader(loadingManager, { onLevel: (object) => plantLevel(object, shadow === "1") });
 const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
   a: () =>
     loader.loadAsync({
-      url: "./shrub_02_a.glb",
+      url: "../plant.glts?model=shrub/shrub_02_a.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8, draw: { depth: "card", parallax: 0 } },
         { type: "impostor", layout: "hemi", maxPixels: 20, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },
@@ -31,7 +21,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   b: () =>
     loader.loadAsync({
-      url: "./shrub_02_b.glb",
+      url: "../plant.glts?model=shrub/shrub_02_b.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8, draw: { depth: "card", parallax: 0 } },
         { type: "impostor", layout: "hemi", maxPixels: 20, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },
@@ -40,7 +30,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   c: () =>
     loader.loadAsync({
-      url: "./shrub_02_c.glb",
+      url: "../plant.glts?model=shrub/shrub_02_c.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8, draw: { depth: "card", parallax: 0 } },
         { type: "impostor", layout: "hemi", maxPixels: 20, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },
@@ -49,7 +39,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   d: () =>
     loader.loadAsync({
-      url: "./shrub_02_d.glb",
+      url: "../plant.glts?model=shrub/shrub_02_d.glb",
       levels: [
         { type: "impostor", layout: "hemi", resolution: 128, frames: 8, draw: { depth: "card", parallax: 0 } },
         { type: "impostor", layout: "hemi", maxPixels: 20, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },

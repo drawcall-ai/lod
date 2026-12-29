@@ -41,8 +41,8 @@ export type ImpostorLayer = MapLevels;
  * toward the camera that baked the frame and 0 is away from it.
  */
 export interface Impostor {
-  /** 4 for ordinary surfaces, 5 for a leaf mask, 6 for a leaf mask and split normals. */
-  version: 4 | 5 | 6;
+  /** 4 for ordinary surfaces, 6 for a leaf mask and split normals. */
+  version: 4 | 6;
   layout: ImpostorLayout;
   /** frames per atlas side */
   frames: number;
@@ -119,7 +119,7 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
   if (typeof value !== "object" || value === null) fail("not an object");
   const fields: Partial<Record<keyof Impostor, unknown>> = value;
   const { version, layout, frames, size, box, halfSize, maps, specular, layers, foliage } = fields;
-  if (version !== 4 && version !== 5 && version !== 6) fail(`unsupported version ${String(version)}; bake it again`);
+  if (version !== 4 && version !== 6) fail(`unsupported version ${String(version)}; bake it again`);
   if (layout !== "hemi" && layout !== "full") fail(`unknown layout "${String(layout)}"`);
   if (!isNumber(frames) || !Number.isInteger(frames) || frames < 2) fail("frames must be an integer >= 2");
   if (!isNumber(size) || !Number.isInteger(size) || size <= 0 || size % frames !== 0)

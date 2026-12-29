@@ -88,18 +88,11 @@ export function foliage(material: Foliage, { translucency, tint = TINT }: Foliag
 // Node material clones share these nodes. Only undo our own pair, leaving custom shaders alone.
 const coverageNodes = new WeakMap<Node, { opacity: Node; alphaToCoverage: boolean }>();
 
-/** The same surfaces qualify before the bake and in a loader's onLevel. */
-export function isLeaf(material: Material): boolean {
-  return isFoliage(material) || isCutout(material);
-}
-
-const isCutout = (material: Material) => isStandard(material) && material.alphaTest > 0;
-
 /** Turns every alpha-tested standard material under `root`, such as a loaded plant model's leaves, into foliage. */
 export function foliageModel(root: Object3D, options: FoliageOptions): void {
   const made = new Map<Material, Foliage>();
   const swap = (material: Material): Material => {
-    if (!isCutout(material)) return material;
+    if (!isStandard(material) || !(material.alphaTest > 0)) return material;
     let leaf = made.get(material);
     if (!leaf) made.set(material, (leaf = foliage(new Foliage().copy(material), options)));
     return leaf;
@@ -110,8 +103,7 @@ export function foliageModel(root: Object3D, options: FoliageOptions): void {
 }
 
 /**
- * Lights the impostors under `root` like `foliageModel` lights the mesh. Only alpha-tested standard materials
- * and explicit `Foliage` in the source contribute to the baked leaf mask.
+ * Lights the leaves marked on the source with `foliageModel` or `foliage` before baking.
  */
 export function foliageLevels(root: Object3D, { translucency, tint = TINT }: FoliageOptions): void {
   const shade = new Color(tint);

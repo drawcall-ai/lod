@@ -93,11 +93,15 @@ it("recognizes solid blades made by a GLTS script with another copy of the packa
 it.each([0, 1])("transmits backlight through leaves alone after compression with metalness %i", { timeout: GPU_TIMEOUT }, async (metalness) => {
   const panel = new PlaneGeometry(1.6, 1.6);
   const surface = new Mesh(panel, new MeshStandardMaterial({ metalness }));
+  const fence = new Mesh(panel, new MeshStandardMaterial({ alphaTest: 0.5 }));
   const cutout = new Mesh(panel, new MeshStandardMaterial({ alphaTest: 0.5 }));
   const blade = new Mesh(panel, new Foliage());
-  surface.position.x = -2;
-  blade.position.x = 2;
-  const source = new Group().add(surface, cutout, blade);
+  surface.position.x = -3;
+  fence.position.x = -1;
+  cutout.position.x = 1;
+  blade.position.x = 3;
+  foliageModel(cutout, { translucency: 0.6 });
+  const source = new Group().add(surface, fence, cutout, blade);
   const atlas = await bakeImpostor(source, bakeRenderer, { layout: "hemi", frames: 4, resolution: 64 });
   expect(atlas.maps).toHaveLength(metalness ? 4 : 3);
   const bytes = await encodeImpostorAsync(atlas, bakeRenderer, await adapterFormat());
@@ -105,18 +109,20 @@ it.each([0, 1])("transmits backlight through leaves alone after compression with
   foliageLevels(tree, { translucency: 0.6 });
   const sun = new DirectionalLight(0xffffff, 1);
   sun.position.set(0, 0.2, -1);
-  const camera = new OrthographicCamera(-3, 3, 3, -3, 0.1, 20);
+  const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 20);
   camera.position.z = 8;
   try {
     const pixels = await render(new Scene().add(tree, sun, sun.target), camera, 96);
     const green = (x: number) => pixels[(48 * 96 + x) * 4 + 1];
-    expect(pixels[(48 * 96 + 16) * 4 + 3]).toBe(255);
-    expect(green(16)).toBeLessThan(5);
-    expect(green(48)).toBeGreaterThan(100);
-    expect(green(80)).toBeGreaterThan(100);
+    for (const x of [12, 36]) {
+      expect(pixels[(48 * 96 + x) * 4 + 3]).toBe(255);
+      expect(green(x)).toBeLessThan(5);
+    }
+    expect(green(60)).toBeGreaterThan(100);
+    expect(green(84)).toBeGreaterThan(100);
   } finally {
     tree.dispose();
     panel.dispose();
-    for (const mesh of [surface, cutout, blade]) mesh.material.dispose();
+    for (const mesh of [surface, fence, cutout, blade]) mesh.material.dispose();
   }
 });

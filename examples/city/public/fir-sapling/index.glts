@@ -1,26 +1,17 @@
-import { isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, foliageModel, Lod, type LodLevel } from "@drawcall/lod";
+import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
+import { CachedLodLoader, Lod, type LodLevel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
+import { plantLevel } from "../plant.ts";
 
 // Poly Haven's medium fir sapling, ?variant=a, b or c, at levels of detail: the scan with its full leaf geometry
 // nearby, simplified to 10 % of its leaf cards to 900 px, a 256 px hemispherical impostor, then a 64 px one. Its
 // leaves are foliage. Every level casts and receives shadows, both sides of its faces.
-/** How light passes through its leaves. */
-const FOLIAGE = { translucency: 0.6 };
-const loader = new CachedLodLoader(loadingManager, {
-  onLevel: (object) => {
-    foliageModel(object, FOLIAGE);
-    foliageLevels(object, FOLIAGE);
-    object.traverse((node) => {
-      node.castShadow = node.receiveShadow = true;
-      if (node instanceof THREE.Mesh) for (const material of [node.material].flat()) material.shadowSide = THREE.DoubleSide;
-    });
-  },
-});
+loadingManager.addHandler(/\.glts$/i, gltsLoader);
+const loader = new CachedLodLoader(loadingManager, { onLevel: (object) => plantLevel(object, true) });
 const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
   a: () =>
     loader.loadAsync({
-      url: "./fir_sapling_medium_a_LOD0.glb",
+      url: "../plant.glts?model=fir-sapling/fir_sapling_medium_a_LOD0.glb",
       levels: [
         { type: "simplify", ratio: 0.1, maxPixels: 900 },
         { type: "impostor", layout: "hemi", resolution: 256, frames: 10 },
@@ -29,7 +20,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   b: () =>
     loader.loadAsync({
-      url: "./fir_sapling_medium_b_LOD0.glb",
+      url: "../plant.glts?model=fir-sapling/fir_sapling_medium_b_LOD0.glb",
       levels: [
         { type: "simplify", ratio: 0.1, maxPixels: 900 },
         { type: "impostor", layout: "hemi", resolution: 256, frames: 10 },
@@ -38,7 +29,7 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
     }),
   c: () =>
     loader.loadAsync({
-      url: "./fir_sapling_medium_c_LOD0.glb",
+      url: "../plant.glts?model=fir-sapling/fir_sapling_medium_c_LOD0.glb",
       levels: [
         { type: "simplify", ratio: 0.1, maxPixels: 900 },
         { type: "impostor", layout: "hemi", resolution: 256, frames: 10 },

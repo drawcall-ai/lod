@@ -215,9 +215,9 @@ it("gives a lighting term of an app's own how far a texel's normals agree", { ti
 
 it("keeps foliage gaps stable across a subpixel pan", { timeout: GPU_TIMEOUT }, async () => {
   // Half coverage everywhere, viewed head-on at two texels per pixel.
-  const data = atlas(undefined, { size: 256, base: [255, 255, 255, 128], orm: [255, 191, 255, 255] });
+  const data = atlas([128, 255, 255, 128], { size: 256, base: [255, 255, 255, 128], orm: [255, 191, 255, 128] });
   data.halfSize = 1;
-  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 5, foliage: "orm" });
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 6, foliage: "orm" });
   foliageLevels(mesh, { translucency: 0.6 });
   const scene = new Scene().add(mesh, new AmbientLight(0xffffff, 3));
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
@@ -247,10 +247,19 @@ it("keeps foliage gaps stable across a subpixel pan", { timeout: GPU_TIMEOUT }, 
 it("places backlit glints where the baked leaves tilt toward the sun", { timeout: GPU_TIMEOUT }, async () => {
   // A black canopy, so only specular is visible. In the +Z frame a patch left of centre
   // tilts upward. Everywhere else the fine and coarse normals point the same way.
-  const data = atlas([128, 128, 191, 128], { size: 512, frames: 8, base: [0, 0, 0, 255], orm: [255, 191, 255, 255] });
-  const normals = must(must(data.layers[1]).mipmaps[0]);
-  for (let y = 476; y < 484; y++) for (let x = 464; x < 472; x++) normals.set([128, 255, 128, 128], (y * data.size + x) * 4);
-  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 5, foliage: "orm", specular: [0, 0, 0, 0] });
+  const data = atlas([128, 255, 191, 128], { size: 512, frames: 8, base: [0, 0, 0, 255], orm: [255, 191, 255, 128] });
+  // At two texels per pixel both mips contribute. The patch covers whole 2×2 blocks.
+  for (const mip of [0, 1]) {
+    const normals = must(must(data.layers[1]).mipmaps[mip]);
+    const orm = must(must(data.layers[2]).mipmaps[mip]);
+    const width = data.size >> mip;
+    for (let y = 476 >> mip; y < 484 >> mip; y++)
+      for (let x = 464 >> mip; x < 472 >> mip; x++) {
+        normals.set([128, 255, 128, 128], (y * width + x) * 4);
+        orm.set([255, 191, 255, 255], (y * width + x) * 4);
+      }
+  }
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 6, foliage: "orm", specular: [0, 0, 0, 0] });
   foliageLevels(mesh, { translucency: 0.6 });
   const sun = new DirectionalLight(0xffffff, 3);
   sun.position.set(0, 0.3, -1);
@@ -261,6 +270,46 @@ it("places backlit glints where the baked leaves tilt toward the sun", { timeout
     const red = pixels.filter((_, i) => i % 4 === 0);
     expect(red[32 * 64 + 26]).toBeGreaterThan(32);
     expect(red.some((value, i) => value > 32 && (i % 64 < 24 || i % 64 >= 28))).toBe(false);
+  } finally {
+    mesh.dispose();
+  }
+});
+
+it("keeps a backlit leaf patch dark as the next mip starts to contribute", { timeout: GPU_TIMEOUT }, async () => {
+  // Neither mip faces the sun. A tiny change in the filtered direction must not
+  // become a full-strength tilt when the sampler crosses the first mip boundary.
+  const data = atlas([128, 255, 191, 128], { size: 256, base: [0, 0, 0, 255], orm: [255, 191, 255, 191] });
+  const coarse = must(must(data.layers[1]).mipmaps[1]);
+  for (let i = 0; i < coarse.length; i += 4) coarse.set([128, 255, 199, 128], i);
+  const mesh = new ImpostorMesh({ ...data, version: 6, foliage: "orm" });
+  foliageLevels(mesh, { translucency: 0.6 });
+  const sun = new DirectionalLight(0xffffff, 3);
+  sun.position.set(0, 0.3, -1);
+  const camera = new OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 20);
+  camera.position.z = 8;
+  const scene = new Scene().add(mesh, sun);
+  try {
+    for (const bias of [0, 0.125, 0.5]) {
+      mesh.material.mipBias.value = bias;
+      const pixels = await render(scene, camera);
+      expect(pixels[(32 * 64 + 32) * 4]).toBeLessThan(2);
+    }
+  } finally {
+    mesh.dispose();
+  }
+});
+
+it("keeps a unit shading normal where leaves and bark share a texel", { timeout: GPU_TIMEOUT }, async () => {
+  // Version 6 splits the normal between normalDepth.rb and orm.a. Half the texel is leaf.
+  const data = atlas([192, 255, 144, 128], { orm: [255, 191, 128, 128] });
+  const mesh = new ImpostorMesh({ ...data, version: 6, foliage: "orm" });
+  foliageLevels(mesh, { translucency: 0.6 });
+  mesh.material.outputNode = vec4(dot(normalView, normalView), 0, 0, 1);
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
+  camera.position.z = 8;
+  try {
+    const pixels = await render(new Scene().add(mesh, new AmbientLight()), camera);
+    expect(pixels[(32 * 64 + 32) * 4]).toBeGreaterThanOrEqual(254);
   } finally {
     mesh.dispose();
   }

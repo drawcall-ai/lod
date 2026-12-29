@@ -70,8 +70,8 @@ export async function bakeAtlas(
   const side = cell * supersample;
   const per = Math.max(1, Math.min(frames, Math.floor(SHEET / side)));
   const width = per * side;
-  const names: Output[] = [...maps, "turned"];
-  if (specular) names.push("specular");
+  const outputs: Output[] = [...maps, "turned"];
+  const names: Output[] = specular ? [...outputs, "specular"] : outputs;
   // Every pass must produce the same sample mask, even when the material
   // outputs span several render targets. Only the sheets need multisampling.
   const sheets = grouped(names, mask ? PER_TARGET - 1 : PER_TARGET).map((group) => {
@@ -87,7 +87,6 @@ export async function bakeAtlas(
   // The atlas: 8-bit targets of every mip for the maps and turned normals; one half-float target for the specular,
   // whose mean only the top mip gives.
   const levels = Array.from({ length: Math.log2(cell) + 1 }, (_, m) => m);
-  const outputs: Output[] = [...maps, "turned"];
   const groups = grouped(outputs).map((group) => ({
     material: resolve.material(group),
     targets: levels.map((m) => target(frames * (cell >> m), group, UnsignedByteType)),
