@@ -45,18 +45,22 @@ export interface CardInputs {
   placement: Node<"mat4">;
 }
 
-// Each frame carries a ray in the bake camera's coordinates. Its atlas cell and blend
-// weight share the fourth lanes to fit all three views in nine interpolators.
-function view(i: number) {
+// Atlas cells and blend weights share the rays' and normals' fourth lanes.
+// The third cell is always diagonally opposite the first, so its two lanes
+// carry the position on the card within the same nine interpolators.
+function view(i: number, frame?: Node<"vec2">) {
   const origin = varyingProperty("vec4", `vImpostorOrigin${i}`);
   const ray = varyingProperty("vec4", `vImpostorRay${i}`);
   const normal = varyingProperty("vec4", `vImpostorNormal${i}`);
-  return { origin, ray, normal, frame: vec2(origin.w, ray.w), weight: normal.w };
+  return { origin, ray, normal, frame: frame ?? vec2(origin.w, ray.w), weight: normal.w };
 }
-const views = [view(0), view(1), view(2)] as const;
+const first = view(0);
+const views = [first, view(1), view(2, first.frame.add(1))] as const;
 
 export const card = {
   views,
+  /** Position on the camera-facing plane in units of one bake frame, centred at zero. */
+  plane: vec2(views[2].origin.w, views[2].ray.w),
   worldPoint: positionWorld,
   worldRay: select(isOrthographic(cameraProjectionMatrix), column(cameraWorldMatrix, 2).xyz.negate(), positionWorld.sub(cameraPosition)),
   toView(normal: Node<"vec3">): Node<"vec3"> {
@@ -72,7 +76,7 @@ export type Card = typeof card;
  * placed by `instance`, `deform` (wind) applied in its space. Call it while the vertex
  * stage builds the position: it writes the varyings `card` reads.
  */
-export function buildCard(inputs: CardInputs, instance: Node<"mat4">, deform: Node<"mat4"> | null): Node<"vec3"> {
+export function buildCard(inputs: CardInputs, instance: Node<"mat4">, deform: Node<"mat4"> | null, parallax: boolean): Node<"vec3"> {
   const { layout, centre, extent, halfSize, frames, placement } = inputs;
   const local = (deform ? instance.mul(deform) : instance).mul(placement).toVar();
   const model = modelWorldMatrix.mul(local).toVar();
@@ -94,10 +98,8 @@ export function buildCard(inputs: CardInputs, instance: Node<"mat4">, deform: No
   // whole surface, and a square frame is mostly empty for a tall plant.
   const box = vec2(dot(tangent.abs(), extent), dot(bitangent.abs(), extent)).add(halfSize.mul(PAD));
   const size = min(box, vec2(halfSize, halfSize)).mul(grow.mul(2));
-  const point = centre
-    .add(tangent.mul(positionGeometry.x.mul(size.x)))
-    .add(bitangent.mul(positionGeometry.y.mul(size.y)))
-    .toVar();
+  const xy = positionGeometry.xy.mul(size);
+  const point = centre.add(tangent.mul(xy.x)).add(bitangent.mul(xy.y)).toVar();
 
   const last = frames.sub(1);
   // Clamped: rounding can put a horizon direction a hair outside the grid.
@@ -112,9 +114,14 @@ export function buildCard(inputs: CardInputs, instance: Node<"mat4">, deform: No
     const n = decodeNode(layout, frame.div(last));
     const { tangent, bitangent } = basisNode(n);
     const project = (v: Node<"vec3">) => vec3(dot(v, tangent), dot(v, bitangent), dot(v, n));
-    view.origin.assign(vec4(project(offset), frame.x));
-    view.ray.assign(vec4(project(ray), frame.y));
-    view.normal.assign(vec4(toWorld.normalColumns[i], weight));
+    const pair = i === 2 ? xy.div(halfSize.mul(2)) : frame;
+    view.origin.assign(vec4(project(offset), pair.x));
+    view.ray.assign(vec4(project(ray), pair.y));
+    // A depth error moves a sample farther in an oblique view. Prefer close
+    // directions smoothly, measuring their separation in frame spacings.
+    const delta = toCamera.sub(n).mul(frames);
+    const blend = parallax ? weight.div(dot(delta, delta).add(1)) : weight;
+    view.normal.assign(vec4(toWorld.normalColumns[i], blend));
   };
   projectFrame(0, cell, min(f.x.oneMinus(), f.y.oneMinus()));
   projectFrame(1, cell.add(middle), f.x.sub(f.y).abs());

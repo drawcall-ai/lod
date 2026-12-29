@@ -631,17 +631,21 @@ async function unloadsUnderSun(cast: boolean): Promise<boolean> {
   const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
   const scene = new Scene().add(lod, ground, sun, sun.target);
   renderer.shadowMap.enabled = true;
+  const clock = vi.spyOn(performance, "now");
   try {
     await nextLevel(lod, camera);
     // A few px tall, the camera needs only the coarse level; the shadow map resolves the source.
     lod.position.z = -40;
-    const until = performance.now() + 500;
-    while (performance.now() < until) {
+    // Keep the gap between shadow renders below unloadAfter even on a busy GPU.
+    const start = performance.now();
+    for (let elapsed = 0; elapsed <= 500; elapsed += 25) {
+      clock.mockReturnValue(start + elapsed);
       renderer.render(scene, camera);
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
     return unload.mock.calls.length > 0;
   } finally {
+    clock.mockRestore();
     renderer.shadowMap.enabled = false;
     lod.dispose();
     sun.dispose();

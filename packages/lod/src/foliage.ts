@@ -9,30 +9,11 @@ import {
   type Node,
   type NodeBuilder,
   type Object3D,
-  type Texture,
 } from "three/webgpu";
-import {
-  Fn,
-  color,
-  dFdx,
-  dFdy,
-  dot,
-  log2,
-  materialColor,
-  materialOpacity,
-  max,
-  normalView,
-  positionViewDirection,
-  pow,
-  saturate,
-  uv,
-  vec2,
-  vec3,
-  vec4,
-} from "three/tsl";
+import { Fn, color, dot, materialColor, materialOpacity, max, normalView, positionViewDirection, pow, saturate, vec3, vec4 } from "three/tsl";
 import { cosine } from "./impostor/mesh/surface.js";
-import { isImpostorMesh, isMesh, isShadowPass, isStandard } from "./three.js";
-import { isNodeOf } from "./tsl.js";
+import { isFoliage, isImpostorMesh, isMesh, isShadowPass, isStandard } from "./three.js";
+import { isNodeOf, textureMip } from "./tsl.js";
 
 export interface FoliageOptions {
   /** Share of sunlight a leaf passes on to its shaded side (0–1). */
@@ -49,6 +30,7 @@ const TINT = "#e4ff8a";
  * light. Set up by `foliage`. Its own class so that the copies levels draw with (clones) keep it.
  */
 export class Foliage extends MeshStandardNodeMaterial {
+  readonly isFoliage = true;
   translucency = 0;
   readonly tint = new Color(1, 1, 1);
 
@@ -56,11 +38,20 @@ export class Foliage extends MeshStandardNodeMaterial {
     super.copy(source);
     // NodeMaterial.copy skips Material accessors, including the cutout threshold.
     this.alphaTest = source.alphaTest;
-    if (source instanceof Foliage) {
+    if (isFoliage(source)) {
       this.translucency = source.translucency;
       this.tint.copy(source.tint);
     }
     return this;
+  }
+
+  /** Restore the authored cut-out on a bake copy. The script that made the nodes owns their lookup. */
+  removeCoverage(): void {
+    if (!this.colorNode) return;
+    const nodes = coverageNodes.get(this.colorNode);
+    if (!nodes || nodes.opacity !== this.opacityNode) return;
+    this.colorNode = this.opacityNode = null;
+    this.alphaToCoverage = nodes.alphaToCoverage;
   }
 
   override setupLightingModel(): PhysicalLightingModel {
@@ -81,20 +72,34 @@ export class Foliage extends MeshStandardNodeMaterial {
 export function foliage(material: Foliage, { translucency, tint = TINT }: FoliageOptions): Foliage {
   material.translucency = translucency;
   material.tint.set(tint);
+  material.removeCoverage();
   if (!(material.alphaTest > 0 && material.map)) return material;
+  if (!material.map.width || !material.map.height) throw new Error("@drawcall/lod: the leaves' map has no image to measure");
+  const { alphaToCoverage } = material;
   material.alphaToCoverage = true;
-  const boost = boostOf(material.map);
+  const boost = max(textureMip(material.map), 0).mul(0.25).add(1);
   material.opacityNode = materialOpacity.mul(boost);
   // A shadow pass multiplies the map's alpha by the colour's: there the colour is the boost alone.
   material.colorNode = Fn((builder: NodeBuilder) => (isShadowPass(builder.material) ? vec4(vec3(1), boost) : baseColor))();
+  coverageNodes.set(material.colorNode, { opacity: material.opacityNode, alphaToCoverage });
   return material;
 }
+
+// Node material clones share these nodes. Only undo our own pair, leaving custom shaders alone.
+const coverageNodes = new WeakMap<Node, { opacity: Node; alphaToCoverage: boolean }>();
+
+/** The same surfaces qualify before the bake and in a loader's onLevel. */
+export function isLeaf(material: Material): boolean {
+  return isFoliage(material) || isCutout(material);
+}
+
+const isCutout = (material: Material) => isStandard(material) && material.alphaTest > 0;
 
 /** Turns every alpha-tested standard material under `root`, such as a loaded plant model's leaves, into foliage. */
 export function foliageModel(root: Object3D, options: FoliageOptions): void {
   const made = new Map<Material, Foliage>();
   const swap = (material: Material): Material => {
-    if (!isStandard(material) || material.alphaTest === 0) return material;
+    if (!isCutout(material)) return material;
     let leaf = made.get(material);
     if (!leaf) made.set(material, (leaf = foliage(new Foliage().copy(material), options)));
     return leaf;
@@ -105,8 +110,8 @@ export function foliageModel(root: Object3D, options: FoliageOptions): void {
 }
 
 /**
- * Adds leaf translucency to the lighting of the impostors under `root`, such as an `onLevel` level: the bake holds no
- * light passing through a leaf.
+ * Lights the impostors under `root` like `foliageModel` lights the mesh. Only alpha-tested standard materials
+ * and explicit `Foliage` in the source contribute to the baked leaf mask.
  */
 export function foliageLevels(root: Object3D, { translucency, tint = TINT }: FoliageOptions): void {
   const shade = new Color(tint);
@@ -114,7 +119,7 @@ export function foliageLevels(root: Object3D, { translucency, tint = TINT }: Fol
     if (!isImpostorMesh(node)) return;
     const { material } = node;
     // The mean over the leaves a texel averages: its one unit normal would light them all one way.
-    material.directTerm = transmitted((direction) => cosine(material.spread, direction.negate()), translucency, shade);
+    material.shadeFoliage(transmitted((direction) => cosine(material.spread, direction.negate()), translucency, shade));
   });
 }
 
@@ -127,23 +132,6 @@ const baseColor = Fn(() => {
   base.assign(materialColor);
   return base;
 })();
-
-/** Boosts alpha by the mip `map` is read at. */
-function boostOf(map: Texture) {
-  const image: unknown = map.image;
-  if (
-    typeof image !== "object" ||
-    image === null ||
-    !("width" in image) ||
-    !("height" in image) ||
-    typeof image.width !== "number" ||
-    typeof image.height !== "number"
-  )
-    throw new Error(`@drawcall/lod: the leaves' map "${map.name}" has no image to measure`);
-  const texel = uv().mul(vec2(image.width, image.height));
-  const mip = max(log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel)))).mul(0.5), 0);
-  return mip.mul(0.25).add(1);
-}
 
 /** The share of a leaf's sunlight arriving on its far side, by its normal. */
 const leafBehind = (direction: Node<"vec3">) => saturate(dot(normalView, direction).negate());

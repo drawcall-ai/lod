@@ -44,6 +44,16 @@ export class Ui {
     });
   }
 
+  compare(lod: Lod): void {
+    const label = document.createElement("label");
+    const level = document.createElement("select");
+    level.add(new Option("Automatic", ""));
+    lod.levels.forEach(({ maxPixels }, i) => level.add(new Option(i ? `Level ${i} · ${Math.round(maxPixels)} px` : "Original", String(i))));
+    level.addEventListener("change", () => (lod.forceLevel = level.value ? Number(level.value) : null));
+    label.append("Tree", level);
+    this.stats.before(label);
+  }
+
   progress(text: string, done: number): void {
     this.status.textContent = text;
     this.bar.style.width = `${Math.round(done * 100)}%`;

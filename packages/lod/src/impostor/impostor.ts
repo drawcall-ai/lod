@@ -10,10 +10,14 @@ export type ImpostorLayout = "hemi" | "full";
  * - `base`: base colour (sRGB) in RGB, coverage in A.
  * - `normalDepth`: an object-space normal n in RGB (`n * 0.5 + 0.5`), depth in A. The
  *   surface shades with n on the share of it in orm.a and with -n on the rest; the
- *   length of n is how far the normals it averages agree (1: all one way).
- * - `orm`: occlusion, roughness, metalness in RGB (glTF / three order), and in A the
+ *   length of n is how far the normals it averages agree (1: all one way). At the finest
+ *   mip, pure leaf texels weight normals by reflectance at the bake angle.
+ * - `orm`: occlusion, roughness, metalness (or foliage share) in RGB (glTF / three order), and in A the
  *   share of the surface that shades with n.
- * - `emissive`: emissive colour (sRGB) in RGB, A unused. Only when something emits.
+ * - `emissive`: emissive colour (sRGB) in RGB, A holds the foliage share when metalness needs orm.b.
+ *
+ * Version 6 swaps normalDepth.g and orm.a. Neighbouring leaves can point in unrelated
+ * directions. Storing Y in a separate block keeps its variation independent of X and Z.
  */
 export const MAPS = ["base", "normalDepth", "orm", "emissive"] as const;
 export type ImpostorMap = (typeof MAPS)[number];
@@ -37,7 +41,8 @@ export type ImpostorLayer = MapLevels;
  * toward the camera that baked the frame and 0 is away from it.
  */
 export interface Impostor {
-  version: 4;
+  /** 4 for ordinary surfaces, 5 for a leaf mask, 6 for a leaf mask and split normals. */
+  version: 4 | 5 | 6;
   layout: ImpostorLayout;
   /** frames per atlas side */
   frames: number;
@@ -56,6 +61,8 @@ export interface Impostor {
    * specularColor or their maps).
    */
   specular?: [number, number, number, number];
+  /** Where the coverage-weighted share of leaves is stored: orm.b on a nonmetal, otherwise emissive.a. */
+  foliage?: "orm" | "emissive";
   /**
    * One per entry in `maps`. An ImpostorMesh's textures share these arrays, so they stay in memory while the impostor is
    * referenced, ready for `encodeImpostorAsync` when they are RGBAFormat.
@@ -111,8 +118,8 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
   }
   if (typeof value !== "object" || value === null) fail("not an object");
   const fields: Partial<Record<keyof Impostor, unknown>> = value;
-  const { version, layout, frames, size, box, halfSize, maps, specular, layers } = fields;
-  if (version !== 4) fail(`unsupported version ${String(version)}; bake it again`);
+  const { version, layout, frames, size, box, halfSize, maps, specular, layers, foliage } = fields;
+  if (version !== 4 && version !== 5 && version !== 6) fail(`unsupported version ${String(version)}; bake it again`);
   if (layout !== "hemi" && layout !== "full") fail(`unknown layout "${String(layout)}"`);
   if (!isNumber(frames) || !Number.isInteger(frames) || frames < 2) fail("frames must be an integer >= 2");
   if (!isNumber(size) || !Number.isInteger(size) || size <= 0 || size % frames !== 0)
@@ -122,6 +129,8 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
   if (!isNumber(halfSize) || halfSize <= 0) fail("halfSize must be a positive number");
   if (!Array.isArray(maps) || maps.length < 3 || !maps.every((map, i) => map === MAPS[i]))
     fail(`maps must be base, normalDepth, orm, optionally followed by emissive; got ${String(maps)}`);
+  if (version === 4 && foliage !== undefined) fail("unexpected foliage layer");
+  if (version !== 4 && foliage !== "orm" && !(foliage === "emissive" && maps.includes("emissive"))) fail("invalid foliage layer");
   if (specular !== undefined && !(Array.isArray(specular) && specular.length === 4 && specular.every((v) => isNumber(v) && v >= 0 && v <= 1)))
     fail("specular must be 4 numbers in [0, 1]");
   if (!Array.isArray(layers) || layers.length !== maps.length) fail("one layer per map");

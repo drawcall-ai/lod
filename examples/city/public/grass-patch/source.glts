@@ -2,6 +2,7 @@ import * as THREE from "three/webgpu";
 import { disposeRecursive, onDispose, scene } from "@drawcall/glts";
 import { attribute, dot, fract, materialColor, mix, sin, smoothstep, step, vec2, vec3, vec4 } from "three/tsl";
 import { Foliage, foliage } from "@drawcall/lod";
+import { GREEN } from "./green.ts";
 import seedrandom from "seedrandom";
 
 interface ClumpShape {
@@ -69,11 +70,12 @@ function grassClump(seed: number, s: ClumpShape): THREE.BufferGeometry {
 }
 
 /**
- * Neutral blade shading: darker at the base, lighter and drier at the tips, each
- * blade a touch different. Ground colour is applied to the displayed levels.
+ * Bake the blade colour with its shading. The bright tips exceed 1 on white
+ * and would clip in the atlas before the meadow tint reaches them.
  */
 function grassMaterial(): Foliage {
   const m = foliage(new Foliage({ name: "grass", roughness: 0.75, side: THREE.DoubleSide }), { translucency: 0.5 });
+  m.color.setRGB(...GREEN);
   const blade = attribute<"vec3">("blade", "vec3");
   const along = blade.z;
   const seed = fract(sin(dot(blade.xy, vec2(127.1, 311.7))).mul(43758.5453));

@@ -13,7 +13,7 @@ import {
   type Texture,
 } from "three/webgpu";
 import { Foliage, foliage } from "../foliage.js";
-import { isNode, isTexture } from "../three.js";
+import { isFoliage, isNode, isTexture } from "../three.js";
 import { fail, integer, list, record, refuse, string } from "./fields.js";
 
 // A mesh file's materials: each as its class and the values it sets, and its maps by index (see maps.ts).
@@ -51,7 +51,13 @@ const MADE: Record<string, Set<string>> = {
  * a shader hook, fails with what it is.
  */
 export function writeMaterial(material: Material, maps: Texture[], dropNodes: boolean) {
-  const found = Object.entries(CLASSES).find(([, Class]) => Object.getPrototypeOf(material) === Class.prototype);
+  // A GLTS asset can import its own copy of Foliage. Accept the direct class only, since
+  // a subclass can add behaviour the decoder cannot restore.
+  const found = Object.entries(CLASSES).find(([, Class]) =>
+    Class === Foliage
+      ? isFoliage(material) && Object.getPrototypeOf(material.constructor) === MeshStandardNodeMaterial
+      : Object.getPrototypeOf(material) === Class.prototype,
+  );
   if (!found) refuse(`"${material.name}", a ${material.type} of a class of its own; a stored level draws three's mesh materials`);
   const [type, Class] = found;
   const fresh = new Class();

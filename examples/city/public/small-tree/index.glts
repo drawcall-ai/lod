@@ -1,20 +1,12 @@
-import { isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, foliageModel, ImpostorMesh, Lod } from "@drawcall/lod";
+import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
+import { CachedLodLoader, foliageLevels, Lod } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
+import { LEAF_FOLIAGE } from "./leaf.ts";
 
-// The broadleaf scan, then two simplified meshes that keep its forks and leaf silhouettes in geometry.
-// Farther away, three hemispherical impostors use card depth. The nearest uses one parallax step for the trunk.
-/** How light passes through its leaves. */
-const FOLIAGE = { translucency: 0.6 };
-/** What its bark's colour is multiplied by. */
-const BARK = new THREE.Color(1.7, 1.85, 2.1);
-/** Meshes of a level share materials: each is painted once. */
-const painted = new WeakSet<THREE.Material>();
+loadingManager.addHandler(/\.glts$/i, gltsLoader);
 const loader = new CachedLodLoader(loadingManager, {
   onLevel: (object) => {
-    foliageModel(object, FOLIAGE);
-    foliageLevels(object, FOLIAGE);
-    paintBark(object);
+    foliageLevels(object, LEAF_FOLIAGE);
     object.traverse((node) => {
       node.castShadow = node.receiveShadow = true;
       if (node instanceof THREE.Mesh) for (const material of [node.material].flat()) material.shadowSide = THREE.DoubleSide;
@@ -22,11 +14,11 @@ const loader = new CachedLodLoader(loadingManager, {
   },
 });
 const levels = await loader.loadAsync({
-  url: "./tree_small_02_LOD0.glb",
+  url: "./source.glts",
   levels: [
-    { type: "simplify", ratio: 0.25, maxPixels: 1600 },
-    { type: "simplify", ratio: 0.1, maxPixels: 723 },
-    { type: "impostor", layout: "hemi", maxPixels: 277, resolution: 256, frames: 16, draw: { depth: "card", parallax: 1 } },
+    { type: "simplify", ratio: 0.1, maxPixels: 1600 },
+    // Match leaf coverage to the multisampled scene.
+    { type: "impostor", layout: "hemi", maxPixels: 277, resolution: 512, frames: 8, supersample: "msaa", draw: { parallax: 1 } },
     { type: "impostor", layout: "hemi", maxPixels: 107, resolution: 128, frames: 8, draw: { depth: "card", parallax: 0 } },
     { type: "impostor", layout: "hemi", maxPixels: 13, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },
   ],
@@ -43,16 +35,4 @@ if (isPreview) {
   const sun = new THREE.DirectionalLight("white", 3);
   sun.position.set(4, 6, 3);
   scene.add(sun, sun.target, new THREE.HemisphereLight("#dbe6f5", "#5b5140", 1.5));
-}
-
-/** Multiplies its opaque materials' colour, the bark's (the leaves are cut out), by BARK. */
-function paintBark(object: THREE.Object3D) {
-  object.traverse((node) => {
-    if (!(node instanceof THREE.Mesh) || node instanceof ImpostorMesh) return;
-    for (const material of [node.material].flat()) {
-      if (!(material instanceof THREE.MeshStandardMaterial) || material.alphaTest > 0 || painted.has(material)) continue;
-      painted.add(material);
-      material.color.multiply(BARK);
-    }
-  });
 }

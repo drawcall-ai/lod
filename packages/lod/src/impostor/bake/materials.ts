@@ -3,28 +3,21 @@ import {
   DoubleSide,
   MeshStandardNodeMaterial,
   NoBlending,
-  type ContextNode,
   type Material,
   type Node,
   type NodeBuilder,
   type NodeMaterial,
   type Object3D,
-  type TextureNode,
 } from "three/webgpu";
 import {
   ambientOcclusion,
   cameraViewMatrix,
   Fn,
   clamp,
-  context,
-  dFdx,
-  dFdy,
   diffuseColor,
   emissive,
   faceDirection,
   float,
-  length,
-  log2,
   materialMetalness,
   materialOpacity,
   materialRoughness,
@@ -34,27 +27,48 @@ import {
   normalize,
   positionView,
   positionLocal,
+  roughness,
   specularColor,
   specularF90,
   step,
-  uniform,
-  uv,
-  vec2,
   vec3,
   vec4,
 } from "three/tsl";
-import { isMesh, isNodeMaterial, isPhysical, isPhysicalNode, isStandard, isStandardNode, toNodeMaterial } from "../../three.js";
+import { isFoliage, isMesh, isNodeMaterial, isPhysical, isPhysicalNode, isStandard, isStandardNode, toNodeMaterial } from "../../three.js";
 import { affine, isNodeOf } from "../../tsl.js";
 import { placeInstances } from "../../levels/fade.js";
 import { originalOf } from "../../levels/material.js";
+import { isLeaf } from "../../foliage.js";
+import type { Impostor } from "../impostor.js";
+import { filterTextures } from "./textures.js";
 
 /** What every bake material reads, shared by all of them and set per bake. */
 export interface BakeSettings {
   /** the cameras' distance from the bounding box centre, and the bounding radius: the depth encoding */
   distance: number;
   radius: number;
-  /** mip bias of every texture read but an alpha-tested material's (see `bakeImpostor`) */
-  textureBias: number;
+  foliage?: Impostor["foliage"];
+  emissive?: boolean;
+  /** Undefined when shading at the native atlas footprint. */
+  textureBias: number | undefined;
+  msaa?: boolean;
+}
+
+/** Leave metalness intact on a mixed asset. A tree normally has a spare channel in its three required maps. */
+export function foliageLayer(root: Object3D): Impostor["foliage"] {
+  let leaves = false;
+  let metal = false;
+  root.traverseVisible((node) => {
+    if (!isMesh(node)) return;
+    for (const material of [node.material].flat()) {
+      const source = originalOf(material);
+      if (!source.visible || !source.colorWrite) continue;
+      leaves ||= isLeaf(source);
+      metal ||= (isStandard(source) && source.metalness > 0) || (isStandardNode(source) && (source.metalness > 0 || source.metalnessNode !== null));
+    }
+  });
+  if (!leaves) return undefined;
+  return metal ? "emissive" : "orm";
 }
 
 /**
@@ -64,7 +78,7 @@ export interface BakeSettings {
  * textures of that name for, so every material writes them all and the bake decides,
  * once it knows every material, which it uses.
  */
-export const OUTPUTS = ["base", "normalDepth", "orm", "emissive", "turned", "specular", "glass"] as const;
+export const OUTPUTS = ["base", "normalDepth", "orm", "emissive", "turned", "specular", "glass", "mask"] as const;
 export type Output = (typeof OUTPUTS)[number];
 
 /**
@@ -150,6 +164,11 @@ const floatOf = (node: Node): Node<"float"> => new ConvertNode(node, "float");
 
 function bakeMaterial(source: Material, settings: BakeSettings): { material: NodeMaterial; emits: boolean; specular: boolean } {
   const material = toStandard(source);
+  if (isFoliage(material) && !settings.msaa) {
+    // At native size keep the source's mip-dependent opacity for the binary cut-out.
+    if (settings.textureBias === undefined && material.alphaTest > 0) material.alphaToCoverage = false;
+    else material.removeCoverage();
+  }
   const position = material.positionNode;
   material.positionNode = Fn((builder) => {
     placeInstances(builder);
@@ -163,57 +182,56 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   const unlit = source.type === "MeshBasicMaterial" || source.type === "MeshBasicNodeMaterial";
   const emits = material.visible && (unlit || emitsLight(material));
   const specular = material.visible && changesSpecular(source);
-  // Coverage is the material's alpha where it cuts the surface out: alpha-to-coverage (no
-  // multisampling here, so it would cover the card), or a blended material's texture
-  // alpha. A blended material's opacity (glass), its `opacityNode` where it has one, is
-  // no hole: it folds into the colour with the transmission, as if the pane were dark and
-  // opaque, which leaves its reflection.
+  // A blended texture cuts out the surface. The material's own opacity contributes
+  // to transmission instead. With MSAA the hardware already masks the samples.
   const blended = material.transparent;
   const { opacityNode } = material;
   const opacity: Node<"float"> = !blended ? float(1) : opacityNode ? floatOf(opacityNode) : materialOpacity;
   const coverage = blended ? diffuseColor.a.div(max(opacity, 1e-4)) : material.alphaToCoverage ? diffuseColor.a : float(1);
+  const masked = settings.msaa && material.alphaToCoverage;
   // Blending would mix the outputs with the cleared background; coverage carries alpha
   // instead. Without normal blending three also writes the alpha (not opaque).
   material.transparent = false;
   material.blending = NoBlending;
   material.depthWrite = true;
-  // A cut-out covers where its alpha passes the test at full detail, and the supersamples average that. Tested at
-  // a smaller mip, whose alpha averages the holes in, thin cut-outs such as needles fall below the cutoff and vanish.
-  const cutOut = material.alphaTest > 0 || material.alphaTestNode !== null;
-  material.contextNode = cutOut ? sharpTextures() : biasedTextures(settings.textureBias);
+  const leaf = settings.foliage !== undefined && isLeaf(source);
+  if (settings.textureBias !== undefined) filterTextures(material, settings.textureBias, leaf);
 
-  // Two ways to store the normals three shades with, each a normal and the share of the
-  // surface that shades with it rather than its opposite; the bake uses the one whose
-  // normals agree more once averaged (see ImpostorAtlasMip):
-  // - the surface's own normal and the share whose front faced the camera (on two-sided
-  //   surfaces three turns the normal toward the camera; this undoes it). Painted canopy
-  //   normals of cut-out foliage agree this way, which three turns inward on every leaf
-  //   seen from behind.
-  // - the shading normal turned toward the camera and the share that faced it already.
-  //   Real leaf normals agree this way, which three turns toward the camera on every leaf.
-  // The camera is orthographic, looking along -z; the object sits at the origin, so world
-  // space is its own.
-  const twoSided = material.side === DoubleSide && !(isStandardNode(material) && material.flatShading);
+  // The orthographic bake looks down -Z. Store visible leaf normals and a second,
+  // reflectance-weighted sum for the finest mip. For other surfaces the atlas picks
+  // whichever encoding agrees more across samples (see ImpostorAtlasMip): the mesh's
+  // own normal or the shading normal turned toward the camera, each with its front share.
+  const twoSided = !leaf && material.side === DoubleSide && !(isStandardNode(material) && material.flatShading);
   const own = twoSided ? normalView.mul(faceDirection) : normalView;
   const front = twoSided ? faceDirection.mul(0.5).add(0.5) : float(1);
   const facing = step(0, normalView.z);
   const toObject = (n: Node<"vec3">) => normalize(affine(cameraViewMatrix).solve(n)).mul(0.5).add(0.5);
   const depth = clamp(positionView.z.add(settings.distance).div(settings.radius).mul(0.5).add(0.5), 0, 1);
-  // Unlit values: the material's own roughness and metalness, not three's lighting ones.
-  const roughness = (isStandardNode(material) && material.roughnessNode) || materialRoughness;
+  // Three widens highlights where vertex normals change across a pixel. The flat card
+  // cannot recover that variation, so keep the roughness Three computed on the mesh.
+  const surfaceRoughness = isStandardNode(material) ? roughness : materialRoughness;
   const metalness = (isStandardNode(material) && material.metalnessNode) || materialMetalness;
   // Every output times the sample's coverage, base's alpha the coverage itself, so that averages of the samples give
   // the coverage and the coverage-weighted means (see `bakeAtlas`).
-  const covers = clamp(coverage, 0, 1);
+  const covers = masked ? float(1) : clamp(coverage, 0, 1);
   // The share of light that passes the glass, by its opacity and its transmission.
   const passes = float(1).sub(opacity.mul(transmissionOf(material).oneMinus()));
   const emitted = unlit ? diffuseColor.rgb : emissive;
+  const share = float(leaf ? 1 : 0);
   const outputs: Record<Output, Node> = {
+    // WebGPU uses the first attachment's alpha for alpha-to-coverage. Each
+    // surviving sample contributes one full surface to the resolved average.
+    mask: vec4(0, 0, 0, coverage),
     base: vec4(unlit ? vec3(0) : clamp(diffuseColor.rgb.mul(passes.oneMinus()), 0, 1).mul(covers), covers),
     normalDepth: vec4(toObject(own), depth).mul(covers),
-    orm: Fn((builder) => vec4(ambientOcclusion, scalar(roughness, builder), scalar(metalness, builder), front).mul(covers))(),
-    emissive: vec4(clamp(emitted, 0, 1), 1).mul(covers),
-    turned: vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing).mul(covers),
+    orm: Fn((builder) => vec4(ambientOcclusion, surfaceRoughness, settings.foliage === "orm" ? share : scalar(metalness, builder), front).mul(covers))(),
+    emissive: vec4(settings.emissive === false ? vec3(0) : clamp(emitted, 0, 1), share).mul(covers),
+    // Schlick reflectance of a dielectric at the bake angle. Grazing leaves contribute
+    // disproportionately to glints. Keep their direction without baking a light.
+    turned: (leaf
+      ? vec4(toObject(normalView), 1).mul(normalView.z.abs().oneMinus().pow(5).mul(0.96).add(0.04))
+      : vec4(toObject(normalView.mul(facing.mul(2).sub(1))), facing)
+    ).mul(covers),
     specular: vec4(specularColor, specularF90).mul(covers),
     // A glass material's every fragment is glass, those letting nothing through too, which the bake's views of what
     // lies behind glass leave it out of (see `bakeMesh`).
@@ -253,40 +271,4 @@ function changesSpecular(material: Material): boolean {
   if (!isPhysical(material)) return false;
   const { ior, specularIntensity, specularColor: c, specularIntensityMap, specularColorMap } = material;
   return ior !== 1.5 || specularIntensity !== 1 || c.r !== 1 || c.g !== 1 || c.b !== 1 || specularIntensityMap !== null || specularColorMap !== null;
-}
-
-/** The size in texels of a texture's image, or null when it has none to read. */
-function texelsOf(image: unknown): [number, number] | null {
-  if (typeof image !== "object" || image === null || !("width" in image) || !("height" in image)) return null;
-  const { width, height } = image;
-  return typeof width === "number" && typeof height === "number" ? [width, height] : null;
-}
-
-/**
- * A context in which every texture read is `bias` mip levels above the level the
- * hardware would pick: the level from the read's own texel footprint, plus `bias`. Reads
- * with uv of their own making, or with an explicit level or gradients, are left as they are.
- */
-function biasedTextures(bias: number): ContextNode<unknown> {
-  return context({
-    getTextureLevel: (node: TextureNode) => {
-      const texture = node.value;
-      const size = texelsOf(texture.image);
-      if (node.uvNode || !size) return null;
-      // The texture's offset, repeat and rotation, as three applies them.
-      const at = uniform(texture.matrix).mul(vec3(uv(texture.channel), 1)).xy;
-      const texels = at.mul(vec2(size[0], size[1]));
-      return log2(max(max(length(dFdx(texels)), length(dFdy(texels))), 1e-6)).add(bias);
-    },
-  });
-}
-
-/**
- * A context in which every texture read is at level 0, the full detail. Reads with uv of their own making, or with an
- * explicit level or gradients, are left as they are.
- */
-function sharpTextures(): ContextNode<unknown> {
-  return context({
-    getTextureLevel: (node: TextureNode) => (node.uvNode || !texelsOf(node.value.image) ? null : float(0)),
-  });
 }

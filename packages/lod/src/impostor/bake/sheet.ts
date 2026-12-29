@@ -18,7 +18,7 @@ import { Break, Fn, If, Loop, int, ivec2, mrt, screenCoordinate, select, texture
 import { at } from "../../at.js";
 import { readBytes, readFloats, zeroes } from "../../bake.js";
 import { nextTask } from "../../task.js";
-import type { ImpostorMap } from "../impostor.js";
+import type { Impostor, ImpostorMap } from "../impostor.js";
 import type { Output } from "./materials.js";
 
 // Rendering an atlas: its frames side by side in sheets, which the GPU averages into every mip of the atlas.
@@ -58,9 +58,10 @@ export interface BakedAtlas {
 export async function bakeAtlas(
   maps: readonly ImpostorMap[],
   specular: boolean,
+  foliage: Impostor["foliage"],
   frames: number,
   cell: number,
-  supersample: number,
+  { supersample, msaa, mask }: { supersample: number; msaa: boolean; mask: boolean },
   renderer: Renderer,
   scene: Scene,
   camera: OrthographicCamera,
@@ -69,10 +70,20 @@ export async function bakeAtlas(
   const side = cell * supersample;
   const per = Math.max(1, Math.min(frames, Math.floor(SHEET / side)));
   const width = per * side;
-  // one output per map, then the second way to store the normals, then the specular
-  const names: Output[] = [...maps, "turned", ...(specular ? (["specular"] as const) : [])];
-  const sheets = grouped(names).map((group) => ({ target: target(width, group, HalfFloatType, true), zero: zeroes(group) }));
-  const resolve = resolver(renderer, new Map(sheets.flatMap(({ target }) => target.textures.map((texture) => [texture.name, texture] as const))));
+  const names: Output[] = [...maps, "turned"];
+  if (specular) names.push("specular");
+  // Every pass must produce the same sample mask, even when the material
+  // outputs span several render targets. Only the sheets need multisampling.
+  const sheets = grouped(names, mask ? PER_TARGET - 1 : PER_TARGET).map((group) => {
+    if (mask) group.unshift("mask");
+    return { target: target(width, group, HalfFloatType, msaa ? 4 : 0), zero: zeroes(group) };
+  });
+  const resolve = resolver(
+    renderer,
+    foliage,
+    Math.log2(supersample),
+    new Map(sheets.flatMap(({ target }) => target.textures.map((texture) => [texture.name, texture] as const))),
+  );
   // The atlas: 8-bit targets of every mip for the maps and turned normals; one half-float target for the specular,
   // whose mean only the top mip gives.
   const levels = Array.from({ length: Math.log2(cell) + 1 }, (_, m) => m);
@@ -114,18 +125,19 @@ export async function bakeAtlas(
 }
 
 /** `names` in groups that one target renders: at most PER_TARGET. */
-const grouped = <T>(names: readonly T[]): T[][] =>
-  Array.from({ length: Math.ceil(names.length / PER_TARGET) }, (_, p) => names.slice(p * PER_TARGET, (p + 1) * PER_TARGET));
+const grouped = <T>(names: readonly T[], count = PER_TARGET): T[][] =>
+  Array.from({ length: Math.ceil(names.length / count) }, (_, p) => names.slice(p * count, (p + 1) * count));
 
-/** A square render target `size` across with one texture per name, sRGB for colour maps when 8-bit; a sheet `mipmapped`. */
-function target(size: number, names: readonly string[], type: typeof HalfFloatType | typeof UnsignedByteType, mipmapped = false): RenderTarget {
+/** A square render target `size` across with one texture per name, sRGB for colour maps when 8-bit; a sheet with `samples` set. */
+function target(size: number, names: readonly string[], type: typeof HalfFloatType | typeof UnsignedByteType, samples?: 0 | 4): RenderTarget {
   const made = new RenderTarget(size, size, {
     count: names.length,
     type,
     minFilter: NearestFilter,
     magFilter: NearestFilter,
-    depthBuffer: mipmapped,
-    generateMipmaps: mipmapped,
+    samples: samples ?? 0,
+    depthBuffer: samples !== undefined,
+    generateMipmaps: samples !== undefined,
   });
   names.forEach((name, i) => {
     const texture = at(made.textures, i);
@@ -150,7 +162,7 @@ interface SheetFrames {
  * covers (pull-push), so that filtering and mips only ever read the object's own colours, normals and depths near its
  * silhouette; its coverage stays zero.
  */
-function resolver(renderer: Renderer, sheet: Map<string, Texture>) {
+function resolver(renderer: Renderer, foliage: Impostor["foliage"], top: number, sheet: Map<string, Texture>) {
   const level = uniform(0, "int");
   // The sheet's height at `level`, the atlas mip's, and where the sheet's frames start in the atlas, bottom first.
   const sheetHeight = uniform(0, "int");
@@ -180,11 +192,22 @@ function resolver(renderer: Renderer, sheet: Map<string, Texture>) {
     });
     return steps;
   })();
+  const weight = read("base", covered).a;
+  const average = (name: Output) => select(weight.greaterThan(0), read(name, covered).div(weight), vec4(0));
   const mean = (name: Output) => {
-    const sums = read(name, covered);
-    const weight = read("base", covered).a;
-    const value = select(weight.greaterThan(0), sums.div(weight), vec4(0));
-    return name === "base" ? vec4(value.rgb, coverage) : value;
+    const value = average(name);
+    if (name === "base") return vec4(value.rgb, coverage);
+    if (!foliage || (name !== "normalDepth" && name !== "turned")) return value;
+
+    // Leaves use the second normal slot for a weighted sum. Only pure leaf texels at
+    // full resolution can use it. For mixed texels both encodings take the first mean.
+    const share = foliage === "orm" ? read("orm", covered).b : read("emissive", covered).a;
+    const leaf = read("turned", covered);
+    const own = average("normalDepth");
+    const use = level.equal(int(top)).and(share.greaterThanEqual(weight));
+    const normal = select(use, leaf.rgb.div(leaf.a.max(1e-6)), own.rgb);
+    const alpha = name === "normalDepth" ? own.a : average("orm").a;
+    return select(share.greaterThan(0), vec4(normal, alpha), value);
   };
   let quad: QuadMesh | undefined;
   return {

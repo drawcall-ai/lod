@@ -1,6 +1,6 @@
 import { opaqueSort } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
-import { context, renderOutput, texture } from "three/tsl";
+import { context, renderOutput, texture, vec4 } from "three/tsl";
 
 /**
  * The renderer and its frame: the scene is drawn into a half-float target
@@ -47,7 +47,10 @@ export class Pipeline {
     private readonly camera: THREE.Camera,
     timing: boolean,
   ) {
-    this.output = new THREE.RenderPipeline(renderer, renderOutput(texture(this.target.texture), TONE_MAPPING, THREE.SRGBColorSpace));
+    // The resolved RGB already includes the background. The target's alpha can still hold leaf
+    // coverage, which renderOutput would otherwise use to unpremultiply the colour before tone mapping.
+    const frame = vec4(texture(this.target.texture).rgb, 1);
+    this.output = new THREE.RenderPipeline(renderer, renderOutput(frame, TONE_MAPPING, THREE.SRGBColorSpace));
     this.timed = renderer.hasFeature("timestamp-query") && timing;
     // counted over the whole frame: three counts each render call on its own otherwise
     renderer.info.autoReset = false;

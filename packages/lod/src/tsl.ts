@@ -1,5 +1,14 @@
-import type { Node, NodeBuilder } from "three/webgpu";
-import { cross, dot, max, vec3, vec4 } from "three/tsl";
+import type { Node, NodeBuilder, Texture } from "three/webgpu";
+import { cross, dFdx, dFdy, dot, log2, max, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+
+/** Mip of a regular UV sample before clamping, including the texture's channel and transform. */
+export function textureMip(map: Texture): Node<"float"> {
+  const at = uniform(map.matrix).mul(vec3(uv(map.channel), 1)).xy;
+  const texel = at.mul(vec2(map.width, map.height));
+  const dx = dFdx(texel);
+  const dy = dFdy(texel);
+  return log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-12)).mul(0.5);
+}
 
 // Matrix access for the shaders, in operations three's typings know: they type no
 // columns, inverses or transposes of matrix nodes. A product with a unit vector picks a

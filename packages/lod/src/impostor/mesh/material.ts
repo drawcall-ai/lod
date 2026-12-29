@@ -54,6 +54,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
   readonly textures: readonly Texture[];
 
   private readonly inputs: CardInputs & SurfaceInputs;
+  private leafShare: Node<"float"> | null = null;
   private readonly specular: Node<"vec4">;
   /**
    * Per build, one surface for every slot that reads it, made when the fragment stage
@@ -84,6 +85,8 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     if (!base || !normalDepth || !orm) throw new Error("ImpostorMesh: the impostor lacks a base, normalDepth or orm layer");
     this.inputs = {
       layout: impostor.layout,
+      leafLayer: impostor.foliage,
+      splitNormal: impostor.version === 6,
       centre: uniform(new Vector3(...boxCentre(impostor.box))),
       extent: uniform(new Vector3(...boxExtent(impostor.box))),
       radius: uniform(boundingRadius(impostor.box)),
@@ -117,6 +120,14 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     this.metalnessNode = Fn((builder) => this.lit(builder).metalness)();
     this.aoNode = Fn((builder) => this.lit(builder).occlusion)();
     if (layer("emissive")) this.emissiveNode = Fn((builder) => this.lit(builder).emissive ?? vec3(0))();
+  }
+
+  /** Apply the same standard reflectance and transmission as the source's Foliage, only where leaves contribute. */
+  shadeFoliage(term: NonNullable<ImpostorMaterial["directTerm"]>): void {
+    if (!this.impostor.foliage) return;
+    const share = Fn((builder) => this.lit(builder).leafShare)();
+    this.leafShare = share;
+    this.directTerm = (direction) => term(direction).mul(share);
   }
 
   override setupDepth(builder: NodeBuilder): void {
@@ -163,7 +174,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     const matrix = instanceMatrixOf(object);
     if (!matrix || !isImpostorMesh(object)) throw new Error(`ImpostorMesh: "${object.name}" is drawn with an impostor's material but is no ImpostorMesh`);
     passInstanceColor();
-    return buildCard(this.inputs, matrix, this.deformNode);
+    return buildCard(this.inputs, matrix, this.deformNode, this.shading.parallax > 0 && !isShadowPass(builder.material));
   }
 
   /**
@@ -182,6 +193,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
         parallax: shadow ? 0 : this.shading.parallax,
         multisampled,
         lit: !shadow,
+        shadeLeaves: this.leafShare !== null,
       });
       this.surfaces.set(build, surface);
     }
@@ -200,10 +212,12 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
 
   /** Baked F0 (RGB) and F90 (A) are uniforms so different asset averages share a shader. */
   override setupSpecular(): void {
-    const f0 = this.specular.rgb;
+    // foliageModel converts physical cut-outs to standard Foliage after the source has been baked.
+    const specular = this.leafShare ? mix(this.specular, vec4(0.04, 0.04, 0.04, 1), this.leafShare) : this.specular;
+    const f0 = specular.rgb;
     specularColor.assign(f0);
     TSL.specularColorBlended.assign(mix(f0, diffuseColor.rgb, metalness));
-    specularF90.assign(this.specular.a);
+    specularF90.assign(specular.a);
   }
 }
 
@@ -211,8 +225,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
  * Direct diffuse light by `cosine` instead of the clamped cosine of the mean normal. That
  * one leaves a canopy unlit wherever its mean normal is side-on to the sun, where the real
  * leaves, tilted every which way, catch a good part of it; renormalised, the mean lights
- * the canopy as one smooth surface. Specular keeps three's terms, on the leaned normal (see surface.ts): its roughness widens
- * with the spread instead.
+ * the canopy as one smooth surface. Specular keeps three's terms on the shading normal chosen in surface.ts.
  */
 class ImpostorLightingModel extends PhysicalLightingModel {
   constructor(

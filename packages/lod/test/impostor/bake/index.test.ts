@@ -27,6 +27,7 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
+import { foliageModel } from "../../../src/foliage.js";
 import { Lod } from "../../../src/lod.js";
 import { bakeCopy } from "../../../src/bake.js";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
@@ -85,6 +86,37 @@ const centres = (impostor: Impostor, m: number) => {
 const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * (b[i] ?? 0), 0);
 
 describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
+  it("resolves alpha-to-coverage once across all MSAA sheet passes", async () => {
+    const material = new MeshStandardMaterial({ color: 0x408020, emissive: 0x208040, alphaToCoverage: true, opacity: 0.5 });
+    const panel = new Mesh(new PlaneGeometry(2, 2), material);
+    try {
+      const atlas = await bakeImpostor(panel, bakeRenderer, { layout: "hemi", frames: 2, resolution: 16, supersample: "msaa" });
+      // The centre of the +Z frame covers two samples. Base and emission are
+      // resolved in separate passes and must both retain their full colour.
+      const centre = (24 * atlas.size + 24) * 4;
+      const colour = base(atlas, 0);
+      expect(colour[centre + 3]).toBeCloseTo(128, -1);
+      expect(colour[centre + 1]).toBeCloseTo(128, -1);
+      expect(atlas.layers[3]?.mipmaps[0]?.[centre + 1]).toBeCloseTo(128, -1);
+      expect(centres(atlas, 0).at(-1)?.normal[2]).toBeCloseTo(1, 2);
+    } finally {
+      panel.geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  it("keeps the roughness from changing vertex normals even at one sample per texel", async () => {
+    const material = new MeshStandardMaterial({ roughness: 0.2 });
+    const centre = async (geometry: BufferGeometry) => {
+      const atlas = await bakeImpostor(new Mesh(geometry, material), bakeRenderer, { layout: "hemi", frames: 2, resolution: 16, supersample: 1 });
+      // +Z is the last cell. Its centre has one surface, so no spread from averaging normals.
+      const orm = atlas.layers[2]?.mipmaps[0];
+      return (orm?.[(24 * atlas.size + 24) * 4 + 1] ?? 0) / 255;
+    };
+    expect(await centre(new PlaneGeometry(2, 2))).toBeCloseTo(0.2, 2);
+    expect(await centre(new SphereGeometry(1, 32, 16))).toBeGreaterThan(0.25);
+  });
+
   it("bakes colour, normal+depth and ORM, and emissive only when something visible emits", async () => {
     const knot = new Mesh(new TorusKnotGeometry(1, 0.3, 64, 8), new MeshStandardMaterial({ color: 0xd06030 }));
     const plain = await bake(knot);
@@ -179,6 +211,29 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
     for (const c of centres(facets, last)) expect(length(c)).toBeLessThan(0.85);
   });
 
+  it("preserves grazing leaf normals in the finest mip and area averages below it", async () => {
+    // At +Z the first texel right of centre covers both strips. The narrow one faces across the view.
+    const material = new MeshStandardMaterial({ alphaTest: 0.5 });
+    const grazing = new Mesh(new PlaneGeometry(0.25, 2), material);
+    grazing.position.x = 0.125;
+    const normals = grazing.geometry.getAttribute("normal");
+    for (let i = 0; i < normals.count; i++) normals.setXYZ(i, 1, 0, 0);
+    const flat = new Mesh(new PlaneGeometry(0.75, 2), material);
+    flat.position.x = 0.625;
+    const left = new Mesh(new PlaneGeometry(1, 2), material);
+    left.position.x = -0.5;
+    const leaves = new Group().add(left, grazing, flat);
+    try {
+      const atlas = await bakeImpostor(leaves, bakeRenderer, { layout: "hemi", frames: 4, resolution: 4, supersample: 4 });
+      expect(centres(atlas, 0).at(-1)?.normal[0]).toBeGreaterThan(0.8);
+      // Six sample columns hit the strips at this fitted size, one of them grazing.
+      expect(centres(atlas, 1).at(-1)?.normal[0]).toBeCloseTo(1 / 6, 2);
+    } finally {
+      for (const mesh of [left, grazing, flat]) mesh.geometry.dispose();
+      material.dispose();
+    }
+  });
+
   it("ignores the material's blending: additive bakes the same atlas", async () => {
     const make = (blending?: typeof AdditiveBlending) =>
       new Mesh(new SphereGeometry(1, 16, 8), new MeshStandardMaterial({ color: 0x3080c0, ...(blending ? { blending } : {}) }));
@@ -223,11 +278,11 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
     expect(coverage(cut) / coverage(solid)).toBeLessThan(0.65);
   });
 
-  it("holds an alpha-tested cut-out's coverage at every mip level, however thin its parts", async () => {
+  it("filters needle colour and normals at the switch while preserving full-detail alpha", async () => {
     // Needles: every fourth texel column opaque. The smaller mips average them to a uniform quarter, below the cutoff.
     const mipmaps = Array.from({ length: 9 }, (_, m) => {
       const size = 256 >> m;
-      const data = new Uint8Array(size * size * 4).fill(255);
+      const data = new Uint8Array(size * size * 4).fill(m > 0 ? 64 : 255);
       for (let i = 0; i < size * size; i++) data[i * 4 + 3] = m > 0 ? 64 : i % 4 === 0 ? 255 : 0;
       return { data, width: size, height: size };
     });
@@ -236,11 +291,27 @@ describe("bakeImpostor", { timeout: GPU_TIMEOUT }, () => {
     map.generateMipmaps = false;
     map.minFilter = LinearMipmapLinearFilter;
     map.needsUpdate = true;
-    const card = (alphaTest: number) => new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map, alphaTest, side: DoubleSide }));
+    // The supersampled bake sees mip 2 (+Z), but the viewer at the switch sees mip 4 (+X).
+    const normalMap = map.clone();
+    normalMap.mipmaps = mipmaps.map(({ width, height }, m) => {
+      const data = new Uint8Array(width * height * 4);
+      for (let i = 0; i < data.length; i += 4) data.set(m < 4 ? [128, 128, 255, 255] : [255, 128, 128, 255], i);
+      return { data, width, height };
+    });
+    const card = (alphaTest: number) => new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map, normalMap, alphaTest, side: DoubleSide }));
     const [solid, needles] = await Promise.all([bake(card(0), "hemi"), bake(card(0.5), "hemi")]);
+    // A runtime conversion before baking should give the same atlas as conversion in onLevel.
+    const plant = card(0.5);
+    foliageModel(plant, { translucency: 0.6 });
+    const converted = await bake(plant, "hemi");
+    for (const [i, layer] of needles.layers.entries()) {
+      expect(layer.mipmaps[0]?.every((byte, j) => byte === converted.layers[i]?.mipmaps[0]?.[j])).toBe(true);
+    }
+    expect(centres(needles, 0).at(-1)?.normal[0]).toBeGreaterThan(0.9);
     // Summed coverage: partial texels count by their share.
     const cover = (impostor: Impostor, m: number) => base(impostor, m).reduce((sum, v, i) => (i % 4 === 3 ? sum + v : sum), 0);
     for (const m of [0, 2]) {
+      expect(Math.abs(red(needles, m) - red(solid, m))).toBeLessThan(3);
       expect(cover(needles, m) / cover(solid, m)).toBeGreaterThan(0.15);
       expect(cover(needles, m) / cover(solid, m)).toBeLessThan(0.35);
     }

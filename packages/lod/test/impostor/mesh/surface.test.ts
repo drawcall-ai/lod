@@ -16,30 +16,32 @@ import {
   type Node,
   type Object3D,
 } from "three/webgpu";
-import { dot, normalView, saturate, vec3 } from "three/tsl";
+import { dot, normalView, roughness, saturate, vec3, vec4 } from "three/tsl";
 import { expect, it } from "vitest";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
 import type { Impostor } from "../../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../../src/impostor/mesh/index.js";
 import { cosine } from "../../../src/impostor/mesh/surface.js";
+import { foliageLevels } from "../../../src/foliage.js";
 import { readBytes } from "../../../src/bake.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer } from "../../renderer.js";
 import { lodOf } from "../../instances.js";
 import { must } from "../../must.js";
 
-function atlas(normalDepth = [128, 128, 255, 128]): Impostor {
+function atlas(normalDepth = [128, 128, 255, 128], { size = 16, frames = 4, base = [32, 200, 64, 255], orm = [255, 191, 0, 255] } = {}): Impostor {
   return {
     version: 4,
     layout: "full",
-    frames: 4,
-    size: 16,
+    frames,
+    size,
     box: [-1, -1, -1, 1, 1, 1],
     halfSize: 1.5,
     maps: ["base", "normalDepth", "orm"],
-    layers: [[32, 200, 64, 255], normalDepth, [255, 191, 0, 255]].map((pixel) => ({
+    layers: [base, normalDepth, orm].map((pixel) => ({
       format: RGBAFormat,
-      mipmaps: [16, 8, 4].map((size) => {
-        const data = new Uint8Array(size * size * 4);
+      mipmaps: Array.from({ length: Math.log2(size / frames) + 1 }, (_, m) => {
+        const width = size >> m;
+        const data = new Uint8Array(width * width * 4);
         for (let index = 0; index < data.length; index += 4) data.set(pixel, index);
         return data;
       }),
@@ -67,6 +69,50 @@ it("samples the selected frames when the requested mip exceeds the atlas chain",
   } finally {
     renderer.setRenderTarget(null);
     target.dispose();
+    mesh.dispose();
+  }
+});
+
+it("keeps the native mip at an exact view even when its neighbour is oblique", { timeout: GPU_TIMEOUT }, async () => {
+  // The +Z corner has all the weight. Its diagonal neighbour looks nearly straight down.
+  const data = atlas(undefined, { size: 256, frames: 4, base: [0, 255, 0, 255] });
+  for (const level of must(data.layers[0]).mipmaps.slice(1)) {
+    for (let i = 0; i < level.length; i += 4) level.set([255, 0, 0, 255], i);
+  }
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi" }, 1, { mipBias: 0 });
+  const h = data.halfSize;
+  const camera = new OrthographicCamera(-h, h, h, -h, 0.1, 10);
+  camera.position.z = 4;
+  try {
+    const pixels = await render(new Scene().add(mesh, new AmbientLight(0xffffff, 3)), camera);
+    const centre = (32 * 64 + 32) * 4;
+    expect(pixels[centre]).toBeLessThan(3);
+    expect(pixels[centre + 1]).toBeGreaterThan(200);
+  } finally {
+    mesh.dispose();
+  }
+});
+
+it("blends continuously when the nearest parallax view changes", { timeout: GPU_TIMEOUT }, async () => {
+  // The right column of a 2×2 hemisphere runs from +X (red) to +Z (green).
+  const data = atlas(undefined, { frames: 2, base: [0, 255, 0, 255] });
+  const base = must(must(data.layers[0]).mipmaps[0]);
+  for (let i = 0; i < base.length / 2; i += 4) base.set([255, 0, 0, 255], i);
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi" }, 1, { parallax: 1 });
+  const scene = new Scene().add(mesh, new AmbientLight(0xffffff, Math.PI));
+  const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 10);
+  try {
+    for (const x of [3.01, 2.99]) {
+      camera.position.set(x, 0, 3);
+      camera.lookAt(0, 0, 0);
+      const pixels = await render(scene, camera);
+      const centre = (32 * 64 + 32) * 4;
+      const red = must(pixels[centre]);
+      const green = must(pixels[centre + 1]);
+      expect(red + green).toBeGreaterThan(200);
+      expect(Math.abs(red - green)).toBeLessThan(5);
+    }
+  } finally {
     mesh.dispose();
   }
 });
@@ -141,6 +187,22 @@ async function blueLit(normalDepth: number[], from: [number, number, number], te
   }
 }
 
+it("keeps the normal and roughness of a smooth surface after RGB8 rounding", { timeout: GPU_TIMEOUT }, async () => {
+  // (0.6, 0, 0.8) rounded to bytes. Treating its length as variance shifts the reflection.
+  const data = atlas([204, 128, 229, 128], { orm: [255, 51, 0, 255] });
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi" });
+  mesh.material.outputNode = vec4(normalView.x, normalView.z, roughness, 1);
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+  camera.position.z = 4;
+  try {
+    const pixels = await render(new Scene().add(mesh, new AmbientLight()), camera);
+    const centre = (32 * 64 + 32) * 4;
+    for (const [i, expected] of [153, 204, 51].entries()) expect(Math.abs(must(pixels[centre + i]) - expected)).toBeLessThanOrEqual(1);
+  } finally {
+    mesh.dispose();
+  }
+});
+
 it("gives a lighting term of an app's own how far a texel's normals agree", { timeout: GPU_TIMEOUT }, async () => {
   // Normals agreeing 0.3 toward the camera, the sun straight behind: a share of the leaves is back-lit, not all.
   const shade = (term: (mesh: ImpostorMesh, direction: Node<"vec3">) => Node<"float">) => blueLit([128, 128, 166, 128], [0, 0, -5], term);
@@ -149,6 +211,59 @@ it("gives a lighting term of an app's own how far a texel's normals agree", { ti
   expect(unit).toBeGreaterThan(200);
   expect(spread).toBeGreaterThan(40);
   expect(spread).toBeLessThan(unit * 0.75);
+});
+
+it("keeps foliage gaps stable across a subpixel pan", { timeout: GPU_TIMEOUT }, async () => {
+  // Half coverage everywhere, viewed head-on at two texels per pixel.
+  const data = atlas(undefined, { size: 256, base: [255, 255, 255, 128], orm: [255, 191, 255, 255] });
+  data.halfSize = 1;
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 5, foliage: "orm" });
+  foliageLevels(mesh, { translucency: 0.6 });
+  const scene = new Scene().add(mesh, new AmbientLight(0xffffff, 3));
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
+  camera.position.z = 8;
+  const target = new RenderTarget(32, 32, { samples: 4 });
+  async function mask(offset: number) {
+    camera.setViewOffset(32, 32, offset, 0, 32, 32);
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    const pixels = await readBytes(renderer, target, 0);
+    return pixels.filter((_, i) => i % 4 === 0).map((red) => Number(red > 128));
+  }
+  try {
+    const a = await mask(0.48);
+    const b = await mask(0.52);
+    const bright = a.filter(Boolean).length;
+    expect(bright).toBeGreaterThan(a.length / 4);
+    expect(bright).toBeLessThan((3 * a.length) / 4);
+    expect(a.filter((value, i) => value !== b[i]).length).toBeLessThan(a.length / 8);
+  } finally {
+    renderer.setRenderTarget(null);
+    target.dispose();
+    mesh.dispose();
+  }
+});
+
+it("places backlit glints where the baked leaves tilt toward the sun", { timeout: GPU_TIMEOUT }, async () => {
+  // A black canopy, so only specular is visible. In the +Z frame a patch left of centre
+  // tilts upward. Everywhere else the fine and coarse normals point the same way.
+  const data = atlas([128, 128, 191, 128], { size: 512, frames: 8, base: [0, 0, 0, 255], orm: [255, 191, 255, 255] });
+  const normals = must(must(data.layers[1]).mipmaps[0]);
+  for (let y = 476; y < 484; y++) for (let x = 464; x < 472; x++) normals.set([128, 255, 128, 128], (y * data.size + x) * 4);
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 5, foliage: "orm", specular: [0, 0, 0, 0] });
+  foliageLevels(mesh, { translucency: 0.6 });
+  const sun = new DirectionalLight(0xffffff, 3);
+  sun.position.set(0, 0.3, -1);
+  const camera = new OrthographicCamera(-3, 3, 3, -3, 0.1, 20);
+  camera.position.z = 8;
+  try {
+    const pixels = await render(new Scene().add(mesh, sun), camera);
+    const red = pixels.filter((_, i) => i % 4 === 0);
+    expect(red[32 * 64 + 26]).toBeGreaterThan(32);
+    expect(red.some((value, i) => value > 32 && (i % 64 < 24 || i % 64 >= 28))).toBe(false);
+  } finally {
+    mesh.dispose();
+  }
 });
 
 it("glares in a low sun ahead only where a texel's normals agree", { timeout: GPU_TIMEOUT }, async () => {

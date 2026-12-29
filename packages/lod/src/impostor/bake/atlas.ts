@@ -8,7 +8,7 @@ import type { BakedMip } from "./sheet.js";
  * texel's coverage. The bake stores the normals two ways (see its materials): the maps hold the surface's own normals,
  * `turned` the shading normals turned toward the camera, each with the share of the surface that shades with the
  * normal rather than its opposite (in orm.a). One way serves the whole impostor, as texels filtered together must mean
- * the same thing.
+ * the same thing. Texels containing leaves use the same result in both slots (see the sheet resolver).
  */
 export class ImpostorAtlasMip {
   readonly size: number;
@@ -58,13 +58,19 @@ export class ImpostorAtlasMip {
     return sum;
   }
 
-  /** Use the turned normals: write them over the own normals and their shares. */
-  useTurned(): void {
+  /** Select the normals and pack the channels together that will share a compression block. */
+  pack(turned: boolean, split: boolean): void {
+    if (!turned && !split) return;
     const normalDepth = this.layer("normalDepth");
     const orm = this.layer("orm");
+    const source = turned ? this.turned : normalDepth;
     for (let i = 0; i < this.turned.length; i += 4) {
-      for (let k = 0; k < 3; k++) normalDepth[i + k] = this.turned[i + k] ?? 0;
-      orm[i + 3] = this.turned[i + 3] ?? 0;
+      const y = source[i + 1] ?? 0;
+      const front = (turned ? this.turned : orm)[i + 3] ?? 0;
+      normalDepth[i] = source[i] ?? 0;
+      normalDepth[i + 1] = split ? front : y;
+      normalDepth[i + 2] = source[i + 2] ?? 0;
+      orm[i + 3] = split ? y : front;
     }
   }
 }

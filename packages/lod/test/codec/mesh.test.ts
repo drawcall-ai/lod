@@ -22,7 +22,8 @@ import { decodeMeshAsync, encodeMeshAsync } from "../../src/codec/mesh.js";
 import { readMips } from "../../src/codec/readback.js";
 import { sizeOf } from "../../src/textures.js";
 import { finestMips } from "../../src/codec/density.js";
-import { Foliage, foliage } from "../../src/foliage.js";
+import { Foliage } from "../../src/foliage.js";
+import { Foliage as ScriptFoliage, foliage } from "../../dist/index.js";
 import { mipmaps } from "../../src/mips.js";
 import { bakeRenderer } from "../renderer.js";
 import { must } from "../must.js";
@@ -118,10 +119,12 @@ describe("mesh codec", () => {
 
   it("refuses a material it cannot store faithfully, saying why", async () => {
     class Custom extends MeshStandardMaterial {}
+    class CustomLeaf extends Foliage {}
     const nodes = new MeshStandardNodeMaterial();
     nodes.colorNode = color(0xff0000);
     for (const [material, reason] of [
       [new Custom(), /class of its own/],
+      [new CustomLeaf(), /class of its own/],
       [nodes, /node colorNode.*dropNodes/],
       [Object.assign(new MeshStandardMaterial(), { tint: 1 }), /tint, which its class does not have/],
     ] as const)
@@ -129,8 +132,9 @@ describe("mesh codec", () => {
   });
 
   it("stores foliage as its values, and node materials without their nodes when asked to", async () => {
-    // Foliage makes its nodes again.
-    const leaf = foliage(new Foliage().copy(new MeshStandardMaterial({ map: gradient(4), alphaTest: 0.5 })), { translucency: 0.4 });
+    // A GLTS script can supply a different copy of Foliage. The decoder recreates its nodes.
+    const leaf = foliage(new ScriptFoliage().copy(new MeshStandardMaterial({ map: gradient(4), alphaTest: 0.5 })), { translucency: 0.4 });
+    expect(leaf).not.toBeInstanceOf(Foliage);
     const leaves = await decodedMesh(await encodeMeshAsync(new Mesh(new PlaneGeometry(), leaf), { renderer: bakeRenderer }));
     if (!(leaves.material instanceof Foliage)) throw new Error("expected foliage");
     expect([leaves.material.translucency, leaves.material.tint.getHex(), leaves.material.opacityNode === null]).toEqual([0.4, leaf.tint.getHex(), false]);

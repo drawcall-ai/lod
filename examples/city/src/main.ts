@@ -6,6 +6,8 @@
 // ?ratio=<n> overrides the native device pixel ratio.
 // ?timing enables GPU timings in the overlay; ?shot enables them too, for scripts/tour.ts.
 // ?wind=0 builds vegetation without wind, for a static performance baseline.
+// ?fir, ?tree and ?tree=back start paused on a single tree. Compare levels at a fixed pose or scrub for distance.
+// ?time=<seconds> opens the tour paused at that point.
 // Forests and ground cover are planted on the GPU in the tiles near the camera (world/near-tiles.ts, world/planting.ts).
 // window.city exposes the tour and frame measurements to scripts/tour.ts.
 import * as THREE from "three/webgpu";
@@ -29,7 +31,9 @@ import { houses } from "./world/houses.ts";
 import { NearTiles } from "./world/near-tiles.ts";
 import { CachedPlanLoader } from "./world/plan/loader.ts";
 import { plan } from "./world/plan.ts";
-import { manager } from "./loading.ts";
+import { manager, scripts } from "./loading.ts";
+import { sourceBox } from "./world/bounds.ts";
+import { lodOf } from "./world/scatter.ts";
 import { props } from "./world/props.ts";
 import { roads } from "./world/roads.ts";
 import { TerrainMesh } from "./world/terrain-mesh.ts";
@@ -120,6 +124,14 @@ const creek = water(world.terrain);
 scene.add(streets, creek);
 
 const [buildings, forest, objects, corn, herbage] = await content;
+const broadleaf = params.has("tree");
+const tree = broadleaf || params.has("fir") ? await scripts.loadAsync(broadleaf ? "/small-tree/index.glts" : "/fir-sapling/index.glts?variant=a") : undefined;
+if (tree) {
+  tree.position.set(-128, world.terrain.height(-128, -30), -30);
+  if (broadleaf) tree.scale.setScalar(2.7);
+  forest.add(tree);
+  ui.compare(lodOf(tree));
+}
 loaded("content");
 scene.add(buildings, forest, objects, corn, herbage);
 if (wind) corn.applyWind(wind);
@@ -151,8 +163,19 @@ const kinds = [
 /** What scripts can hide, to measure what each costs: the kinds, the terrain, roads and creek. */
 const parts = [...kinds, { name: "terrain", roots: ground ? [ground] : [] }, { name: "roads", roots: [streets] }, { name: "creek", roots: [creek] }];
 
-const tour = new Tour(route(world, corn.anchors));
-const playback: { time: number; requested?: number; playing: boolean } = { time: 0, playing: !shot };
+function flight() {
+  if (!tree) return route(world, corn.anchors);
+  const target = sourceBox(lodOf(tree).levels).getCenter(new THREE.Vector3()).applyMatrix4(tree.matrixWorld);
+  const backlit = !broadleaf || params.get("tree") === "back";
+  const heading = Math.atan2(-sunward.z, -sunward.x) + (backlit ? 0 : Math.PI);
+  const distances = broadleaf ? [12, 19, 48, 300] : [12, 65, 300];
+  return distances.map((distance, i) => ({ name: `tree at ${distance} m`, time: i * 10, target, distance, heading, pitch: broadleaf ? 0.065 : 0.06 }));
+}
+const tour = new Tour(flight());
+const start = params.get("time");
+const time = Number(start ?? (tree ? 10 : 0));
+if (!Number.isFinite(time) || time < 0 || time > tour.duration) throw new Error(`time must be in [0, ${tour.duration}]`);
+const playback: { time: number; requested?: number; playing: boolean } = { time, playing: !shot && !tree && start === null };
 const fly = new Fly(pipeline.canvas, camera, (at) => at.y - world.terrain.height(at.x, at.z));
 ui.bind(
   {

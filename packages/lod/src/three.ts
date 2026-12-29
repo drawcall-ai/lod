@@ -31,6 +31,7 @@ import {
   type Texture,
 } from "three/webgpu";
 import type { GLTSScene } from "@drawcall/glts";
+import type { Foliage } from "./foliage.js";
 import type { Lod } from "./lod.js";
 import type { ImpostorMesh } from "./impostor/mesh/index.js";
 
@@ -59,6 +60,7 @@ export const isLOD = (
   node: Object3D,
 ): node is Object3D & { isLOD: true; autoUpdate: boolean; readonly levels: ReadonlyArray<{ readonly object?: Object3D; readonly box?: Box3 }> } =>
   flag(node, "isLOD");
+export const isFoliage = (material: Material): material is Foliage => flag(material, "isFoliage");
 export const isStandard = (material: Material): material is MeshStandardMaterial => flag(material, "isMeshStandardMaterial");
 export const isPhysical = (material: Material): material is MeshPhysicalMaterial => flag(material, "isMeshPhysicalMaterial");
 export const isNodeMaterial = (material: Material): material is NodeMaterial => flag(material, "isNodeMaterial");

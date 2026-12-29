@@ -4,7 +4,7 @@ import { frameBasis, frameDirection, type Vec3 } from "../octahedral.js";
 import { checkBakeRenderer, inTurn } from "../../bake.js";
 import { boundingBox, showDetail } from "../../source/detail.js";
 import { ImpostorAtlasMip, meanSpecular } from "./atlas.js";
-import { swapMaterials, type BakeSettings } from "./materials.js";
+import { foliageLayer, swapMaterials, type BakeSettings } from "./materials.js";
 import { bakeAtlas } from "./sheet.js";
 import { sourceForBake } from "./source.js";
 import { fittedHalfSize } from "./fit.js";
@@ -28,22 +28,24 @@ export interface BakeImpostorOptions {
    * drawn at, when that is above the height where it is sharp (its default maxPixels).
    * Larger, it shows its top mip magnified, which then reads the source's textures as
    * sharp as they are at this height, not with the look of their small mips, and the
-   * levels below average it. Alpha-tested materials are read at full detail at every
-   * size, which holds their cut-out's coverage.
+   * levels below average it. With "msaa" the source always shades at the native frame size.
    * Default: the height where it is sharp (see `texelPixels`, and `framePixels` for a
    * CachedLodLoader level).
    */
   maxPixels?: number;
   /**
-   * bake an emissive layer; default: when any material emits. It is stored as 0..1
-   * sRGB, so emissive * emissiveIntensity above 1 is clipped.
+   * Bake emission when any material emits, clipped to 0..1 sRGB. An asset with both metal and
+   * leaves uses this layer’s alpha even with emission disabled.
    */
   emissive?: boolean;
   /**
-   * renders per output pixel per axis, for smooth edges: a power of two; default 2. Textures
-   * are read at the size of a top mip output pixel, as multisampling does.
+   * Samples per texel per axis, a power of two (default 2). At 1, a frame drawn at native
+   * size uses the source's texture filtering and cut-out. Supersampled frames keep full
+   * resolution for cut-outs and filter leaf shading at the handoff size.
+   * "msaa" shades at native resolution with four coverage samples per texel.
+   * Use it to match a multisampled source, including its alpha-to-coverage.
    */
-  supersample?: number;
+  supersample?: number | "msaa";
 }
 
 /**
@@ -60,7 +62,7 @@ export interface BakeImpostorOptions {
  * Each frame is an orthographic look at the bounding-box centre, rendered once at the top
  * mip level's size; every smaller level averages the same samples. The object's materials are
  * rendered unlit into one target per map: base colour + coverage, object-space normal +
- * depth, occlusion/roughness/metalness and, if needed, emissive. A material that changes
+ * depth, occlusion/roughness/metalness, and leaf share and emission where present. A material that changes
  * three's default specular adds the object's mean specular (see `Impostor.specular`).
  * Custom lighting behavior is not baked; the resulting surface is lit at draw time.
  */
@@ -83,10 +85,12 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   const layout = options.layout ?? "full";
   const frames = options.frames ?? (layout === "hemi" ? 12 : 16);
   const resolution = options.resolution ?? 128;
-  const supersample = options.supersample ?? 2;
+  const sampling = options.supersample ?? 2;
+  const msaa = sampling === "msaa";
+  const supersample = msaa ? 1 : sampling;
   if (!Number.isInteger(frames) || frames < 2) throw new Error("bakeImpostor: frames must be an integer >= 2");
   if (!Number.isFinite(resolution) || resolution < 4) throw new Error("bakeImpostor: resolution must be a number >= 4");
-  if (!Number.isInteger(Math.log2(supersample))) throw new Error("bakeImpostor: supersample must be a power of two");
+  if (supersample < 1 || !Number.isInteger(Math.log2(supersample))) throw new Error('bakeImpostor: supersample must be a power of two or "msaa"');
   if (options.maxPixels !== undefined && !(options.maxPixels > 0)) throw new Error("bakeImpostor: maxPixels must be > 0");
   const cell = 2 ** Math.floor(Math.log2(resolution));
 
@@ -108,16 +112,19 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   const halfSize = fittedHalfSize(source, centre, directions) * (1 + PAD);
 
   const distance = 2 * radius + 1e-3;
-  // Textures are read at the size of a top mip texel, or of a pixel at maxPixels if that is smaller. Alpha-tested
-  // materials read theirs at full detail (see `swapMaterials`).
   const sharp = texelPixels({ size: cell * frames, frames, box, halfSize });
+  const magnification = msaa ? 1 : Math.max(1, (options.maxPixels ?? sharp) / sharp);
+  const foliage = foliageLayer(source);
   const settings: BakeSettings = {
+    foliage,
+    emissive: options.emissive,
     distance,
     radius,
-    textureBias: Math.log2(supersample) - Math.log2(Math.max(1, (options.maxPixels ?? sharp) / sharp)),
+    msaa,
+    textureBias: supersample === 1 && magnification === 1 ? undefined : Math.log2(supersample / magnification),
   };
   const swapped = swapMaterials(source, settings);
-  const emissive = options.emissive ?? swapped.emits;
+  const emissive = foliage === "emissive" || (options.emissive ?? swapped.emits);
   const maps: ImpostorMap[] = emissive ? [...MAPS] : ["base", "normalDepth", "orm"];
 
   const scene = new Scene();
@@ -149,7 +156,8 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   });
   let baked;
   try {
-    baked = await bakeAtlas(maps, swapped.specular, frames, cell, supersample, renderer, scene, camera, frameCameras);
+    const mask = msaa && swapped.materials.some((material) => material.alphaToCoverage);
+    baked = await bakeAtlas(maps, swapped.specular, foliage, frames, cell, { supersample, msaa, mask }, renderer, scene, camera, frameCameras);
   } finally {
     for (const material of swapped.materials) material.dispose();
   }
@@ -157,7 +165,8 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   if (!mips.some((mip) => mip.covered())) throw new Error("bakeImpostor: nothing visible was baked");
   const agreements = mips.map((mip) => mip.agreement());
   const sum = (way: "own" | "turned") => agreements.reduce((total, agreement) => total + agreement[way], 0);
-  if (sum("turned") > sum("own")) for (const mip of mips) mip.useTurned();
+  const turned = sum("turned") > sum("own");
+  for (const mip of mips) mip.pack(turned, !!foliage);
 
   const layers = maps.map((map, i) => ({
     format: RGBAFormat,
@@ -167,7 +176,8 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
       return layer;
     }),
   }));
-  const impostor: Impostor = { version: 4, layout, frames, size: cell * frames, box, halfSize, maps, layers };
+  const impostor: Impostor = { version: foliage ? 6 : 4, layout, frames, size: cell * frames, box, halfSize, maps, layers };
+  if (foliage) impostor.foliage = foliage;
   const [top] = mips;
   if (!top) throw new Error("bakeImpostor: no mip levels");
   if (baked.specular) impostor.specular = meanSpecular(baked.specular, top);
