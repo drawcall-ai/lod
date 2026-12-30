@@ -4,7 +4,6 @@ import {
   BoxGeometry,
   DirectionalLight,
   Group,
-  InstancedMesh,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -15,7 +14,6 @@ import {
   PointLight,
   RenderTarget,
   Scene,
-  StorageInstancedBufferAttribute,
   Vector3,
   type Camera,
   type Object3D,
@@ -26,11 +24,12 @@ import type { Impostor } from "../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { Lod } from "../../src/lod.js";
 import { readBytes } from "../../src/bake.js";
-import { isMesh } from "../../src/three.js";
+import { isLod, isMesh } from "../../src/three.js";
 import { Wind } from "../../src/wind/index.js";
 import { fadeSourceOf } from "../../src/levels/fade.js";
 import { GPU_TIMEOUT, bakeRenderer, render as draw, renderer, renderLod } from "../renderer.js";
 import { lodOf } from "../instances.js";
+import { must } from "../must.js";
 
 /** Asymmetric, with a child transform: every part must use the same root-space sway. */
 function plant(): Group {
@@ -43,6 +42,9 @@ function plant(): Group {
 
 /** `plant()` sheared as a wind of amplitude 0.9 over its 3-unit height at full swing (time 1, speed 0.25) shears it. */
 const SHEAR = () => new Matrix4().makeShear(0, 0, 0.3, 0, 0, 0);
+
+/** `object` as the only level of a Lod, which is what a Wind sways. */
+const alone = (object: Object3D) => new Lod([{ object }]);
 
 let atlas: Promise<Impostor> | undefined;
 const baked = () => (atlas ??= bakeImpostor(plant(), bakeRenderer, { resolution: 128, layout: "full" }));
@@ -81,13 +83,6 @@ async function render(object: Object3D, camera: Camera = aside(), lit = false): 
   return pixels;
 }
 
-/** How many pixels `pixels` covers, by alpha. */
-function covered(pixels: Uint8Array): number {
-  let count = 0;
-  for (let i = 3; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 128) count++;
-  return count;
-}
-
 /** Shared coverage over either's coverage, by alpha; both must cover something. */
 function overlap(a: Uint8Array, b: Uint8Array): number {
   let both = 0;
@@ -110,10 +105,12 @@ const CASTERS = 1;
  * alpha 255 where the ground is darker than lit.
  */
 async function shadowOf(object: Object3D, light: DirectionalLight | PointLight): Promise<Uint8Array> {
+  // A Lod draws nothing in the render it learns its renderer in, and three draws a shadow map once a frame.
+  await render(object);
   renderer.shadowMap.enabled = true;
   object.traverse((node) => {
     node.castShadow = true;
-    if (isMesh(node)) node.layers.set(CASTERS);
+    if (isMesh(node) || isLod(node)) node.layers.set(CASTERS);
   });
   light.castShadow = true;
   light.shadow.mapSize.set(512, 512);
@@ -136,22 +133,21 @@ async function shadowOf(object: Object3D, light: DirectionalLight | PointLight):
 
 describe("Wind", { timeout: GPU_TIMEOUT }, () => {
   it("shares the wind shader between Winds, each swaying by its own clock", async () => {
-    const first = new ImpostorMesh(await baked());
-    const second = first.clone();
+    const card = new ImpostorMesh(await baked());
+    const first = alone(card);
+    const second = alone(card);
     const a = new Wind();
     const b = new Wind();
     a.apply(first, { amplitude: 0.9 });
-    const version = first.material.version;
-    const deformation = first.material.deformNode;
+    const version = card.material.version;
     b.apply(second, { amplitude: 0.9 });
-    expect(first.material.version).toBe(version);
-    expect(second.material.deformNode).toBe(deformation);
+    expect(card.material.version).toBe(version);
     a.time = 1;
     const moving = await render(first);
     expect(overlap(moving, await render(second))).toBeLessThan(0.95);
     b.time = 1;
     expect(overlap(moving, await render(second))).toBeGreaterThan(0.99);
-    for (const object of [first, second]) object.dispose();
+    for (const object of [first, second, card]) object.dispose();
   });
 
   it.each([false, true])("transforms normals and positions like a sheared real mesh (placed child: Lod)", async (placedChild) => {
@@ -164,12 +160,16 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
       source.scale.set(1.1, 0.8, 0.7);
     }
     source.updateMatrix();
-    const root = placedChild ? new Group().add(source) : source;
-    const reference = new Mesh(geometry.clone().applyMatrix4(source.matrix).applyMatrix4(SHEAR()), material);
+    const lod = alone(placedChild ? new Group().add(source) : source);
+    // The sway starts at the source's lowest point and is full at its highest.
+    const { min, max } = new Box3().setFromObject(source, true);
+    const slope = 0.9 / (max.y - min.y);
+    const shear = new Matrix4().makeShear(0, 0, slope, 0, 0, 0).premultiply(new Matrix4().makeTranslation(-slope * min.y, 0, 0));
+    const reference = new Mesh(geometry.clone().applyMatrix4(source.matrix).applyMatrix4(shear), material);
     const wind = new Wind({ direction: [1, 0], speed: 0.25 });
-    wind.apply(root, { amplitude: 0.9, baseY: 0, height: 3 });
+    wind.apply(lod, { amplitude: 0.9 });
     wind.time = 1;
-    const actual = await render(root, aside(), true);
+    const actual = await render(lod, aside(), true);
     const expected = await render(reference, aside(), true);
     expect(overlap(actual, expected)).toBeGreaterThan(0.99);
     let error = 0;
@@ -193,7 +193,7 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     };
     const lod = new Lod([level]);
     const wind = new Wind({ direction: [1, 0], speed: 0.25 });
-    wind.apply(lod, { amplitude: 0.9, baseY: 0, height: 3 });
+    wind.apply(lod, { amplitude: 0.9 });
     wind.time = 1;
     const camera = new PerspectiveCamera(30, 1, 0.1, 100);
     camera.position.set(0, 1.5, 12);
@@ -249,12 +249,6 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     }
   });
 
-  it("sways a mesh from one wind root only", () => {
-    const mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
-    new Wind().apply(mesh, { amplitude: 0.1 });
-    expect(() => new Wind().apply(new Group().add(mesh), { amplitude: 0.1 })).toThrow("Wind: a mesh already belongs to a wind root");
-  });
-
   it("switches a swaying Lod's levels at the heights of its resting source", () => {
     const cube = () => new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
     const heights = [410, 399, 381, 359, 101, 99, 95, 89];
@@ -286,10 +280,7 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     const mesh = () => new Mesh(new BoxGeometry(0.7, 3, 0.7).translate(0, 1.5, 0), new MeshStandardMaterial());
     const diameter = Math.hypot(0.7, 3, 0.7);
     const distance = Math.sqrt(((diameter * 128) / (2 * Math.tan(Math.PI / 6) * 60 * (1 - Lod.fade / 2))) ** 2 - 1);
-    const lod = lodOf(
-      [{ object: mesh() }, { object: mesh() }],
-      [new Matrix4().makeTranslation(-1, 0, distance / 2), new Matrix4().makeTranslation(1, 0, 0)],
-    );
+    const lod = lodOf([{ object: mesh() }, { object: mesh() }], [new Matrix4().makeTranslation(-1, 0, distance / 2), new Matrix4().makeTranslation(1, 0, 0)]);
     const coarse = lod.levels[1];
     if (!coarse) throw new Error("missing coarse level");
     coarse.maxPixels = 60;
@@ -311,23 +302,24 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     lod.dispose();
   });
 
-  it("pads an InstancedMesh's bounds for sway after its matrices change, and refuses one without storage matrices", () => {
-    const standalone = new InstancedMesh(new BoxGeometry(0.5, 3, 0.5).translate(0, 1.5, 0), new MeshStandardMaterial(), 1);
-    standalone.instanceMatrix = new StorageInstancedBufferAttribute(new Float32Array(new Matrix4().elements), 16);
-    standalone.computeBoundingSphere();
-    const restRadius = standalone.boundingSphere?.radius ?? 0;
-    new Wind().apply(standalone, { amplitude: 0.8 });
-    const movingRadius = standalone.boundingSphere?.radius ?? 0;
-    expect(movingRadius).toBeGreaterThan(restRadius);
-    standalone.setMatrixAt(0, new Matrix4().makeTranslation(10, 0, 0));
-    standalone.computeBoundingSphere();
-    expect(standalone.boundingSphere?.radius).toBeCloseTo(movingRadius);
-    expect(standalone.boundingSphere?.center.x).toBeCloseTo(10);
-    expect(() => new Wind().apply(new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 1), { amplitude: 1 })).toThrow(
-      /StorageInstancedBufferAttribute/,
-    );
-    standalone.geometry.dispose();
-    standalone.material.dispose();
+  it.each([
+    ["roots", 1, 0.6],
+    ["a hanging top", 3, 0.9],
+  ])("keeps the anchor height of %s still and moves the farthest height by the amplitude", async (_, anchorY, amplitude) => {
+    const wind = new Wind({ speed: 0.25 });
+    const lod = alone(plant());
+    wind.apply(lod, { amplitude, anchorY });
+    wind.time = 1;
+    // Both sway by 0.3 per unit of height, as SHEAR does.
+    const reference = plant();
+    reference.matrixAutoUpdate = false;
+    reference.matrix
+      .makeTranslation(0, anchorY, 0)
+      .multiply(SHEAR())
+      .multiply(new Matrix4().makeTranslation(0, -anchorY, 0));
+    expect(overlap(await render(lod.clone()), await render(reference))).toBeGreaterThan(0.99);
+    expect(overlap(await render(lod), await render(reference))).toBeGreaterThan(0.99);
+    lod.dispose();
   });
 
   it("measures authored source matrices when inferring the sway base", async () => {
@@ -352,9 +344,9 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it.each(["mesh", "impostor"])("lets the %s sway on camera while casting its rest pose", async (kind) => {
-    const caster = kind === "mesh" ? plant() : new ImpostorMesh(await baked());
+    const caster = alone(kind === "mesh" ? plant() : new ImpostorMesh(await baked()));
     const wind = new Wind({ animateShadows: false });
-    wind.apply(caster, { amplitude: 0.9, baseY: 0, height: 3 });
+    wind.apply(caster, { amplitude: 0.9 });
     const light = new DirectionalLight(0xffffff, 3);
     light.position.set(4, 6, 3);
     const atRest = await render(caster);
@@ -363,7 +355,7 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     const shadow = await shadowOf(caster, light);
     wind.strength = 0;
     expect(overlap(shadow, await shadowOf(caster, light))).toBe(1);
-    if (caster instanceof ImpostorMesh) caster.dispose();
+    caster.dispose();
     light.shadow.dispose();
   });
 
@@ -377,7 +369,8 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     });
     const impostor = await baked();
     const referenceImpostor = new ImpostorMesh(impostor);
-    referenceImpostor.setMatrixAt(0, SHEAR());
+    referenceImpostor.matrixAutoUpdate = false;
+    referenceImpostor.matrix.copy(SHEAR());
     const wind = new Wind({ direction: [1, 0], speed: 0.25 });
     wind.time = 1;
     // A light of its own for every shadow: a light holds the map of the scene it last lit.
@@ -399,53 +392,41 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
       },
     ];
     for (const light of lights) {
-      const source = plant();
-      wind.apply(source, { amplitude: 0.9, baseY: 0, height: 3 });
-      const swaying = new ImpostorMesh(impostor);
-      wind.apply(swaying, { amplitude: 0.9, baseY: 0, height: 3 });
+      const source = alone(plant());
+      wind.apply(source, { amplitude: 0.9 });
+      const swaying = alone(new ImpostorMesh(impostor));
+      wind.apply(swaying, { amplitude: 0.9 });
       const type = light().type;
       expect(overlap(await shadowOf(source, light()), await shadowOf(reference, light())), type).toBeGreaterThan(0.97);
       expect(overlap(await shadowOf(swaying, light()), await shadowOf(referenceImpostor, light())), type).toBeGreaterThan(0.95);
+      source.dispose();
       swaying.dispose();
     }
     referenceImpostor.dispose();
   });
 
-  it("sways placed sources, impostors and their clones alike on one Wind's clock", async () => {
+  it("sways a placed Lod's source, impostor and clone alike on one Wind's clock", async () => {
     const data = await baked();
     const wind = new Wind({ direction: [1, 0.4], speed: 0.6 });
-    const objects = [
-      placed(new Lod([{ object: plant() }, { object: new ImpostorMesh(data) }])),
-      placed(new ImpostorMesh(data)),
-    ];
-    for (const object of objects) {
-      wind.apply(object, { amplitude: 0.9 });
-      const clone = object.clone();
-      const levels = "forceLevel" in object ? [0, 1] : [0];
-      const sourceFrames: Uint8Array[] = [];
-      for (const level of levels) {
-        if ("forceLevel" in object && "forceLevel" in clone) object.forceLevel = clone.forceLevel = level;
-        const frames: Uint8Array[] = [];
-        for (const time of [0.2, 0.9]) {
-          wind.time = time;
-          const pixels = await render(object);
-          if (level === 0) sourceFrames.push(pixels);
-          else {
-            const source = sourceFrames[frames.length];
-            if (!source) throw new Error("missing source frame");
-            // Which object, and which frame covers nothing, should it fail.
-            const why = `${object.constructor.name} at ${time}: ${covered(pixels)} px against the source's ${covered(source)}`;
-            expect(overlap(pixels, source), why).toBeGreaterThan(0.86);
-          }
-          frames.push(pixels);
-          expect(overlap(pixels, await render(clone))).toBeGreaterThan(0.99);
-        }
-        const [a, b] = frames;
-        if (!a || !b) throw new Error("missing cloned wind frames");
-        expect(overlap(a, b)).toBeLessThan(0.95);
+    const lod = placed(new Lod([{ object: plant() }, { object: new ImpostorMesh(data) }]));
+    wind.apply(lod, { amplitude: 0.9 });
+    const clone = lod.clone();
+    const frames: Uint8Array[][] = [];
+    for (const level of [0, 1]) {
+      lod.forceLevel = clone.forceLevel = level;
+      const swayed: Uint8Array[] = [];
+      for (const time of [0.2, 0.9]) {
+        wind.time = time;
+        const pixels = await render(lod);
+        expect(overlap(pixels, await render(clone))).toBeGreaterThan(0.99);
+        swayed.push(pixels);
       }
-      clone.dispose();
-      object.dispose();
+      expect(overlap(must(swayed[0]), must(swayed[1]))).toBeLessThan(0.95);
+      frames.push(swayed);
     }
+    const [source, impostor] = [must(frames[0]), must(frames[1])];
+    source.forEach((pixels, i) => expect(overlap(must(impostor[i]), pixels)).toBeGreaterThan(0.86));
+    clone.dispose();
+    lod.dispose();
   });
 });

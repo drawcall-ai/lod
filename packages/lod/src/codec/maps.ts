@@ -6,14 +6,15 @@ import { applySampling, samplingOf } from "./sampling.js";
 import { readMips } from "./readback.js";
 import { decodeWebP, encodeWebP } from "./webp.js";
 
-// A mesh file's maps: each as WebP images of the mips it draws, and how materials sample it.
+// A mesh file's maps: each as one WebP image, or one per mip where the map has mips of its own, such as a cut-out's that
+// keep its coverage, and how materials sample it.
 
 /** Flags of the textures a map cannot be: a level stores 2D images of 8-bit texels. */
 const UNSUPPORTED = ["isCubeTexture", "isData3DTexture", "isDataArrayTexture", "isCompressedArrayTexture", "isDepthTexture", "isVideoTexture"];
 
 /**
- * Add `maps`, those of `object`'s materials, to `files`, each as WebP images of its mips from the finest `object` shows
- * up to `maxPixels` tall (see `finestMips`) on, as `renderer`, a bake renderer, samples them (see `readMips`). Returns
+ * Add `maps`, those of `object`'s materials, to `files`, each from the finest mip `object` shows up to `maxPixels` tall
+ * (see `finestMips`), the smaller ones only where the map has them: else the GPU makes them at load. Texels are as `renderer`, a bake renderer, samples them (see `readMips`). Returns
  * their metadata. A map that is not a UV-mapped 2D image of 8-bit texels and straight alpha fails.
  */
 export async function writeMaps(maps: readonly Texture[], object: Object3D, maxPixels: number, renderer: Renderer, files: Uint8Array[]): Promise<unknown[]> {
@@ -26,7 +27,8 @@ export async function writeMaps(maps: readonly Texture[], object: Object3D, maxP
   const written: unknown[] = [];
   for (const map of maps) {
     const images: number[] = [];
-    for (const mip of await readMips(map, finest.get(map) ?? 0, renderer)) images.push(files.push(await encodeWebP(mip)) - 1);
+    const mips = await readMips(map, finest.get(map) ?? 0, renderer);
+    for (const mip of map.mipmaps.length > 1 ? mips : mips.slice(0, 1)) images.push(files.push(await encodeWebP(mip)) - 1);
     written.push({ images, ...samplingOf(map) });
   }
   return written;
@@ -44,13 +46,15 @@ export function readMaps(values: unknown, files: readonly Uint8Array[]): Promise
         if (mip.width !== Math.max(1, base.width >> m) || mip.height !== Math.max(1, base.height >> m)) fail("invalid mip size");
       });
       const map = new Texture(base);
-      // three's types leave out mips as image bitmaps, which its WebGPU backend uploads as it does images.
-      Reflect.set(map, "mipmaps", mips);
-      map.generateMipmaps = false;
+      if (mips.length > 1) {
+        // three's types leave out mips as image bitmaps, which its WebGPU backend uploads as it does images.
+        Reflect.set(map, "mipmaps", mips);
+        map.generateMipmaps = false;
+      }
       map.flipY = false;
       applySampling(map, meta);
       map.needsUpdate = true;
-      encodeLater(map, "held");
+      encodeLater(map);
       return map;
     }),
   );

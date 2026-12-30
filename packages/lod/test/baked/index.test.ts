@@ -138,7 +138,6 @@ describe("bakeMesh", { timeout: GPU_TIMEOUT }, () => {
 
   it("refuses ImpostorMeshes, which have no surface to read", async () => {
     const impostor: Impostor = {
-      version: 4,
       layout: "full",
       frames: 4,
       size: 16,

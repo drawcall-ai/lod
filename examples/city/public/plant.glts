@@ -2,12 +2,11 @@ import { disposeRecursive, loadingManager, onDispose, scene } from "@drawcall/gl
 import { foliageModel } from "@drawcall/lod";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { leaves } from "./plant.ts";
 
 const model = new URL(import.meta.url).searchParams.get("model");
 if (!model || !/^[\w-]+\/[\w-]+\.glb$/.test(model)) throw new Error("Expected a plant model in its asset directory");
 const loader = new GLTFLoader(loadingManager).setMeshoptDecoder(MeshoptDecoder);
 const plant = (await loader.loadAsync("./" + model)).scene;
-foliageModel(plant, leaves);
+foliageModel(plant);
 scene.add(plant);
 onDispose(() => disposeRecursive(scene));

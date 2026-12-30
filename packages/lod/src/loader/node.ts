@@ -1,15 +1,15 @@
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
-import type { Canvas } from "@drawcall/webgpu";
 import type { GLTSLoader } from "@drawcall/glts";
 import { resolve as resolveImport } from "import-meta-resolve";
 import { Loader, LoadingManager, WebGPURenderer, type Object3D } from "three/webgpu";
 import { resolvePublicURL } from "@drawcall/cache";
-import { createBakeRenderer, setUpBakeRenderer } from "../bake.js";
+import { createBakeRenderer } from "../bake.js";
+import { bakeWith, type Baker } from "../baker.js";
 import type { BlockFormat } from "../blocks/index.js";
+import type { decodeLevel } from "../derived/file.js";
 import { deviceOf } from "../levels/renderer.js";
 import type { LodLevel } from "../levels/index.js";
-import type { decodeLevel } from "./level.js";
 import { CachedLodLoader as BrowserCachedLodLoader, type CachedLodLoaderOptions } from "./index.js";
 import { normalize, type Ladder, type LodRequest, type LodSource } from "./request.js";
 import { placeholderOrigin, publicPath } from "./url.js";
@@ -27,30 +27,25 @@ import { placeholderOrigin, publicPath } from "./url.js";
  * process. The manager only resolves the request's URL.
  *
  * Each `loadAsync` loads with what it makes for itself, which it frees before resolving, so loads may run concurrently;
- * their bakes take turns on the shared device, freed once the last load running resolves. The levels it returns load
+ * their bakes take turns on the shared device, freed once the last build running ends. The levels it returns load
  * their stored bytes as in browsers, and none holds the source: the source level loads it again when a camera needs it,
- * as the glts CLI's renders of a .glts script that draws a Lod do, through a GLTSLoader freed with what the levels
- * loaded (see `LodLevel.hold`). Workers a source starts, in any load, run until the source ends them.
+ * as the glts CLI's renders of a .glts script that draws a Lod do. Workers a source starts, in any load, run until the
+ * source ends them.
  */
 export class CachedLodLoader extends BrowserCachedLodLoader {
   constructor(manager?: LoadingManager, options: CachedLodLoaderOptions = {}) {
     super(manager, options);
   }
 
-  override loadAsync(request: LodRequest): Promise<LodLevel[]> {
+  override async loadAsync(request: LodRequest): Promise<LodLevel[]> {
     const ladder = normalize(request, this.path, (url) => this.publicPath(this.manager.resolveURL(url)));
-    return session(async () => {
-      const loader = new SessionLoader(this.options, ladder);
-      try {
-        return await loader.loadLevels();
-      } finally {
-        await loader.dispose();
-      }
-    });
+    const loader = new SessionLoader(this.options, ladder);
+    try {
+      return await loader.loadLevels();
+    } finally {
+      await loader.dispose();
+    }
   }
-
-  /** Nothing to free: each load frees what it made. */
-  override async dispose(): Promise<void> {}
 
   /**
    * A `file:` URL in the public directory as its served path; others as in browsers, from an app served at the root:
@@ -64,7 +59,7 @@ export class CachedLodLoader extends BrowserCachedLodLoader {
   }
 }
 
-/** One `loadAsync` of the Node loader: builds every level of `ladder` with a GLTSLoader of its own (bakes: see `newBakeRenderer`). */
+/** One `loadAsync` of the Node loader: builds every level of `ladder` with a GLTSLoader of its own. */
 class SessionLoader extends BrowserCachedLodLoader {
   protected override readonly buildsAll = true;
   private readonly scripts: ScriptLoader;
@@ -75,8 +70,6 @@ class SessionLoader extends BrowserCachedLodLoader {
   ) {
     // An inline source's relative URLs resolve as on a page at the app's root.
     super(publicManager(`${placeholderOrigin}/`), options);
-    // An inline source's own loadAsync calls resolve against the served path of the loader it was given.
-    if (ladder.source) this.setPath(ladder.key);
     // A .glts script resolves its own URLs against itself, after the manager's modifier has seen them as written.
     this.scripts = new ScriptLoader(publicManager(), options.root);
     this.manager.addHandler(/\.glts$/i, this.scripts);
@@ -87,14 +80,8 @@ class SessionLoader extends BrowserCachedLodLoader {
     return this.loadLadder({ ...this.ladder, url: this.ladder.key });
   }
 
-  /** A load an inline source starts gets its own session, keyed on served paths rather than the files they map to. */
-  override loadAsync(request: LodRequest): Promise<LodLevel[]> {
-    return new CachedLodLoader(undefined, this.options).setPath(this.path).loadAsync(request);
-  }
-
-  override async dispose(): Promise<void> {
-    await super.dispose();
-    await this.scripts.dispose();
+  dispose(): Promise<void> {
+    return this.scripts.dispose();
   }
 
   protected override async make(inline: LodSource, name: "source" | "low"): Promise<Object3D> {
@@ -111,18 +98,6 @@ class SessionLoader extends BrowserCachedLodLoader {
     return super.loadAsset(placeholderOrigin + url);
   }
 
-  protected override newBakeRenderer(): Promise<WebGPURenderer> {
-    // A process with a document has WebGPU of its own (see `installPage`): bake on a canvas of that document, as a .glts
-    // script does.
-    if (typeof document !== "undefined") return createBakeRenderer();
-    return bakeRenderer();
-  }
-
-  /** The sessions' renderer is theirs to free (see `session`); a glts host's loader frees its own. */
-  protected override releaseBakeRenderer(renderer: WebGPURenderer): void {
-    if (typeof document !== "undefined") renderer.dispose();
-  }
-
   protected override async adapterFormat(): Promise<BlockFormat> {
     await installPage();
     return super.adapterFormat();
@@ -134,6 +109,31 @@ class SessionLoader extends BrowserCachedLodLoader {
     return super.decode(...args);
   }
 }
+
+/**
+ * What bakes draw with here: in a process with a document, which has WebGPU of its own (see `installPage`), a canvas of
+ * that document, as a .glts script does; else a canvas of @drawcall/webgpu's.
+ */
+bakeWith(async (): Promise<Baker> => {
+  if (typeof document !== "undefined") {
+    const renderer = await createBakeRenderer();
+    return { renderer, dispose: async () => renderer.dispose() };
+  }
+  const { createCanvas } = await webgpu();
+  const canvas = await createCanvas(1, 1);
+  // Three's DOM canvas types exclude native canvases; its constructor checks the actual API.
+  const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas, antialias: false, powerPreference: "high-performance" }]);
+  if (!(renderer instanceof WebGPURenderer)) throw new Error("CachedLodLoader: three did not make a WebGPURenderer");
+  await createBakeRenderer(renderer);
+  warnOnFallback(renderer);
+  return {
+    renderer,
+    dispose: async () => {
+      renderer.dispose();
+      await canvas.dispose();
+    },
+  };
+});
 
 let warnedFallback = false;
 
@@ -214,46 +214,4 @@ const webgpu = () => (imported ??= import("@drawcall/webgpu"));
  */
 async function installPage(): Promise<void> {
   if (typeof document === "undefined") await webgpu();
-}
-
-let users = 0;
-/**
- * What the bakes of the sessions running draw with, made at their first bake: one canvas and renderer, whose device and
- * pipelines every bake shares, its bakes one at a time (see `inTurn`).
- */
-let baker: Promise<{ renderer: WebGPURenderer; canvas: Canvas }> | undefined;
-
-/** The bake renderer of the sessions running. */
-async function bakeRenderer(): Promise<WebGPURenderer> {
-  if (users === 0) throw new Error("CachedLodLoader: baking outside loadAsync");
-  baker ??= makeBaker();
-  return (await baker).renderer;
-}
-
-async function makeBaker(): Promise<{ renderer: WebGPURenderer; canvas: Canvas }> {
-  const { createCanvas } = await webgpu();
-  const canvas = await createCanvas(1, 1);
-  // Three's DOM canvas types exclude native canvases; its constructor checks the actual API.
-  const renderer: unknown = Reflect.construct(WebGPURenderer, [{ canvas, antialias: false, powerPreference: "high-performance" }]);
-  if (!(renderer instanceof WebGPURenderer)) throw new Error("CachedLodLoader: three did not make a WebGPURenderer");
-  await setUpBakeRenderer(renderer);
-  warnOnFallback(renderer);
-  return { renderer, canvas };
-}
-
-/** Run `run` in a session: sessions running together share one canvas and bake renderer, disposed once the last ends. */
-async function session<T>(run: () => Promise<T>): Promise<T> {
-  users++;
-  try {
-    return await run();
-  } finally {
-    if (--users === 0) {
-      const running = baker;
-      baker = undefined;
-      // A baker that failed to make failed the bake that made it.
-      const made = await running?.catch(() => undefined);
-      made?.renderer.dispose();
-      await made?.canvas.dispose();
-    }
-  }
 }

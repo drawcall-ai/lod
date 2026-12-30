@@ -1,5 +1,5 @@
 import { GLTSLoader } from "@drawcall/glts";
-import { Box3, BoxGeometry, LoadingManager, Mesh, MeshBasicMaterial, Scene, Texture } from "three/webgpu";
+import { BoxGeometry, LoadingManager, Mesh, MeshBasicMaterial, Scene, Texture } from "three/webgpu";
 import { expect, it, vi } from "vitest";
 import { disposeRecursive } from "../src/dispose.js";
 import { Lod } from "../src/lod.js";
@@ -64,26 +64,14 @@ it("frees a template's textures but leaves their ImageBitmap to the copies that 
   lod.dispose();
 });
 
-it("leaves given objects to whoever made them, and holds each level once per Lod, a copy included, until disposed", () => {
+it("leaves given objects to whoever made them", () => {
   const source = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
   const freed = vi.fn();
   source.geometry.addEventListener("dispose", freed);
   source.material.addEventListener("dispose", freed);
-  const released = vi.fn();
-  const hold = vi.fn(() => released);
-  const load = vi.fn(async () => new Mesh());
-  const levels = [
-    { object: source, hold },
-    { load, maxPixels: 10, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]), hold },
-  ];
-  const lod = new Lod(levels);
-  const copy = lod.clone();
-  expect(hold).toHaveBeenCalledTimes(2);
+  const lod = new Lod([{ object: source }]);
+  lod.clone().dispose();
   lod.dispose();
-  expect(released).toHaveBeenCalledOnce();
-  copy.dispose();
-  expect(released).toHaveBeenCalledTimes(2);
-  expect(load).not.toHaveBeenCalled();
   expect(freed).not.toHaveBeenCalled();
 });
 

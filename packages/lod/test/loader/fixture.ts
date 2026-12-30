@@ -50,7 +50,6 @@ export const resolvePublicURL = (path: string) => cache.base + path.replace(/^\/
 export function impostorOf(source: Object3D): Impostor {
   const box = boundingBox(source);
   return {
-    version: 4,
     layout: "full",
     frames: 2,
     size: 8,

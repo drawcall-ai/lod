@@ -152,7 +152,8 @@ if (!load)
   throw new Error(
     `grass_medium_01: variant must be tiny_a, tiny_b, tiny_c, tiny_d, tiny_e, tiny_f, small_a, small_b, mid_a, mid_b, mid_c, large_a, large_b, large_c, tall_a, tall_b or tall_c, not ${variant}`,
   );
-const lod = new Lod(await load(), 1, { manager: loadingManager });
+const lod = new Lod(await load());
+lod.manager = loadingManager;
 scene.add(lod);
 onDispose(() => lod.dispose());
 

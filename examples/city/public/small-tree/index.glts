@@ -15,7 +15,8 @@ const levels = await loader.loadAsync({
     { type: "impostor", layout: "hemi", maxPixels: 13, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },
   ],
 });
-const lod = new Lod(levels, 1, { manager: loadingManager });
+const lod = new Lod(levels);
+lod.manager = loadingManager;
 scene.add(lod);
 onDispose(() => lod.dispose());
 

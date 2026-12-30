@@ -89,7 +89,7 @@ const maxPixelsOf = tgpu.fn(
 });
 
 /** The level a `height` px tall object is drawn at: the last one whose maxPixels it fits; level 0 fits any height. */
-export const levelForHeight = tgpu.fn(
+const levelForHeight = tgpu.fn(
   [d.f32, DrawLevels],
   d.i32,
 )((height, levels) => {

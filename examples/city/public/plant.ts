@@ -1,11 +1,7 @@
-import { foliageLevels } from "@drawcall/lod";
 import { DoubleSide, Mesh, type Object3D } from "three/webgpu";
 
-export const leaves = { translucency: 0.6 };
-
-/** Light the leaves on both meshes and impostors. Only taller plants cast shadows. */
+/** Set how a plant's level takes part in shadows: only taller plants cast them. */
 export function plantLevel(object: Object3D, castShadow: boolean): void {
-  foliageLevels(object, leaves);
   object.traverse((node) => {
     node.castShadow = castShadow;
     node.receiveShadow = true;

@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { ImpostorMesh, Lod } from "@drawcall/lod";
+import { Lod } from "@drawcall/lod";
 
 /**
  * The scene's shadow casters by size, so a cascade draws only those whose shadow is at
@@ -58,7 +58,7 @@ export class Casters {
  */
 function ownRadius(mesh: THREE.Mesh): number {
   const { parent } = mesh;
-  if (!(parent instanceof Lod) || mesh instanceof ImpostorMesh) return sphereOf(mesh.geometry, mesh.name).radius;
+  if (!(parent instanceof Lod) || "isImpostorMesh" in mesh) return sphereOf(mesh.geometry, mesh.name).radius;
   // The Lod's sentinel, the one mesh of its own not drawing a level, bounds all the instances: measured as it is.
   if (mesh.geometry instanceof THREE.InstancedBufferGeometry) return sphereOf(mesh.geometry, mesh.name).radius;
   const position = mesh.geometry.getAttribute("position");

@@ -2,10 +2,10 @@ import { Box3, type LoadingManager } from "three/webgpu";
 import { vi } from "vitest";
 import { box } from "../box.js";
 
-// What the tests of a Lod's loading share: the skill's wait for a LoadingManager, and a level whose load waits.
+// What the tests of a Lod's loading share: a host's wait for a LoadingManager, and a level whose load waits.
 
 /**
- * The skill's wait for `manager`: `draw`, wait a frame, and while it is loading, `compile`, `draw` and wait a frame
+ * A host's wait for `manager`: `draw`, wait a frame, and while it is loading, `compile`, `draw` and wait a frame
  * again. Throws once an item fails.
  */
 export async function waitUntilIdle(manager: LoadingManager, draw: () => void, compile?: () => Promise<unknown>): Promise<void> {

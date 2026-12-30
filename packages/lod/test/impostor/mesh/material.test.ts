@@ -24,11 +24,11 @@ import { expect, it, vi } from "vitest";
 import { fadeSourceOf, setFadeSource, type InstanceSlots } from "../../../src/levels/fade.js";
 import type { Lod } from "../../../src/lod.js";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
-import { ImpostorMesh, impostorInstances } from "../../../src/impostor/mesh/index.js";
+import { ImpostorMesh } from "../../../src/impostor/mesh/index.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer, eventually } from "../../renderer.js";
 import { lodOf } from "../../instances.js";
 import { must } from "../../must.js";
-import { drawnMeshes } from "../../instanced/fixture.js";
+import { drawnMeshes, instancesOf } from "../../instanced/fixture.js";
 
 const at = (x: number, y: number, z = 0) => new Matrix4().makeTranslation(x, y, z);
 const camera = () => {
@@ -48,11 +48,10 @@ async function drawingOnly(
   drawn: (camera: Camera) => InstanceSlots | null,
 ): Promise<(camera: Camera) => InstanceSlots | null> {
   const card = must(drawnMeshes(lod)[0]);
-  if (!(card instanceof ImpostorMesh)) throw new Error("not a card");
   const real = drawn(camera);
   if (!real) throw new Error("the card has not sorted yet");
   const listed = new Uint32Array(await renderer.getArrayBufferAsync(real.indices));
-  const matrices = new Float32Array(await renderer.getArrayBufferAsync(card.instanceMatrix));
+  const matrices = new Float32Array(await renderer.getArrayBufferAsync(instancesOf(card).matrices));
   const { elements } = lod.getMatrixAt(only, new Matrix4());
   const index = listed.find((i) => [12, 13, 14].every((e) => matrices[i * 16 + e] === elements[e]));
   if (index === undefined) throw new Error(`instance ${only} is not listed`);
@@ -60,7 +59,7 @@ async function drawingOnly(
   const fades = new StorageBufferAttribute(new Float32Array(listed.length), 1);
   return (other) => {
     const slots = drawn(other);
-    return slots && { indices, fades, args: slots.args };
+    return slots && { indices, fades, draws: slots.draws };
   };
 }
 
@@ -106,8 +105,6 @@ it.each([false, true])(
       let pixels = await render(scene, eye);
       const first = drawnMeshes(left)[0];
       if (!(first instanceof ImpostorMesh)) throw new Error("missing card");
-      expect(first.count).toBe(1);
-      expect(template.count).toBe(1);
       expect(setup).toHaveBeenCalledOnce();
       expect(setup.mock.calls[0]?.[0].object).toBe(first);
       color(pixels, -2, 1, colored ? "red" : "white");
@@ -212,40 +209,6 @@ it("shares shadow shader builds while each Lod holds its own matrix and fade buf
   }
 });
 
-it("holds shared shading's placements and colours separate in direct light", { timeout: GPU_TIMEOUT }, async () => {
-  const source = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
-  const impostor = await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 16 });
-  const template = new ImpostorMesh(impostor);
-  const white = impostorInstances(template, 1, at(-2, -2));
-  const red = impostorInstances(template, 1, at(2, -2));
-  expect(white.material).toBe(red.material);
-  red.setColorAt(0, new Color(1, 0, 0));
-  // Two instances build a shader of their own, with colours.
-  const pair = new ImpostorMesh(impostor, 2);
-  pair.setMatrixAt(0, new Matrix4().makeTranslation(-2, 2, 0));
-  pair.setMatrixAt(1, new Matrix4().makeTranslation(2, 2, 0));
-  pair.setColorAt(0, new Color(1, 1, 1));
-  pair.setColorAt(1, new Color(1, 0, 0));
-  pair.computeBoundingSphere();
-  const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 20);
-  camera.position.set(0, 0, 10);
-  const pixels = await render(new Scene().add(white, red, pair, new AmbientLight(0xffffff, 1), new DirectionalLight(0xffffff, 3)), camera);
-  // Rows bottom-up: a quarter in from either side, a quarter from the bottom or top.
-  const rgb = (x: number, y: number) => Array.from(pixels.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 3));
-  for (const y of [16, 48]) {
-    const [left, right] = [rgb(16, y), rgb(48, y)];
-    expect(left[1]).toBeGreaterThan(60);
-    expect(right[0]).toBeGreaterThan(60);
-    expect(right[1]).toBeLessThan(10);
-  }
-  pair.dispose();
-  white.dispose();
-  red.dispose();
-  template.dispose();
-  source.geometry.dispose();
-  source.material.dispose();
-});
-
 it("holds Lods' shared compiled main and shadow bindings valid when a deferred level installs", { timeout: GPU_TIMEOUT }, async () => {
   const template = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
   template.castShadow = true;
@@ -256,13 +219,13 @@ it("holds Lods' shared compiled main and shadow bindings valid when a deferred l
   card.material.addEventListener("dispose", disposed);
   // Memoized, as a load shared across Lods is to share one object, and the caller's to free once both let go.
   const made = Promise.resolve(card);
-  let holders = 0;
+  let loads = 0;
   const deferred = {
-    hold: () => {
-      holders++;
-      return () => void holders--;
+    load: () => {
+      loads++;
+      return made;
     },
-    load: () => made,
+    unload: () => void loads--,
     maxPixels: 100,
     box: new Box3().setFromArray(data.box),
   };
@@ -312,7 +275,7 @@ it("holds Lods' shared compiled main and shadow bindings valid when a deferred l
     a.dispose();
     b.dispose();
     // Let go once the compiles the renders started have finished with the card.
-    await eventually(() => expect(holders).toBe(0));
+    await eventually(() => expect(loads).toBe(0));
     expect(disposed).not.toHaveBeenCalled();
     card.dispose();
     expect(disposed).toHaveBeenCalledOnce();

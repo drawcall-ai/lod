@@ -1,4 +1,4 @@
-import { DefaultLoadingManager, type LoadingManager, type Renderer } from "three/webgpu";
+import type { LoadingManager, Renderer } from "three/webgpu";
 
 /** How long a held item waits between looks at its renderer's renders (see `look`): a frame's time. */
 const LOOK_MS = 16;
@@ -8,8 +8,6 @@ const LOOK_MS = 16;
  * changed it has returned, so what an app's callback does, such as throw or render, happens outside three's render.
  */
 export class LoadingItem {
-  /** The LoadingManager given; else three's default (see `manager`). */
-  given: LoadingManager | undefined;
   /** The LoadingManager the held item started on, which it ends on. */
   private holding: LoadingManager | undefined;
   /** Whether the Lod was updated since the item's last look at its renderer, the renders then, and whether a look is due. */
@@ -17,13 +15,12 @@ export class LoadingItem {
   private renders = 0;
   private looking = false;
 
-  /** `name` names the item: the Lod and its uuid. */
-  constructor(private readonly name: string) {}
-
-  /** Where the item goes. */
-  get manager(): LoadingManager {
-    return this.given ?? DefaultLoadingManager;
-  }
+  constructor(
+    /** Names the item: the Lod and its uuid. */
+    private readonly name: string,
+    /** The Lod, whose LoadingManager the item starts on. */
+    private readonly lod: { readonly manager: LoadingManager },
+  ) {}
 
   /** A render updated the Lod: the next look at the renderer's renders does not end the item. */
   touch(): void {
@@ -55,7 +52,7 @@ export class LoadingItem {
     if (held === (this.holding !== undefined)) return;
     const { name } = this;
     if (held) {
-      const manager = (this.holding = this.manager);
+      const manager = (this.holding = this.lod.manager);
       queueMicrotask(() => manager.itemStart(name));
       return;
     }

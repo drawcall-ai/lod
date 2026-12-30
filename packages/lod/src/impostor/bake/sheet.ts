@@ -18,7 +18,7 @@ import { Break, Fn, If, Loop, int, ivec2, mrt, screenCoordinate, select, texture
 import { at } from "../../at.js";
 import { readBytes, readFloats, zeroes } from "../../bake.js";
 import { nextTask } from "../../task.js";
-import type { Impostor, ImpostorMap } from "../impostor.js";
+import type { ImpostorMap, LeafLayer } from "../impostor.js";
 import type { Output } from "./materials.js";
 
 // Rendering an atlas: its frames side by side in sheets, which the GPU averages into every mip of the atlas.
@@ -58,7 +58,7 @@ export interface BakedAtlas {
 export async function bakeAtlas(
   maps: readonly ImpostorMap[],
   specular: boolean,
-  foliage: Impostor["foliage"],
+  leafLayer: LeafLayer | undefined,
   frames: number,
   cell: number,
   { supersample, msaa, mask }: { supersample: number; msaa: boolean; mask: boolean },
@@ -80,7 +80,7 @@ export async function bakeAtlas(
   });
   const resolve = resolver(
     renderer,
-    foliage,
+    leafLayer,
     Math.log2(supersample),
     new Map(sheets.flatMap(({ target }) => target.textures.map((texture) => [texture.name, texture] as const))),
   );
@@ -161,7 +161,7 @@ interface SheetFrames {
  * covers (pull-push), so that filtering and mips only ever read the object's own colours, normals and depths near its
  * silhouette; its coverage stays zero.
  */
-function resolver(renderer: Renderer, foliage: Impostor["foliage"], top: number, sheet: Map<string, Texture>) {
+function resolver(renderer: Renderer, leafLayer: LeafLayer | undefined, top: number, sheet: Map<string, Texture>) {
   const level = uniform(0, "int");
   // The sheet's height at `level`, the atlas mip's, and where the sheet's frames start in the atlas, bottom first.
   const sheetHeight = uniform(0, "int");
@@ -196,11 +196,11 @@ function resolver(renderer: Renderer, foliage: Impostor["foliage"], top: number,
   const mean = (name: Output) => {
     const value = average(name);
     if (name === "base") return vec4(value.rgb, coverage);
-    if (!foliage || (name !== "normalDepth" && name !== "turned")) return value;
+    if (!leafLayer || (name !== "normalDepth" && name !== "turned")) return value;
 
     // Leaves use the second normal slot for a weighted sum. Only pure leaf texels at
     // full resolution can use it. For mixed texels both encodings take the first mean.
-    const share = foliage === "orm" ? read("orm", covered).b : read("emissive", covered).a;
+    const share = leafLayer === "orm" ? read("orm", covered).b : read("emissive", covered).a;
     const leaf = read("turned", covered);
     const own = average("normalDepth");
     const use = level.equal(int(top)).and(share.greaterThanEqual(weight));

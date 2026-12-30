@@ -1,13 +1,10 @@
 import {
   Box3,
   Color,
+  DefaultLoadingManager,
   Frustum,
-  Float32BufferAttribute,
   InstancedBufferAttribute,
-  InstancedBufferGeometry,
   Matrix4,
-  Mesh,
-  MeshBasicNodeMaterial,
   Object3D,
   Sphere,
   type Camera,
@@ -20,43 +17,28 @@ import { at } from "./at.js";
 import { disposeCopies } from "./dispose.js";
 import { EncodedLevels, emptyLevels, levelsFrom, type LodLevel, type ThresholdedLevel } from "./levels/index.js";
 import { FADE } from "./levels/draw.js";
-import { fadeSourceOf, type DrawnInstances } from "./levels/fade.js";
+import type { DrawnInstances } from "./levels/fade.js";
 import { levelsToLoad } from "./levels/load.js";
 import { LodLevelLoadManager, type LodEventMap } from "./levels/manager.js";
-import { callDepth, deviceOf, inShadowMap } from "./levels/renderer.js";
-import { rootOf, isScene, isRenderer, isStorageInstanced, sameClass } from "./three.js";
-import { WIND } from "./wind/hooks.js";
-import { copyWind } from "./wind/index.js";
+import { deviceOf, inShadowMap } from "./levels/renderer.js";
+import { isRenderer, isStorageInstanced, sameClass } from "./three.js";
+import { WIND, type Breeze } from "./wind/sway.js";
 import { frustumIn, localCamera, shownBy, type LocalCamera } from "./instanced/camera.js";
 import { Areas, ClusterView, measuredBox, type LodCluster } from "./instanced/clusters.js";
 import { cullIn, emptyCull, type CullDistance } from "./instanced/cull.js";
 import { Instances, measure } from "./instanced/instances.js";
 import { MeshesByLevel, type Drawing } from "./instanced/levels.js";
-import { InstanceLists } from "./instanced/sort.js";
-import { MAX_SURVIVOR_SCALE, instanceLevel } from "./instanced/measure.js";
+import { InstanceLists, sortDue } from "./instanced/sort.js";
+import { instanceLevel } from "./instanced/measure.js";
 import { drawInstances, freeMesh } from "./instanced/meshes.js";
 import { raycastInstances } from "./instanced/raycast.js";
+import { Sentinel } from "./instanced/sentinel.js";
 import { InstanceShape } from "./instanced/shape.js";
-import { collect, take, type Pass } from "./instanced/batch.js";
-
-/** How a Lod is made. */
-export interface LodOptions {
-  /**
-   * Gets an item while levels a camera needs load, compile or fade in, ended once they are complete; three's
-   * `DefaultLoadingManager` without one. Wait for a quiet frame, one in which no item started or ended, rendering (or
-   * compiling) the Scene that holds the Lod a frame apart meanwhile, to capture what a camera sees complete. A Lod its
-   * renderer rendered around for a frame without updating it ends its item, and its next update starts it again.
-   * Renders of other scenes in a separate task can end the item early, and the next update reopens it; a renderer that
-   * only compiles leaves a hidden Lod's item held.
-   */
-  manager?: LoadingManager;
-}
 
 /**
  * Copies of one object at levels of detail, driven like a three InstancedMesh: `instanceMatrix`, `instanceColor`,
- * `count` and `boundingBox`, and `clusters` to cull and choose levels by. Each copy draws the level levelsToDraw gives
- * for its height on screen, switching with dithered fades; each camera's instances are sorted into indirect draws on
- * the GPU. `new Lod(levels)` is one object at the Lod's own transform.
+ * `count` and `boundingBox`, and `clusters` to cull and choose levels by. `new Lod(levels)` is one object at the Lod's
+ * own transform. Each copy draws the level for its height on screen (see `LodLevel`), switching with dithered fades.
  *
  * The attributes are assignable. A CPU attribute's edits draw once its `needsUpdate` is set (within its update ranges,
  * which the Lod takes and clears), as an InstancedMesh's do; edits made before the Lod first draws need no
@@ -64,41 +46,33 @@ export interface LodOptions {
  * frame; a storage colour holds four floats per instance. A matrix of scale 0 draws nothing. Instance matrices may
  * scale arbitrarily; the Lod's own transform and its parents should scale uniformly.
  *
- * Which levels load and which level meshes draw for a camera follow from the instances' bounds: per cluster, its box
- * and scales; without clusters, `boundingBox` around the first `count` instances, else what the CPU measures of a CPU
- * instanceMatrix. With clusters, only their instances draw. A storage instanceMatrix with neither loads levels for every screen size
- * (it warns once). Each camera draws only the instances in its frustum, and each shadow map is a camera of its own: it
- * draws the casters in its frustum, each at the level its texels resolve, as an orthographic camera would (an instance
- * smaller than a texel casts nothing). Thresholds, fades and loading follow `LodLevel`; `cullDistance` thins the
- * instances out with distance. Nothing draws until the coarsest level that draws something has loaded, which loads
- * first; a deferred level loads when a camera needs it, and meanwhile the nearest loaded coarser level draws in its
- * place; one with an `unload` unloads once unused for `unloadAfter` ms. Arriving levels' texture uploads are paced to
- * about one uncompressed 2048² RGBA texture's bytes per frame.
+ * Each camera, a shadow map's included, draws the instances in its frustum and loads the levels they can need, judged
+ * by the instances' bounds: per cluster, its box and scales, and then only the clusters' instances draw; without
+ * clusters, `boundingBox` around the first `count` instances, else what the CPU measures of a CPU instanceMatrix. A
+ * storage instanceMatrix with neither loads levels for every screen size (it warns once). Nothing draws until the
+ * coarsest level that draws something has loaded; from then on the nearest loaded coarser level stands in for a missing
+ * one.
  *
- * It draws with WebGPU only (three's WebGPURenderer on its WebGPU backend, with `indirect-first-instance`), with the
- * first renderer that draws it: it learns of it in that renderer's first frame, which draws nothing of it, and another
- * renderer drawing it is its error. Sequential cameras are supported; a nested render with a camera that the outer
- * render also draws with replaces that camera's instance lists, so exclude the Lod from it with camera layers.
+ * It draws with the first renderer that draws it, three's WebGPURenderer on its WebGPU backend with
+ * `indirect-first-instance`; that renderer's first frame draws nothing of it, and another renderer drawing it is its
+ * error. A nested render with a camera that the outer render also draws with replaces that camera's instances, so
+ * exclude the Lod from it with camera layers.
  *
- * Level templates are cloned, then their meshes are instanced, each keeping its template's renderOrder, castShadow and
- * receiveShadow, as children of the Lod on its layers; it sets each one's `visible` per camera, so hide the Lod itself,
- * never its level meshes. Skinned meshes, InstancedMeshes (except ImpostorMesh), lines, points, sprites and LODs in
- * levels are refused, as are ShaderMaterials; use static meshes with node materials or supported built-in materials.
- * Build a new Lod after adding or moving meshes within a level: geometry is measured at construction or arrival. For
- * external detail, leave level 0 empty and draw the instances that `getLevelAt` reports there.
+ * Levels draw with copies of their meshes, children of the Lod on its layers, each with its template's renderOrder,
+ * castShadow and receiveShadow; the Lod sets their `visible`, so hide the Lod itself. Levels hold static meshes with node
+ * materials or supported built-in ones: skinned meshes, InstancedMeshes, lines, points, sprites, LODs and
+ * ShaderMaterials are refused. Build a new Lod after adding or moving meshes within a level.
  */
 export class Lod extends Object3D<LodEventMap> {
   /** Multiplies every measured height: below 1, cheaper levels take over sooner. */
   static quality = 1;
-  /** Tint every level by its index, to see which level draws where. */
-  static debug = false;
   /** Share of a level's range its fade spans: from `maxPixels × (1 - fade)` up to its `maxPixels`, the finer level draws too. */
   static readonly fade = FADE;
 
   readonly isLOD = true;
   readonly isLod = true;
-  /** Let the renderer call `update` with its camera every frame. */
-  autoUpdate = true;
+  /** Has three call `update` as it renders. */
+  readonly autoUpdate = true;
   /** Draw only this level, without fades, once the coarsest level that draws something has loaded. */
   forceLevel: number | null = null;
   /** The levels, each `object` the template its level meshes are made from while it is loaded (never in the scene). */
@@ -117,9 +91,16 @@ export class Lod extends Object3D<LodEventMap> {
   clusters: LodCluster[] | undefined = undefined;
   /**
    * Set after editing `clusters` in place, the array or a cluster, as three's `needsUpdate`: the next update takes
-   * them in and clears it. Assigning a new array needs no flag; a GPU pass writing a cluster's liveCount neither.
+   * them in and clears it. Assigning a new array needs no flag.
    */
   clustersNeedUpdate = false;
+
+  /**
+   * Gets an item while the Lod is `pending`, for a host that waits on its loads to render meanwhile. An item starts on
+   * the manager assigned then. A Lod its renderer rendered around for a frame without updating it, such as a hidden one,
+   * ends its item until its next update.
+   */
+  manager: LoadingManager = DefaultLoadingManager;
 
   /** The levels as they were given, which a copy is made from. */
   private inputs: readonly LodLevel[] = [];
@@ -129,7 +110,7 @@ export class Lod extends Object3D<LodEventMap> {
   private readonly instances = new Instances();
   /** What the level meshes draw. */
   private readonly drawn: DrawnInstances;
-  /** Around every instance, survivors grown: what every level mesh is culled and boxed by. */
+  /** Around every instance: what every level mesh is culled and boxed by. */
   private readonly bounds = { sphere: new Sphere(), box: new Box3() };
   /** The clusters as the CPU tests them. */
   private readonly areas = new Areas();
@@ -137,33 +118,34 @@ export class Lod extends Object3D<LodEventMap> {
   private readonly view = new ClusterView();
   /** What `cullIn` writes cullDistance into, in this Lod's space. */
   private readonly cull = emptyCull();
-  /**
-   * Drawn until a renderer has drawn the Lod, to learn which: three tells a mesh its renderer, but not a LOD. It bounds
-   * the instances for Box3.setFromObject, as the level meshes do once there are some.
-   */
-  private readonly sentinel: Mesh<InstancedBufferGeometry>;
+  private readonly sentinel: Sentinel;
   private warned = false;
   /** Whether the instances were taken in whole, every edit marked or not, once a renderer drew the Lod. */
   private takenWhole = false;
 
   /** `levels[0]` is the source; empty only as the target of `copy`. `count` instances, at the Lod's origin to start with. */
-  constructor(levels: readonly LodLevel[], count = 1, options: LodOptions = {}) {
+  constructor(levels: readonly LodLevel[], count = 1) {
     super();
     if (!Number.isInteger(count) || count < 0) throw new RangeError(`Lod: count must be a nonnegative integer, not ${count}`);
     this.count = count;
     this.instanceMatrix = identities(count);
     this.instances.refresh(this, false);
     this.drawn = { matrices: this.instances.matrixStorage, colors: this.instances.colorStorage };
-    this.sentinel = this.makeSentinel();
+    this.sentinel = new Sentinel(this.bounds, this.layers, (renderer) => this.built.loads.guard(() => void this.see(renderer)));
+    this.add(this.sentinel);
     this.built = this.init(levels);
-    this.built.loads.item.given = options.manager;
     this.refresh();
   }
 
+  /**
+   * Whether levels a camera needs were missing, compiling or fading in when it last rendered: once false, that frame
+   * showed the Lod complete.
+   */
   get pending(): boolean {
     return this.built.loads.pending;
   }
 
+  /** What first failed of fetching, decoding, preparing or drawing, also reported on the manager; the loaded levels still draw. */
   get error(): Error | undefined {
     return this.built.loads.error;
   }
@@ -181,14 +163,6 @@ export class Lod extends Object3D<LodEventMap> {
   set unloadAfter(ms: number) {
     if (!(ms >= 0)) throw new RangeError(`Lod: unloadAfter must be a nonnegative number of ms, not ${ms}`);
     this.built.loads.usage.unloadAfter = ms;
-  }
-
-  /** Where the item of levels a camera misses goes (see `LodOptions.manager`). */
-  get manager(): LoadingManager {
-    return this.built.loads.item.manager;
-  }
-  set manager(manager: LoadingManager | undefined) {
-    this.built.loads.item.given = manager;
   }
 
   setMatrixAt(index: number, matrix: Matrix4): this {
@@ -227,15 +201,12 @@ export class Lod extends Object3D<LodEventMap> {
   private init(inputs: readonly LodLevel[]): Built {
     const shape = new InstanceShape(inputs);
     const empty = emptyLevels(inputs);
-    const lists = new InstanceLists(((1 << inputs.length) - 1) & ~empty);
+    const lists = new InstanceLists(((1 << inputs.length) - 1) & ~empty, this.drawn, (error) => this.built.loads.report(error));
     const drawing = { shape, lists, drawn: this.drawn };
     this.inputs = inputs;
     if (inputs.length > 0) this.levels.push(...levelsFrom(inputs, "Lod"));
     const encoded = new EncodedLevels(this.levels, empty, "Lod");
-    const drawFor = (renderer: unknown, camera: Camera) =>
-      this.built.loads.guard(() => {
-        this.drawFor(this.see(renderer), camera);
-      });
+    const drawFor = (renderer: unknown, camera: Camera) => this.built.loads.guard(() => sortDue(this.see(renderer), camera));
     const meshes = new MeshesByLevel(this, this.levels, drawing, this.bounds, drawFor);
     // Its sorts show them.
     meshes.show(0);
@@ -251,27 +222,6 @@ export class Lod extends Object3D<LodEventMap> {
     return { ...drawing, meshes, loads, encoded };
   }
 
-  /**
-   * The sentinel, drawn until a renderer has drawn the Lod (see `see`): no instances, on the Lod's layers, casting, and
-   * never hit by a raycast. Its box is the instances' bounds, and its vertices that box's corners (see `placeSentinel`),
-   * which precise Box3.setFromObject reads.
-   */
-  private makeSentinel(): Mesh<InstancedBufferGeometry> {
-    const geometry = new InstancedBufferGeometry().setAttribute("position", new Float32BufferAttribute(new Float32Array(24), 3));
-    geometry.instanceCount = 0;
-    geometry.boundingBox = this.bounds.box;
-    geometry.boundingSphere = this.bounds.sphere;
-    const sentinel = new Mesh(geometry, SENTINEL_MATERIAL);
-    sentinel.frustumCulled = false;
-    sentinel.layers = this.layers;
-    sentinel.raycast = () => {};
-    // Shadow passes draw it too: a Lod that only casts learns its renderer there.
-    sentinel.castShadow = true;
-    sentinel.onBeforeRender = (renderer) => this.built.loads.guard(() => void this.see(renderer));
-    this.add(sentinel);
-    return sentinel;
-  }
-
   /** `renderer`, which three hands a mesh's draw, draws the Lod (see `LodLevelLoadManager.see`): it, once checked. */
   private see(renderer: unknown): Renderer {
     if (!isRenderer(renderer)) throw new Error("Lod: three drew a mesh of it with no renderer");
@@ -279,13 +229,13 @@ export class Lod extends Object3D<LodEventMap> {
     return renderer;
   }
 
-  [WIND](padding: number, slope: number, baseY: number): void {
-    if (this.built.loads.started) throw new Error("Lod: apply wind before the first render");
-    this.built.shape.wind(padding, slope, baseY);
-    for (const mesh of this.built.meshes.all()) {
-      const source = fadeSourceOf(mesh);
-      if (source) source.radius = this.built.shape.fadeRadius;
-    }
+  /** Sway in `breeze` (see `Wind.apply`). */
+  [WIND](breeze: Breeze, amplitude: number, anchorY?: number): void {
+    const { loads, shape, meshes } = this.built;
+    if (loads.renderer) throw new Error("Lod: apply wind before the first render");
+    if (shape.sway) throw new Error("Lod: wind is already applied");
+    shape.wind(breeze, amplitude, anchorY);
+    meshes.sway();
     this.refresh();
   }
 
@@ -295,7 +245,7 @@ export class Lod extends Object3D<LodEventMap> {
     super.updateMatrixWorld(force);
   }
 
-  /** Sort the instances into level lists for `camera`, a camera's or a shadow map's, and load the levels they need. What fails is reported (see `error`). */
+  /** Called by three as it renders the Lod with `camera`, a shadow map's included. What fails is reported (see `error`). */
   update(camera: Camera): void {
     if (this.disposed || this.levels.length === 0) return;
     // A shadow map draws nothing of a Lod whose levels cast nothing; one not loaded yet may.
@@ -310,38 +260,20 @@ export class Lod extends Object3D<LodEventMap> {
 
   /** Take in the attributes, clusters and cullDistance as they are now, and bound the instances. */
   private refresh(): void {
-    const { lists, meshes, shape } = this.built;
+    const { meshes, shape } = this.built;
     const whole = !this.takenWhole && this.built.loads.renderer !== null;
     this.takenWhole ||= whole;
     this.instances.refresh(this, whole);
-    const survivors = this.cullDistance?.scaleSurvivors ?? false;
-    const matrices = survivors ? lists.scaledMatrices(this.instanceMatrix.count) : this.instances.matrixStorage;
+    const matrices = this.instances.matrixStorage;
     const colors = this.instances.colorStorage;
     if (matrices !== this.drawn.matrices || colors !== this.drawn.colors) {
       this.drawn.matrices = matrices;
       this.drawn.colors = colors;
       drawInstances(meshes.all(), this.drawn);
     }
-    this.areas.take(this, this.instances.measured, shape, survivors ? MAX_SURVIVOR_SCALE : 1, this.bounds);
+    this.areas.take(this, this.instances.measured, shape, this.bounds);
     this.clustersNeedUpdate = false;
-    this.placeSentinel();
-  }
-
-  /** Put the sentinel's vertices at the corners of the instances' bounds; at the origin while nothing bounds them. */
-  private placeSentinel(): void {
-    const { box } = this.bounds;
-    const position = this.sentinel.geometry.getAttribute("position");
-    const empty = box.isEmpty();
-    let moved = false;
-    for (let i = 0; i < 8; i++) {
-      const x = empty ? 0 : i & 1 ? box.max.x : box.min.x;
-      const y = empty ? 0 : i & 2 ? box.max.y : box.min.y;
-      const z = empty ? 0 : i & 4 ? box.max.z : box.min.z;
-      if (position.getX(i) === x && position.getY(i) === y && position.getZ(i) === z) continue;
-      position.setXYZ(i, x, y, z);
-      moved = true;
-    }
-    if (moved) position.needsUpdate = true;
+    this.sentinel.place();
   }
 
   /** Sort for `camera`, a shadow map's when `shadow`, drawn by `renderer`. */
@@ -368,57 +300,27 @@ export class Lod extends Object3D<LodEventMap> {
     const { levels } = local;
     // A shadow map draws from the levels its scene's cameras loaded.
     loads.request(camera, levelsToLoad(shadow ? [] : view.heights, encoded.heights(levels)), shadow);
-    meshes.tint(Lod.debug);
     lists.prune(camera, (other) => loads.rendering(other));
     const { loaded, before, progress } = loads;
     // Three projects this Lod's children for the camera after this update.
     const { shown, only } = shownBy(view.seen, levels, encoded, { loaded, before, progress });
     // A shadow map uses the levels it casts with; what a camera uses, its manager counts as it requests them.
     if (shadow) loads.usage.use(shown & meshes.casting());
-    lists.sort(
-      camera,
-      {
-        ...local,
-        cull,
-        loaded,
-        before,
-        progress,
-        source: shape.source,
-        reach: shape.reach,
-        frustum,
-        view,
-        onlyLevel: only,
-        version: this.instances.version,
-      },
-      limit,
-    );
-    // Nothing draws from the camera's indirect draws before a sort writes them, which a level mesh's draw runs first.
-    const depth = this.autoUpdate && shown ? callDepth(renderer) : -1;
-    const batch = depth >= 0 ? collect(renderer, camera, this) : undefined;
-    const scene = depth === 0 && !shadow && !Lod.debug ? rootOf(this) : null;
-    meshes.show(shown, isScene(scene) && !scene.overrideMaterial ? batch : undefined);
-  }
-
-  private drawFor(renderer: Renderer, camera: Camera): void {
-    const batch = take(camera, this);
-    if (!batch && !this.built.lists.due(camera)) return;
-    const nodes: Pass[] = [];
-    const ready: Lod[] = [];
-    for (const lod of batch?.lods ?? [this]) {
-      if (lod.disposed) continue;
-      const { lists, loads } = lod.built;
-      loads.guard(() => {
-        const passes = lists.prepare(camera, lod.instances.matrixStorage);
-        if (!passes) return;
-        nodes.push(passes.update, passes.indirect);
-        ready.push(lod);
-      });
-    }
-    if (batch) for (const { draw, visible } of batch.groups.values()) draw.prepare(camera, visible, nodes);
-    if (!nodes.length) return;
-    renderer.compute(nodes);
-    for (const lod of ready) lod.built.lists.submitted(camera);
-    if (batch) for (const { draw } of batch.groups.values()) draw.submitted();
+    meshes.show(shown);
+    if (!shown) return;
+    lists.sort(renderer, camera, {
+      ...local,
+      cull,
+      loaded,
+      before,
+      progress,
+      source: shape.source,
+      reach: shape.reach,
+      frustum,
+      view,
+      onlyLevel: only,
+      version: this.instances.version,
+    });
   }
 
   /** `camera` in this Lod's space, drawn by `renderer` (see `localCamera`). */
@@ -447,13 +349,14 @@ export class Lod extends Object3D<LodEventMap> {
   }
 
   /**
-   * Hits the first `count` instances on the source level while it is loaded, with `instanceId` set as on an
-   * InstancedMesh's hits; `object` is this Lod. Instances of a storage instanceMatrix, which the CPU cannot read, are
-   * not hit. Its level meshes, on its layers, are never hit themselves.
+   * Hits the instances as an InstancedMesh does, `instanceId` telling which, on the finest level loaded that draws
+   * something, whatever level each draws: an impostor's box while no mesh is loaded. Instances are hit at rest, without
+   * wind, and only those of a CPU instanceMatrix: the CPU cannot read a storage one.
    */
   override raycast(raycaster: Raycaster, intersects: Intersection[]): void {
+    const { meshes, shape } = this.built;
     if (!isStorageInstanced(this.instanceMatrix))
-      raycastInstances(this, { parts: this.built.meshes.source, rest: this.built.shape.rest }, this.instanceMatrix.array, this.count, raycaster, intersects);
+      raycastInstances(this, meshes.finest, shape.rest, this.instanceMatrix.array, this.count, raycaster, intersects);
   }
 
   /**
@@ -475,14 +378,14 @@ export class Lod extends Object3D<LodEventMap> {
     this.clusters = source.clusters?.map((cluster) => ({ ...cluster, boundingBox: cluster.boundingBox.clone() }));
     this.cullDistance = source.cullDistance && { ...source.cullDistance };
     this.forceLevel = source.forceLevel;
-    this.autoUpdate = source.autoUpdate;
+    this.manager = source.manager;
     this.built.meshes.dispose();
     this.built.lists.dispose();
     this.built.loads.dispose(() => {});
     this.built = this.init(inputs);
-    this.built.loads.item.given = source.built.loads.item.given;
     this.built.loads.usage.unloadAfter = source.unloadAfter;
-    copyWind(source, this);
+    const { sway } = source.built.shape;
+    if (sway) this[WIND](sway.breeze, sway.amplitude, sway.shape.y);
     this.refresh();
     return this;
   }
@@ -522,8 +425,6 @@ interface Built extends Drawing {
   /** The levels as levelsToDraw reads them. */
   readonly encoded: EncodedLevels;
 }
-
-const SENTINEL_MATERIAL = new MeshBasicNodeMaterial();
 
 /** A CPU instanceMatrix of `count` identities. */
 function identities(count: number): InstancedBufferAttribute {

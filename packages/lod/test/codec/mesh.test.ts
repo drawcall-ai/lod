@@ -23,7 +23,7 @@ import { readMips } from "../../src/codec/readback.js";
 import { sizeOf } from "../../src/textures.js";
 import { finestMips } from "../../src/codec/density.js";
 import { Foliage } from "../../src/foliage.js";
-import { Foliage as ScriptFoliage, foliage } from "../../dist/index.js";
+import { Foliage as ScriptFoliage } from "../../dist/index.js";
 import { mipmaps } from "../../src/mips.js";
 import { bakeRenderer } from "../renderer.js";
 import { must } from "../must.js";
@@ -44,7 +44,7 @@ describe("mesh codec", () => {
   it("preserves a Scene root and placement when decoding a subarray", async () => {
     const source = new Scene().add(new Mesh(new BoxGeometry(2, 3, 4), new MeshStandardMaterial()), new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
     source.position.set(5, 6, 7);
-    const encoded = await encodeMeshAsync(source, { renderer: bakeRenderer });
+    const encoded = await encodeMeshAsync(source);
     const storage = new Uint8Array(encoded.byteLength + 19).fill(255);
     const bytes = storage.subarray(7, 7 + encoded.byteLength);
     bytes.set(encoded);
@@ -73,7 +73,7 @@ describe("mesh codec", () => {
       [16 * Math.SQRT2, 16],
       [Infinity, 64],
     ] as const) {
-      const decoded = await decodedMesh(await encodeMeshAsync(plane, { renderer: bakeRenderer, maxPixels }));
+      const decoded = await decodedMesh(await encodeMeshAsync(plane, { maxPixels }));
       const restored = standard(decoded.material);
       expect(restored).not.toBe(material);
       expect(Object.getPrototypeOf(restored)).toBe(MeshStandardMaterial.prototype);
@@ -106,7 +106,7 @@ describe("mesh codec", () => {
   it("keeps a cut-out's alpha exactly and the colour under it", async () => {
     const map = gradient(16, 8);
     const plane = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map, alphaTest: 0.5 }));
-    const decoded = await decodedMesh(await encodeMeshAsync(plane, { renderer: bakeRenderer }));
+    const decoded = await decodedMesh(await encodeMeshAsync(plane));
     const [read] = await readMips(must(standard(decoded.material).map), 0, bakeRenderer);
     const pixels = must(read).data;
     const original = must(map.image.data);
@@ -128,21 +128,21 @@ describe("mesh codec", () => {
       [nodes, /node colorNode.*dropNodes/],
       [Object.assign(new MeshStandardMaterial(), { tint: 1 }), /tint, which its class does not have/],
     ] as const)
-      await expect(encodeMeshAsync(new Mesh(new BoxGeometry(), material), { renderer: bakeRenderer })).rejects.toThrow(reason);
+      await expect(encodeMeshAsync(new Mesh(new BoxGeometry(), material))).rejects.toThrow(reason);
   });
 
   it("stores foliage as its values, and node materials without their nodes when asked to", async () => {
     // A GLTS script can supply a different copy of Foliage. The decoder recreates its nodes.
-    const leaf = foliage(new ScriptFoliage().copy(new MeshStandardMaterial({ map: gradient(4), alphaTest: 0.5 })), { translucency: 0.4 });
+    const leaf = new ScriptFoliage({ map: gradient(4), alphaTest: 0.5, translucency: 0.4 });
     expect(leaf).not.toBeInstanceOf(Foliage);
-    const leaves = await decodedMesh(await encodeMeshAsync(new Mesh(new PlaneGeometry(), leaf), { renderer: bakeRenderer }));
+    const leaves = await decodedMesh(await encodeMeshAsync(new Mesh(new PlaneGeometry(), leaf)));
     if (!(leaves.material instanceof Foliage)) throw new Error("expected foliage");
-    expect([leaves.material.translucency, leaves.material.tint.getHex(), leaves.material.opacityNode === null]).toEqual([0.4, leaf.tint.getHex(), false]);
+    expect([leaves.material.translucency, leaves.material.tint.getHex()]).toEqual([0.4, leaf.tint.getHex()]);
     disposeRecursive(leaves);
     // The app adds the nodes back.
     const nodes = new MeshStandardNodeMaterial({ roughness: 0.25 });
     nodes.colorNode = color(0xff0000);
-    const plain = await decodedMesh(await encodeMeshAsync(new Mesh(new BoxGeometry(), nodes), { renderer: bakeRenderer, dropNodes: true }));
+    const plain = await decodedMesh(await encodeMeshAsync(new Mesh(new BoxGeometry(), nodes), { dropNodes: true }));
     if (!(plain.material instanceof MeshStandardNodeMaterial)) throw new Error("expected a node material");
     expect([plain.material.colorNode, plain.material.roughness]).toEqual([null, 0.25]);
     disposeRecursive(plain);
@@ -165,7 +165,7 @@ describe("mesh codec", () => {
     geometry.setAttribute("cityShadowPart", new InterleavedBufferAttribute(buffer, 1, 3));
     geometry.setIndex([0, 1, 2]);
     geometry.userData.diameters = [2, 5];
-    const restored = await decodedMesh(await encodeMeshAsync(new Mesh(geometry, new MeshStandardNodeMaterial()), { renderer: bakeRenderer }));
+    const restored = await decodedMesh(await encodeMeshAsync(new Mesh(geometry, new MeshStandardNodeMaterial())));
     expect(restored.material).toBeInstanceOf(MeshStandardNodeMaterial);
     const attribute = restored.geometry.getAttribute("cityShadowPart");
     expect(Array.from({ length: attribute.count }, (_, index) => attribute.getX(index))).toEqual([7, 8, 9]);
@@ -177,7 +177,7 @@ describe("mesh codec", () => {
 
   it("stores a mesh simplified to no vertices, which has no bounds", async () => {
     const empty = new BufferGeometry().setAttribute("position", new Float32BufferAttribute([], 3)).setIndex([]);
-    const restored = await decodedMesh(await encodeMeshAsync(new Mesh(empty, new MeshStandardMaterial()), { renderer: bakeRenderer }));
+    const restored = await decodedMesh(await encodeMeshAsync(new Mesh(empty, new MeshStandardMaterial())));
     expect(restored.geometry.getAttribute("position").count).toBe(0);
     disposeRecursive(restored);
   });
@@ -185,7 +185,7 @@ describe("mesh codec", () => {
   it("decodes floats within 2^-17 of their magnitude and indices exactly, and rejects a corrupt file", async () => {
     const geometry = new BoxGeometry(1.2345678, 2, 3, 4, 4, 4);
     const source = new Mesh(geometry, new MeshStandardMaterial());
-    const bytes = await encodeMeshAsync(source, { renderer: bakeRenderer });
+    const bytes = await encodeMeshAsync(source);
     const restored = await decodedMesh(bytes);
     const before = geometry.getAttribute("position").array;
     const after = restored.geometry.getAttribute("position").array;

@@ -21,6 +21,7 @@ import { Lod } from "../../src/lod.js";
 import { readBytes } from "../../src/bake.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer, nextLevel, eventually } from "../renderer.js";
 import { box } from "../box.js";
+import { instancesOf } from "../instanced/fixture.js";
 import { gatedBox, waitUntilIdle } from "./fixture.js";
 
 it.each(["load", "compile"].map((waiting) => ({ waiting })))(
@@ -78,50 +79,46 @@ it.each(["load", "compile"].map((waiting) => ({ waiting })))(
   },
 );
 
-it(
-  "starts no finer level's load and draws nothing of a Lod until the coarsest level that draws something has loaded",
-  { timeout: GPU_TIMEOUT },
-  async () => {
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const fine = vi.fn(async () => box());
-    const coarse = vi.fn(async () => {
-      await gate;
-      return box();
-    });
-    const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
-    const levels = [
-      { load: fine, maxPixels: Infinity, box: bounds },
-      { load: coarse, maxPixels: 8, box: bounds },
-      { object: new Object3D(), maxPixels: 1 },
-    ];
-    const lod = new Lod(levels);
-    lod.position.z = -5;
-    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
-    const scene = new Scene().add(lod);
-    try {
-      for (let frame = 0; frame < 5; frame++) {
-        renderer.render(scene, camera);
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-      expect(coarse).toHaveBeenCalledOnce();
-      expect(fine).not.toHaveBeenCalled();
-      expect(lod.pending).toBe(true);
-      expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(false);
-      release();
-      await nextLevel(lod, camera);
-      await eventually(() => {
-        renderer.render(scene, camera);
-        expect(fine).toHaveBeenCalledOnce();
-      });
-    } finally {
-      release();
-      lod.dispose();
+it("starts no finer level's load and draws nothing of a Lod until the coarsest level that draws something has loaded", { timeout: GPU_TIMEOUT }, async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fine = vi.fn(async () => box());
+  const coarse = vi.fn(async () => {
+    await gate;
+    return box();
+  });
+  const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
+  const levels = [
+    { load: fine, maxPixels: Infinity, box: bounds },
+    { load: coarse, maxPixels: 8, box: bounds },
+    { object: new Object3D(), maxPixels: 1 },
+  ];
+  const lod = new Lod(levels);
+  lod.position.z = -5;
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+  const scene = new Scene().add(lod);
+  try {
+    for (let frame = 0; frame < 5; frame++) {
+      renderer.render(scene, camera);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
     }
-  },
-);
+    expect(coarse).toHaveBeenCalledOnce();
+    expect(fine).not.toHaveBeenCalled();
+    expect(lod.pending).toBe(true);
+    expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(false);
+    release();
+    await nextLevel(lod, camera);
+    await eventually(() => {
+      renderer.render(scene, camera);
+      expect(fine).toHaveBeenCalledOnce();
+    });
+  } finally {
+    release();
+    lod.dispose();
+  }
+});
 
 it("lets a level arrive for a second camera rendering to its own target only once it compiled for that target", { timeout: GPU_TIMEOUT }, async () => {
   let release = () => {};
@@ -180,41 +177,37 @@ it("lets a level arrive for a second camera rendering to its own target only onc
   }
 });
 
-it(
-  "draws the level a new camera of a Lod forces at once while the cameras before it compile in the background",
-  { timeout: GPU_TIMEOUT },
-  async () => {
-    const data = await bakeImpostor(new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial()), bakeRenderer, { resolution: 64, layout: "full" });
-    const levels = [{ object: box() }, { object: new ImpostorMesh(data) }];
-    const lod = new Lod(levels);
-    lod.position.z = -6;
-    lod.forceLevel = 0;
-    const scene = new Scene().add(lod);
-    // Multisampled, as no other test here draws: three builds the impostor's pipeline for it afresh.
-    const target = new RenderTarget(32, 32, { samples: 4 });
-    // Each render a camera of its own, each of its own render context: the first tells the Lod its renderer, the
-    // second starts compiling the loaded levels for its context in the next task.
-    const draw = () => {
-      renderer.setRenderTarget(target);
-      renderer.render(scene, new PerspectiveCamera(60, 1, 0.1, 100));
-      renderer.setRenderTarget(null);
-    };
-    try {
-      draw();
-      draw();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      lod.forceLevel = 1;
-      draw();
-      const pixels = await readBytes(renderer, target, 0);
-      let covered = 0;
-      for (let i = 3; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 128) covered++;
-      expect(covered).toBeGreaterThan(0);
-    } finally {
-      target.dispose();
-      lod.dispose();
-    }
-  },
-);
+it("draws the level a new camera of a Lod forces at once while the cameras before it compile in the background", { timeout: GPU_TIMEOUT }, async () => {
+  const data = await bakeImpostor(new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial()), bakeRenderer, { resolution: 64, layout: "full" });
+  const levels = [{ object: box() }, { object: new ImpostorMesh(data) }];
+  const lod = new Lod(levels);
+  lod.position.z = -6;
+  lod.forceLevel = 0;
+  const scene = new Scene().add(lod);
+  // Multisampled, as no other test here draws: three builds the impostor's pipeline for it afresh.
+  const target = new RenderTarget(32, 32, { samples: 4 });
+  // Each render a camera of its own, each of its own render context: the first tells the Lod its renderer, the
+  // second starts compiling the loaded levels for its context in the next task.
+  const draw = () => {
+    renderer.setRenderTarget(target);
+    renderer.render(scene, new PerspectiveCamera(60, 1, 0.1, 100));
+    renderer.setRenderTarget(null);
+  };
+  try {
+    draw();
+    draw();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    lod.forceLevel = 1;
+    draw();
+    const pixels = await readBytes(renderer, target, 0);
+    let covered = 0;
+    for (let i = 3; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 128) covered++;
+    expect(covered).toBeGreaterThan(0);
+  } finally {
+    target.dispose();
+    lod.dispose();
+  }
+});
 
 it.each([
   { when: "before its compile starts", at: "start", redraw: false },
@@ -300,8 +293,8 @@ it.each([
 });
 
 /**
- * A Lod with a deferred impostor of a box above a coarser box. The impostor is the level's to free, once the Lod lets
- * go of it (see `LodLevel.hold`); `freed` settles then. Its material is then disposed only if every copy the Lod made
+ * A Lod with a deferred impostor of a box above a coarser box. The impostor is the level's to free, once the Lod gives
+ * it back to `unload`; `freed` settles then. Its material is then disposed only if every copy the Lod made
  * gave its reference back.
  */
 async function deferredImpostor() {
@@ -309,11 +302,11 @@ async function deferredImpostor() {
   const made = Promise.resolve(source);
   let free = () => {};
   const freed = new Promise<void>((resolve) => (free = resolve));
-  const hold = () => () => {
+  const unload = () => {
     source.dispose();
     free();
   };
-  const deferred = { load: () => made, maxPixels: Infinity, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]), hold };
+  const deferred = { load: () => made, maxPixels: Infinity, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]), unload };
   const levels = [deferred, { object: box() }];
   const lod = new Lod(levels);
   lod.forceLevel = 0;
@@ -349,7 +342,8 @@ it(
       // Two renders: the first learns the renderer, the second tells the camera's context and starts the load; the
       // updates that follow are the test's own.
       for (let i = 0; i < 2; i++) renderer.render(scene, camera);
-      lod.autoUpdate = false;
+      const update = lod.update.bind(lod);
+      vi.spyOn(lod, "update").mockImplementation(() => {});
       await deferred.load();
       vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
         if (drawsImpostor(args[0])) begin();
@@ -357,11 +351,11 @@ it(
         await gate;
       });
       // The updates once the load has landed start the level's compile.
-      lod.update(camera);
+      update(camera);
       await new Promise((resolve) => setTimeout(resolve, 0));
-      lod.update(camera);
+      update(camera);
       await started;
-      lod.update(camera);
+      update(camera);
       expect(installed).not.toHaveBeenCalled();
       expect(lod.levels[0]?.object).toBeUndefined();
       expect(lod.getLevelAt(0, camera)).toBe(1);
@@ -392,9 +386,8 @@ it("leaves a deferred level of Lod unloaded and released when its compilation fa
   const compileAsync = vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
     const [object] = args;
     if (!drawsImpostor(object)) return compile(...args);
-    if (!(object instanceof ImpostorMesh) || !object.instanceColor) throw new Error("Missing prepared impostor slots");
-    object.instanceMatrix.addEventListener("dispose", slots);
-    object.instanceColor.addEventListener("dispose", slots);
+    const { matrices, colors } = instancesOf(object);
+    for (const attribute of [matrices, colors]) attribute.addEventListener("dispose", slots);
     throw failure;
   });
   const report = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -438,7 +431,6 @@ it.each([false, true].map((empty) => ({ empty })))(
       lod.updateMatrixWorld();
       await nextLevel(lod, camera);
       expect(load).toHaveBeenCalledOnce();
-      expect(lod.pending).toBe(false);
       expect(lod.error).toBeUndefined();
       // Nothing drew before it, so the arrival draws at once, without a fade.
       lod.update(camera);
@@ -478,7 +470,7 @@ it("runs a level's load once per Lod, a clone's included, each failing on its ow
 it("loads a Lod's level in a scene whose world matrices the app updates itself", { timeout: GPU_TIMEOUT }, async () => {
   const { level, release } = gatedBox();
   const manager = new LoadingManager();
-  const lod = new Lod([level, { object: box(), maxPixels: 1 }], 1, { manager });
+  const lod = Object.assign(new Lod([level, { object: box(), maxPixels: 1 }]), { manager });
   lod.position.z = -5;
   const camera = new PerspectiveCamera(60, 1, 0.1, 100);
   const scene = new Scene().add(lod);
@@ -711,25 +703,3 @@ it(
     }
   },
 );
-
-it("lets go of what it holds once disposed, though an unload throws", { timeout: GPU_TIMEOUT }, async () => {
-  const released = vi.fn();
-  const failure = new Error("unload failed");
-  const lod = new Lod([
-    {
-      load: async () => box(),
-      unload: () => {
-        throw failure;
-      },
-      hold: () => released,
-      maxPixels: Infinity,
-      box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]),
-    },
-    { object: box(), maxPixels: 8 },
-  ]);
-  lod.position.z = -5;
-  new Scene().add(lod);
-  await nextLevel(lod, new PerspectiveCamera(60, 1, 0.1, 1000));
-  expect(() => lod.dispose()).toThrow(failure);
-  expect(released).toHaveBeenCalledOnce();
-});

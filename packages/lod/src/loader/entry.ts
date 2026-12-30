@@ -1,8 +1,7 @@
 import type { Value } from "@drawcall/cache";
 import { REVISION } from "three/webgpu";
 import { BLOCK_FORMATS, type BlockFormat } from "../blocks/index.js";
-import type { Derived } from "./level.js";
-import type { Ladder } from "./request.js";
+import type { DerivedRequest, Ladder } from "./request.js";
 
 // Draw options and empty-level thresholds do not affect the stored geometry.
 export function ladderInputs({ key, source, levels }: Ladder) {
@@ -16,17 +15,17 @@ export function ladderInputs({ key, source, levels }: Ladder) {
   };
 }
 
-export const formats = (level: Derived): readonly (BlockFormat | null)[] => (level.type === "impostor" ? BLOCK_FORMATS : [null]);
-/** The output a level stores at ladder position `index`: an impostor as a KTX2 file per block format, a baked level as a GLB, a simplified one as a mesh file. */
-export function filename(index: number, { type }: Derived, format: BlockFormat | null): string {
+export const formats = (level: DerivedRequest): readonly (BlockFormat | null)[] => (level.type === "impostor" ? BLOCK_FORMATS : [null]);
+/** The output a level stores at ladder position `index`: an impostor as a KTX2 file per block format, a baked or simplified level as a mesh file. */
+export function filename(index: number, { type }: DerivedRequest, format: BlockFormat | null): string {
   if (type === "impostor") {
     if (!format) throw new Error("CachedLodLoader: an impostor level's file needs a block format");
     return `level-${index}-${format}.ktx2`;
   }
-  return type === "baked" ? `level-${index}.glb` : `level-${index}.bin`;
+  return `level-${index}.bin`;
 }
 
-function parameters(level: Derived): Value {
+function parameters(level: DerivedRequest): Value {
   switch (level.type) {
     case "simplify":
       return { type: level.type, ratio: level.ratio ?? null, maxPixels: mapHeight(level.maxPixels), dropNodes: level.dropNodes ?? false };
@@ -46,7 +45,6 @@ function parameters(level: Derived): Value {
         layout: level.layout ?? null,
         frames: level.frames ?? null,
         resolution: level.resolution ?? null,
-        emissive: level.emissive ?? null,
         supersample: level.supersample ?? null,
       };
   }

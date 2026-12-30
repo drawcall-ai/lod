@@ -1,8 +1,8 @@
 import { Color, Matrix4, PerspectiveCamera, Scene, type BufferAttribute, type Camera, type Object3D } from "three/webgpu";
 import type { Lod } from "../../src/lod.js";
-import { DRAW_BYTES } from "../../src/instanced/rows.js";
+import { DRAW_WORDS } from "../../src/instanced/draws.js";
 import { fadeSourceOf, white } from "../../src/levels/fade.js";
-import { isImpostorMesh, isMesh } from "../../src/three.js";
+import { isMesh } from "../../src/three.js";
 import { render, renderer } from "../renderer.js";
 import { box } from "../box.js";
 import { drawnSlots, lodOf } from "../instances.js";
@@ -45,10 +45,9 @@ export const drawnMeshes = (lod: Lod) => lod.children.filter(isMesh).filter((mes
 
 /** The instances `mesh` draws: its matrices and colours. */
 export function instancesOf(mesh: Object3D) {
-  if (isMesh(mesh) && isImpostorMesh(mesh)) return { matrices: mesh.instanceMatrix, colors: mesh.instanceColor };
   const source = fadeSourceOf(mesh);
-  if (!source?.level) throw new Error("not a level mesh");
-  return source.level.instances;
+  if (!source) throw new Error("not a level mesh");
+  return source.instances;
 }
 
 /**
@@ -58,13 +57,13 @@ export function instancesOf(mesh: Object3D) {
 export async function sortedLists(lod: Lod, camera: Camera) {
   return Promise.all(
     drawnMeshes(lod).map(async (mesh, index) => {
-      const { indices, fades, args } = drawnSlots(mesh, camera);
+      const { indices, fades, draws } = drawnSlots(mesh, camera);
       // One draw per mesh, in the order of the meshes.
-      const offset = index * DRAW_BYTES;
-      const words = new Uint32Array(await readBack(args));
-      const count = words[offset / 4 + 1] ?? 0;
+      const draw = (draws.first + index) * DRAW_WORDS;
+      const words = new Uint32Array(await readBack(draws.args));
+      const count = words[draw + 1] ?? 0;
       // The level's first slot: the draw's first instance (after its base vertex, indexed).
-      const first = words[offset / 4 + (mesh.geometry.index ? 4 : 3)] ?? 0;
+      const first = words[draw + (mesh.geometry.index ? 4 : 3)] ?? 0;
       const listed = new Uint32Array(await readBack(indices));
       const { matrices, colors } = instancesOf(mesh);
       const floats = new Float32Array(await readBack(matrices));

@@ -1,7 +1,7 @@
 import { Box3, Matrix4, Vector3, type InstancedBufferAttribute, type StorageInstancedBufferAttribute } from "three/webgpu";
 import { white } from "../levels/fade.js";
 import { isStorageInstanced, stretch } from "../three.js";
-import { ColorMirror, Mirror } from "./mirror.js";
+import { Mirror } from "./mirror.js";
 
 // What the GPU reads of a Lod's instances: its attributes as storage, read in place or mirrored from the CPU, taken in
 // as they are at each update, and what the CPU measures of a CPU instanceMatrix.
@@ -32,7 +32,7 @@ export class Instances {
   /** Measured from a CPU instanceMatrix as it changes; null for a storage one, which the CPU cannot read. */
   measured: Measured | null = null;
   private matrices: { readonly source: InstancedBufferAttribute; readonly mirror: Mirror | null } | null = null;
-  private colors: { readonly source: InstancedBufferAttribute; readonly mirror: ColorMirror | null } | null = null;
+  private colors: { readonly source: InstancedBufferAttribute; readonly mirror: Mirror | null } | null = null;
   private count = -1;
 
   /** The matrices as the GPU reads them, once taken in. */
@@ -64,7 +64,7 @@ export class Instances {
     }
     if (this.colors?.source !== (instanceColor ?? undefined)) {
       this.colors?.mirror?.dispose();
-      this.colors = instanceColor && { source: instanceColor, mirror: isStorageInstanced(instanceColor) ? null : new ColorMirror(instanceColor) };
+      this.colors = instanceColor && { source: instanceColor, mirror: isStorageInstanced(instanceColor) ? null : new Mirror(instanceColor) };
       replaced = true;
     }
     const { mirror } = this.matrices;

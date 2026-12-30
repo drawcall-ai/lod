@@ -12,7 +12,7 @@ import {
   type Material,
   type Texture,
 } from "three/webgpu";
-import { Foliage, foliage } from "../foliage.js";
+import { Foliage } from "../foliage.js";
 import { isFoliage, isNode, isTexture } from "../three.js";
 import { fail, integer, list, record, refuse, string } from "./fields.js";
 
@@ -39,11 +39,6 @@ const CLASSES: Record<string, new () => Material> = {
 /** What identifies a material rather than how it draws. */
 const SKIPPED = new Set(["uuid", "id", "version"]);
 
-/** What a class makes for itself from values stored: foliage's nodes (see `foliage`). */
-const MADE: Record<string, Set<string>> = {
-  Foliage: new Set(["colorNode", "opacityNode"]),
-};
-
 /**
  * `material` as metadata, and its maps by their index in `maps`, which it adds them to. Every value it sets that a
  * fresh material of its class does not is kept: numbers, strings and booleans, colours and vectors, and its user data as
@@ -66,9 +61,11 @@ export function writeMaterial(material: Material, maps: Texture[], dropNodes: bo
   for (const own of Object.keys(material)) {
     // three keeps some values behind accessors, such as alphaTest's in _alphaTest; other "_" keys are its own state.
     const key = own.startsWith("_") && accessor(material, own.slice(1)) ? own.slice(1) : own;
-    if (key.startsWith("_") || SKIPPED.has(key) || MADE[type]?.has(key)) continue;
+    if (key.startsWith("_") || SKIPPED.has(key)) continue;
     if (!(key in fresh)) refuse(`"${material.name}"'s ${key}, which its class does not have`);
     const value: unknown = Reflect.get(material, key);
+    // What foliage makes for itself.
+    if (isFoliage(material) && value === material._coverage) continue;
     if (isTexture(value)) {
       if (!maps.includes(value)) maps.push(value);
       textures[key] = maps.indexOf(value);
@@ -101,7 +98,6 @@ export function readMaterial(value: unknown, maps: readonly Texture[]): Material
     if (!(key in material)) fail(`unknown material map ${key}`);
     Reflect.set(material, key, maps[integer(index)] ?? fail("missing map"));
   }
-  if (material instanceof Foliage) foliage(material, { translucency: material.translucency, tint: material.tint });
   return material;
 }
 

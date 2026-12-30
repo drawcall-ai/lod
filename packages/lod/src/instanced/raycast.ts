@@ -2,12 +2,6 @@ import { Matrix4, Ray, Sphere, type Intersection, type Mesh, type Object3D, type
 import { stretch } from "../three.js";
 import type { Part } from "./meshes.js";
 
-/** A Lod's source level as a raycast meets it: its parts, and the sphere around every level in an instance's space. */
-export interface RaycastSource {
-  readonly parts: readonly Part[];
-  readonly rest: Sphere;
-}
-
 const inverse = new Matrix4();
 const ray = new Ray();
 const sphere = new Sphere();
@@ -16,21 +10,30 @@ const world = new Matrix4();
 const hits: Intersection[] = [];
 
 /**
- * Hits on the first `count` instances of `matrices`, `lod`'s, of `source`'s meshes, each raycast where an instance
- * stands, with `instanceId` set as on an InstancedMesh's hits.
+ * Hits on the first `count` instances of `matrices`, `lod`'s, of the meshes of `parts`, within `rest` around an instance,
+ * each raycast where the instance stands, with `instanceId` set as on an InstancedMesh's hits.
  */
-export function raycastInstances(lod: Object3D, source: RaycastSource, matrices: ArrayLike<number>, count: number, raycaster: Raycaster, intersects: Intersection[]): void {
+export function raycastInstances(
+  lod: Object3D,
+  parts: readonly Part[],
+  rest: Sphere,
+  matrices: ArrayLike<number>,
+  count: number,
+  raycaster: Raycaster,
+  intersects: Intersection[],
+): void {
   ray.copy(raycaster.ray).applyMatrix4(inverse.copy(lod.matrixWorld).invert());
   // A mesh of several material groups is a part per group: it is hit once. A mesh's parts share its placement.
   const meshes = new Map<Mesh, Matrix4>();
-  for (const { template, placement } of source.parts) meshes.set(template, placement);
+  for (const { template, placement } of parts) meshes.set(template, placement);
   for (let index = 0; index < count; index++) {
     instance.fromArray(matrices, index * 16);
-    sphere.center.copy(source.rest.center).applyMatrix4(instance);
-    sphere.radius = source.rest.radius * stretch(instance);
+    sphere.center.copy(rest.center).applyMatrix4(instance);
+    sphere.radius = rest.radius * stretch(instance);
     if (sphere.radius === 0 || !ray.intersectsSphere(sphere)) continue;
     for (const [mesh, placement] of meshes)
-      for (const hit of hitsAt(mesh, world.multiplyMatrices(lod.matrixWorld, instance).multiply(placement), raycaster)) intersects.push({ ...hit, object: lod, instanceId: index });
+      for (const hit of hitsAt(mesh, world.multiplyMatrices(lod.matrixWorld, instance).multiply(placement), raycaster))
+        intersects.push({ ...hit, object: lod, instanceId: index });
   }
 }
 

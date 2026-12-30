@@ -13,16 +13,13 @@ import {
   TorusKnotGeometry,
   Vector3,
   WebGPURenderer,
-  type Node,
   type Object3D,
 } from "three/webgpu";
-import { dot, normalView, roughness, saturate, vec3, vec4 } from "three/tsl";
+import { dot, normalView, roughness, vec4 } from "three/tsl";
 import { expect, it } from "vitest";
 import { bakeImpostor } from "../../../src/impostor/bake/index.js";
 import type { Impostor } from "../../../src/impostor/impostor.js";
 import { ImpostorMesh } from "../../../src/impostor/mesh/index.js";
-import { cosine } from "../../../src/impostor/mesh/surface.js";
-import { foliageLevels } from "../../../src/foliage.js";
 import { readBytes } from "../../../src/bake.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer } from "../../renderer.js";
 import { lodOf } from "../../instances.js";
@@ -30,7 +27,6 @@ import { must } from "../../must.js";
 
 function atlas(normalDepth = [128, 128, 255, 128], { size = 16, frames = 4, base = [32, 200, 64, 255], orm = [255, 191, 0, 255] } = {}): Impostor {
   return {
-    version: 4,
     layout: "full",
     frames,
     size,
@@ -54,7 +50,8 @@ it("samples the selected frames when the requested mip exceeds the atlas chain",
   const last = must(must(data.layers[0]).mipmaps.at(-1));
   // From +Z the full atlas blends the middle pair on the horizon. Surround them with red.
   for (let i = 0; i < 16; i++) last.set(i === 13 || i === 14 ? [0, 255, 0, 255] : [255, 0, 0, 255], i * 4);
-  const mesh = new ImpostorMesh(data, 1, { mipBias: 16, parallax: 0 });
+  const mesh = new ImpostorMesh(data, { parallax: 0 });
+  mesh.material.mipBias.value = 16;
   const scene = new Scene().add(mesh, new AmbientLight(0xffffff, 3));
   const camera = new PerspectiveCamera(50, 1, 0.1, 100);
   camera.position.z = 6;
@@ -79,7 +76,8 @@ it("keeps the native mip at an exact view even when its neighbour is oblique", {
   for (const level of must(data.layers[0]).mipmaps.slice(1)) {
     for (let i = 0; i < level.length; i += 4) level.set([255, 0, 0, 255], i);
   }
-  const mesh = new ImpostorMesh({ ...data, layout: "hemi" }, 1, { mipBias: 0 });
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi" });
+  mesh.material.mipBias.value = 0;
   const h = data.halfSize;
   const camera = new OrthographicCamera(-h, h, h, -h, 0.1, 10);
   camera.position.z = 4;
@@ -98,7 +96,7 @@ it("blends continuously when the nearest parallax view changes", { timeout: GPU_
   const data = atlas(undefined, { frames: 2, base: [0, 255, 0, 255] });
   const base = must(must(data.layers[0]).mipmaps[0]);
   for (let i = 0; i < base.length / 2; i += 4) base.set([255, 0, 0, 255], i);
-  const mesh = new ImpostorMesh({ ...data, layout: "hemi" }, 1, { parallax: 1 });
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi" }, { parallax: 1 });
   const scene = new Scene().add(mesh, new AmbientLight(0xffffff, Math.PI));
   const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 10);
   try {
@@ -123,7 +121,7 @@ it.each([
   { parallax: 2, samples: 0 },
   { parallax: 2, samples: 4 },
 ])("renders coverage with parallax=$parallax and samples=$samples", { timeout: GPU_TIMEOUT }, async ({ parallax, samples }) => {
-  const mesh = new ImpostorMesh(atlas(), 1, { parallax });
+  const mesh = new ImpostorMesh(atlas(), { parallax });
   const scene = new Scene().add(mesh, new AmbientLight(0xffffff, 3));
   const camera = new PerspectiveCamera(50, 1, 0.1, 100);
   camera.position.z = 6;
@@ -170,10 +168,9 @@ it.each([
   mesh.dispose();
 });
 
-/** The blue, at the centre, of an impostor all of `normalDepth` under a strong sun at `from`, the camera on +z. */
-async function blueLit(normalDepth: number[], from: [number, number, number], term?: (mesh: ImpostorMesh, direction: Node<"vec3">) => Node<"float">) {
-  const mesh = new ImpostorMesh(atlas(normalDepth), 1, { parallax: 0 });
-  if (term) mesh.material.directTerm = (direction) => vec3(term(mesh, direction));
+/** The blue, at the centre, of `impostor` under a strong sun at `from`, the camera on +z. */
+async function blueLit(impostor: Impostor, from: [number, number, number]) {
+  const mesh = new ImpostorMesh(impostor, { parallax: 0 });
   const sun = new DirectionalLight(0xffffff, 20);
   sun.position.set(...from);
   const camera = new PerspectiveCamera(50, 1, 0.1, 100);
@@ -203,22 +200,24 @@ it("keeps the normal and roughness of a smooth surface after RGB8 rounding", { t
   }
 });
 
-it("gives a lighting term of an app's own how far a texel's normals agree", { timeout: GPU_TIMEOUT }, async () => {
-  // Normals agreeing 0.3 toward the camera, the sun straight behind: a share of the leaves is back-lit, not all.
-  const shade = (term: (mesh: ImpostorMesh, direction: Node<"vec3">) => Node<"float">) => blueLit([128, 128, 166, 128], [0, 0, -5], term);
-  const unit = await shade((_mesh, direction) => saturate(dot(normalView, direction).negate()));
-  const spread = await shade((mesh, direction) => cosine(mesh.material.spread, direction.negate()));
-  expect(unit).toBeGreaterThan(200);
-  expect(spread).toBeGreaterThan(40);
-  expect(spread).toBeLessThan(unit * 0.75);
+it("passes light through the share of leaves that a texel's normals say is back-lit", { timeout: GPU_TIMEOUT }, async () => {
+  // Leaves facing the camera, the sun straight behind: all back-lit where their normals agree, a share where only by 0.3.
+  const behind = async (z: number) => {
+    const data = atlas([128, 255, z, 128], { orm: [255, 255, 255, 128] });
+    return blueLit({ ...data, foliage: { layer: "orm", light: [1, 1, 1] } }, [0, 0, -5]);
+  };
+  const all = await behind(255);
+  const share = await behind(166);
+  expect(all).toBeGreaterThan(200);
+  expect(share).toBeGreaterThan(40);
+  expect(share).toBeLessThan(all * 0.75);
 });
 
 it("keeps foliage gaps stable across a subpixel pan", { timeout: GPU_TIMEOUT }, async () => {
   // Half coverage everywhere, viewed head-on at two texels per pixel.
   const data = atlas([128, 255, 255, 128], { size: 256, base: [255, 255, 255, 128], orm: [255, 191, 255, 128] });
   data.halfSize = 1;
-  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 6, foliage: "orm" });
-  foliageLevels(mesh, { translucency: 0.6 });
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi", foliage: { layer: "orm", light: [0.5, 0.5, 0.2] } });
   const scene = new Scene().add(mesh, new AmbientLight(0xffffff, 3));
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
   camera.position.z = 8;
@@ -259,8 +258,7 @@ it("places backlit glints where the baked leaves tilt toward the sun", { timeout
         orm.set([255, 191, 255, 255], (y * width + x) * 4);
       }
   }
-  const mesh = new ImpostorMesh({ ...data, layout: "hemi", version: 6, foliage: "orm", specular: [0, 0, 0, 0] });
-  foliageLevels(mesh, { translucency: 0.6 });
+  const mesh = new ImpostorMesh({ ...data, layout: "hemi", foliage: { layer: "orm", light: [0.5, 0.5, 0.2] }, specular: [0, 0, 0, 0] });
   const sun = new DirectionalLight(0xffffff, 3);
   sun.position.set(0, 0.3, -1);
   const camera = new OrthographicCamera(-3, 3, 3, -3, 0.1, 20);
@@ -281,8 +279,7 @@ it("keeps a backlit leaf patch dark as the next mip starts to contribute", { tim
   const data = atlas([128, 255, 191, 128], { size: 256, base: [0, 0, 0, 255], orm: [255, 191, 255, 191] });
   const coarse = must(must(data.layers[1]).mipmaps[1]);
   for (let i = 0; i < coarse.length; i += 4) coarse.set([128, 255, 199, 128], i);
-  const mesh = new ImpostorMesh({ ...data, version: 6, foliage: "orm" });
-  foliageLevels(mesh, { translucency: 0.6 });
+  const mesh = new ImpostorMesh({ ...data, foliage: { layer: "orm", light: [0.5, 0.5, 0.2] } });
   const sun = new DirectionalLight(0xffffff, 3);
   sun.position.set(0, 0.3, -1);
   const camera = new OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 20);
@@ -302,8 +299,7 @@ it("keeps a backlit leaf patch dark as the next mip starts to contribute", { tim
 it("keeps a unit shading normal where leaves and bark share a texel", { timeout: GPU_TIMEOUT }, async () => {
   // Version 6 splits the normal between normalDepth.rb and orm.a. Half the texel is leaf.
   const data = atlas([192, 255, 144, 128], { orm: [255, 191, 128, 128] });
-  const mesh = new ImpostorMesh({ ...data, version: 6, foliage: "orm" });
-  foliageLevels(mesh, { translucency: 0.6 });
+  const mesh = new ImpostorMesh({ ...data, foliage: { layer: "orm", light: [0.5, 0.5, 0.2] } });
   mesh.material.outputNode = vec4(dot(normalView, normalView), 0, 0, 1);
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
   camera.position.z = 8;
@@ -317,8 +313,8 @@ it("keeps a unit shading normal where leaves and bark share a texel", { timeout:
 
 it("glares in a low sun ahead only where a texel's normals agree", { timeout: GPU_TIMEOUT }, async () => {
   // Straight up, as a flat surface and as grass, whose normals agree 0.6: blue, scarce in the colour, is the specular.
-  const flat = await blueLit([128, 255, 128, 128], [0, 2, -5]);
-  const grass = await blueLit([128, 204, 128, 128], [0, 2, -5]);
+  const flat = await blueLit(atlas([128, 255, 128, 128]), [0, 2, -5]);
+  const grass = await blueLit(atlas([128, 204, 128, 128]), [0, 2, -5]);
   expect(flat).toBeGreaterThan(100);
   expect(grass).toBeLessThan(flat / 2);
 });
@@ -337,7 +333,7 @@ it.each([
     const source = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial({ color: 0xe04020 }));
     const impostor = new ImpostorMesh(await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 32 }));
     const instanced = lodOf([{ object: impostor }], 1);
-    const card = new ImpostorMesh(impostor.impostor, 1, { depth: "card" });
+    const card = new ImpostorMesh(impostor.impostor, { depth: "card" });
     const instancedCard = lodOf([{ object: card }], 1);
     const wall = new Mesh(new PlaneGeometry(4, 4), new MeshStandardMaterial({ color: 0x2040e0 }));
     const camera = orthographic ? new OrthographicCamera(-2, 2, 2, -2, 0.1, 20) : new PerspectiveCamera(40, 1, 0.1, 20);
@@ -392,7 +388,7 @@ it.each([
 
 it("casts at reconstructed depth when the camera draws card depth", { timeout: GPU_TIMEOUT }, async () => {
   const source = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
-  const card = new ImpostorMesh(await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 32 }), 1, { depth: "card" });
+  const card = new ImpostorMesh(await bakeImpostor(source, bakeRenderer, { frames: 4, resolution: 32 }), { depth: "card" });
   card.castShadow = true;
   card.layers.set(1);
   const wall = new Mesh(new PlaneGeometry(4, 4), new MeshStandardMaterial());

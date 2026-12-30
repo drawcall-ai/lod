@@ -1,5 +1,5 @@
 import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, Lod, type LodLevel } from "@drawcall/lod";
+import { CachedLodLoader, Lod, type LodLevel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 
 // A patch of grass, ?kind=lawn or meadow and ?variant=0 or 1, at levels of detail: source.glts's blades, then an
@@ -7,7 +7,6 @@ import * as THREE from "three/webgpu";
 loadingManager.addHandler(/\.glts$/i, gltsLoader);
 const loader = new CachedLodLoader(loadingManager, {
   onLevel: (object) => {
-    foliageLevels(object, { translucency: 0.5 });
     object.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return;
       node.castShadow = false;
@@ -54,7 +53,8 @@ const kind = query.get("kind") ?? "lawn";
 const variant = query.get("variant") ?? "0";
 const load = LADDERS[`${kind} ${variant}`];
 if (!load) throw new Error(`grass: kind must be lawn or meadow and variant 0 or 1, not ${kind} and ${variant}`);
-const lod = new Lod(await load(), 1, { manager: loadingManager });
+const lod = new Lod(await load());
+lod.manager = loadingManager;
 scene.add(lod);
 onDispose(() => lod.dispose());
 

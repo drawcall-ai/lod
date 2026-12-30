@@ -44,7 +44,6 @@ describe("CachedLodLoader", () => {
     const request: LodRequest = {
       source: (context) => {
         expect(context.manager).toBe(manager);
-        expect(context.loader).toBe(loader);
         return make();
       },
       levels: [
@@ -184,8 +183,7 @@ describe("CachedLodLoader", () => {
       if (!(sourceMesh.material.map instanceof DataTexture)) throw new Error("Expected original texture");
       expect(sourceMesh.material.map.image.data).toEqual(new Uint8Array([86, 98, 43, 0, 86, 98, 43, 255]));
     }
-    // The last Lod holding the levels frees what the loader loaded, whoever asked for it.
-    new Lod(warm).dispose();
+    source.unload?.(original);
     expect(released).toHaveBeenCalledTimes(2);
     const rewarmed = (await loader.loadAsync(request))[1];
     if (!rewarmed?.load) throw new Error("Expected lazy simplified level");
@@ -194,11 +192,12 @@ describe("CachedLodLoader", () => {
     expect(cache.saved).toHaveLength(1);
   });
 
-  it("frees what it loaded once the last Lod holding the levels, clones included, is disposed", { timeout: GPU_TIMEOUT }, async () => {
+  it("frees a level once the last Lod drawing it is disposed, and loads it again for a later one", { timeout: GPU_TIMEOUT }, async () => {
     const { manager } = sourceFixture(() => ({ scene: new Group().add(new Mesh(new SphereGeometry(1, 12, 8), new MeshStandardMaterial())) }), /\.glb$/);
     const levels = await new CachedLodLoader(manager).loadAsync({ url: "/models/shared.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] });
     const [first, second] = [new Lod(levels), new Lod(levels)];
     const clone = first.clone();
+    const third = new Lod(levels);
     // Only the simplified level draws.
     for (const lod of [first, second, clone]) lod.forceLevel = 1;
     second.position.z = -4;
@@ -216,12 +215,15 @@ describe("CachedLodLoader", () => {
       expect(freed).not.toHaveBeenCalled();
       expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
       second.dispose();
-      // Once its compiles have finished, the last holder frees the simplified level's geometry and material.
+      // Once its compiles have finished, the last Lod gives the simplified level back, freeing its geometry and material.
       await eventually(() => expect(freed).toHaveBeenCalledTimes(2));
-      // The freed levels are spent.
-      expect(() => new Lod(levels)).toThrow("call loadAsync again");
+      third.forceLevel = 1;
+      third.position.z = -4;
+      new Scene().add(third);
+      await nextLevel(third, camera);
+      expect(third.levels[1]?.object).toBeDefined();
     } finally {
-      for (const lod of [first, second, clone]) lod.dispose();
+      for (const lod of [first, second, clone, third]) lod.dispose();
     }
   });
 
@@ -404,36 +406,20 @@ describe("CachedLodLoader", () => {
     expect(cache.loaded).toEqual([true]);
   });
 
-  it("preloads a placed source once per page when it is the only drawable", async () => {
-    const { manager, load } = sourceFixture(() => new Mesh(new BoxGeometry(), new MeshStandardMaterial()).translateX(7), /\.glb$/);
-    const request: LodRequest = { url: "/source.glb", levels: [{ type: "empty", maxPixels: 1 }] };
-    const loader = new CachedLodLoader(manager);
-    new Lod(await loader.loadAsync(request)).dispose();
-    load.mockClear();
-    for (let run = 0; run < 2; run++) {
-      const levels = await loader.loadAsync(request);
-      expect(levels[0]?.object?.position.x).toBe(7);
-      expect(levels[1]?.object?.children).toEqual([]);
-    }
-    expect(load).toHaveBeenCalledTimes(2);
-  });
-
-  it("bakes with a renderer of its own, freed with the last levels a Lod held, or by dispose", async () => {
+  it("bakes with a renderer that lives as long as the builds running", async () => {
     const { manager } = sourceFixture(() => new Mesh(new BoxGeometry(), new MeshStandardMaterial()), /\.glb$/);
-    const loader = new CachedLodLoader(manager);
-    const bake = async (url: string) => {
-      const levels = await loader.loadAsync({ url, levels: [{ type: "impostor", maxPixels: 100 }] });
-      await levels[1]?.load?.();
-      const renderer = bakeImpostor.mock.calls.at(-1)?.[1];
-      if (!(renderer instanceof WebGPURenderer)) throw new Error("Expected the loader's renderer");
-      return { levels, disposed: vi.spyOn(renderer, "dispose") };
-    };
-    const held = await bake("/held.glb");
-    new Lod(held.levels).dispose();
-    await eventually(() => expect(held.disposed).toHaveBeenCalledOnce());
-    const kept = await bake("/kept.glb");
-    void loader.dispose();
-    await eventually(() => expect(kept.disposed).toHaveBeenCalledOnce());
+    const disposed = vi.spyOn(WebGPURenderer.prototype, "dispose");
+    try {
+      const loader = new CachedLodLoader(manager);
+      const build = (url: string) => loader.loadAsync({ url, levels: [{ type: "impostor", maxPixels: 100 }] });
+      await Promise.all([build("/first.glb"), build("/second.glb")]);
+      const [first, second] = bakeImpostor.mock.calls.map(([, renderer]) => renderer);
+      expect(first).toBeInstanceOf(WebGPURenderer);
+      expect(second).toBe(first);
+      expect(disposed.mock.contexts).toEqual([first]);
+    } finally {
+      disposed.mockRestore();
+    }
   });
 
   it("reuses cached levels when only a switch threshold or draw option changes", async () => {
@@ -477,9 +463,8 @@ describe("CachedLodLoader", () => {
     expect(cache.loaded).toEqual([true, true]);
   });
 
-  it("finishes the empty level's hook before the first update, which draws nothing before the coarsest level that draws, on cold and warm loads", async () => {
+  it("draws nothing before the coarsest level that draws, though the empty level would, on cold and warm loads", async () => {
     const { manager, load } = sourceFixture(() => new Mesh(new BoxGeometry(), new MeshStandardMaterial()), /\.glb$/);
-    const released = vi.fn();
     const request: LodRequest = {
       url: "/culled.glb",
       levels: [
@@ -487,16 +472,10 @@ describe("CachedLodLoader", () => {
         { type: "empty", maxPixels: 10 },
       ],
     };
-    const onLevel = async (object: Object3D, index: number) => {
-      if (index !== 2) return;
-      await Promise.resolve();
-      object.position.set(2, 3, 4);
-      Object.assign(object, { dispose: released });
-    };
     const camera = new PerspectiveCamera(60, 1, 0.1, 100_000);
     camera.position.z = 10_000;
     camera.updateMatrixWorld();
-    const loader = new CachedLodLoader(manager, { onLevel });
+    const loader = new CachedLodLoader(manager);
     for (let run = 0; run < 2; run++) {
       const levels = await loader.loadAsync(request);
       const lod = new Lod(levels);
@@ -507,70 +486,24 @@ describe("CachedLodLoader", () => {
       expect(lod.error).toBeUndefined();
       // Far away the empty level would draw, but nothing does before the impostor, the coarsest level that draws.
       expect(drawnMeshes(lod).filter((mesh) => mesh.visible)).toEqual([]);
-      expect(levels[2]?.object?.position.toArray()).toEqual([2, 3, 4]);
       // Nothing loaded the impostor before a renderer drew the Lod: the source gave the shape once, which its cache entry then does.
       expect(load).toHaveBeenCalledOnce();
       lod.dispose();
-      expect(released).toHaveBeenCalledTimes(run + 1);
     }
   });
 
-  // Cold, the ladder loads its source to measure the shape and preloads its empty level; warm, only the empty level.
-  it.each([false, true])("releases what a ladder loaded exactly once when the empty level's hook rejects (warm: %s)", async (warm) => {
-    const sources: Array<{ object: Object3D; release: ReturnType<typeof vi.fn> }> = [];
-    const { manager } = sourceFixture((url) => {
-      const geometry = new BoxGeometry();
-      const material = new MeshStandardMaterial();
-      const release = vi.fn(() => {
-        geometry.dispose();
-        material.dispose();
-      });
-      const object = Object.assign(new Scene().add(new Mesh(geometry, material)), {
-        source: { url, dependencyUrls: [], packages: [], moduleHashes: {}, runtimeModules: [] },
-        dispose: release,
-      });
-      sources.push({ object, release });
-      return object;
-    });
-    const loader = new CachedLodLoader(manager);
-    const request: LodRequest = {
-      url: "/source.glts",
-      levels: [
-        { type: "simplify", ratio: 0.5, maxPixels: 100 },
-        { type: "empty", maxPixels: 1 },
-      ],
-    };
-    if (warm) {
-      const levels = await loader.loadAsync(request);
-      await levels[1]?.load?.();
-      new Lod(levels).dispose();
-      sources.length = 0;
-    }
-    const released = new Map<number, ReturnType<typeof vi.fn>>();
+  it("frees a level whose hook rejects", async () => {
+    const { manager } = sourceFixture(() => new Mesh(new BoxGeometry(), new MeshStandardMaterial()), /\.glb$/);
+    const freed = vi.fn();
     const failure = new Error("level hook failed");
-    const hooked = new CachedLodLoader(manager, {
-      onLevel: async (object, level) => {
-        if (level === 0) {
-          const source = sources.find((source) => source.object === object);
-          if (!source) throw new Error("Expected loaded source");
-          released.set(level, source.release);
-        } else {
-          const release = vi.fn();
-          released.set(level, release);
-          if (level === 2) Object.assign(object, { dispose: release });
-          else
-            object.traverse((node) => {
-              if (node instanceof Mesh) node.geometry.addEventListener("dispose", release);
-            });
-        }
-        await Promise.resolve();
-        if (level === 2) throw failure;
-      },
-    });
-    await expect(hooked.loadAsync(request)).rejects.toBe(failure);
-    expect(sources).toHaveLength(warm ? 0 : 1);
-    for (const source of sources) expect(source.release).toHaveBeenCalledOnce();
-    expect([...released.keys()]).toEqual([2]);
-    for (const release of released.values()) expect(release).toHaveBeenCalledOnce();
+    const onLevel = async (object: Object3D) => {
+      object.traverse((node) => {
+        if (node instanceof Mesh) node.geometry.addEventListener("dispose", freed);
+      });
+      throw failure;
+    };
+    const levels = await new CachedLodLoader(manager, { onLevel }).loadAsync({ url: "/hook.glb", levels: [{ type: "simplify", ratio: 0.5, maxPixels: 100 }] });
+    await expect(levels[1]?.load?.()).rejects.toBe(failure);
+    expect(freed).toHaveBeenCalledOnce();
   });
 });

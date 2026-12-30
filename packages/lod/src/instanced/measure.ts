@@ -4,11 +4,8 @@ import { drawnLevel, levelsToDraw } from "../levels/draw.js";
 import type { LocalCamera } from "./camera.js";
 import type { Cull } from "./cull.js";
 
-// How one instance draws, the same on the CPU and in the sort (see update.ts): whether cullDistance thins it out and
-// how much its survivors grow, and its height on screen.
-
-/** The largest a survivor of `cullDistance` grows: what it reaches where 1/64 of the instances draw. */
-export const MAX_SURVIVOR_SCALE = 8;
+// How one instance draws, the same on the CPU and in the sort (see update.ts): whether cullDistance thins it out,
+// and its height on screen.
 
 /** Three xorshift steps: shifts and xors only, exact in JavaScript's 32-bit integer operators as on the GPU. */
 const xorshift = tgpu.fn(
@@ -40,19 +37,13 @@ export const originHash = tgpu.fn(
   return d.f32(h >>> 8) / 16777216;
 });
 
-/**
- * How an instance at `origin`, `distance` from the cullDistance camera, draws (see `CullDistance`): 0 thinned out,
- * else the scale it draws at: 1, or with `survivors` 1/√share, share the share of instances drawn at its distance.
- */
-export const cullScale = tgpu.fn(
-  [d.vec3f, d.f32, d.f32, d.f32, d.u32],
-  d.f32,
-)((origin, distance, near, far, survivors) => {
+/** Whether an instance at `origin`, `distance` from the cullDistance camera, is thinned out (see `CullDistance`). */
+export const thinnedOut = tgpu.fn(
+  [d.vec3f, d.f32, d.f32, d.f32],
+  d.bool,
+)((origin, distance, near, far) => {
   "use gpu";
-  const share = std.clamp((far - distance) / (far - near), 0, 1);
-  if (originHash(origin) >= share) return 0;
-  if (survivors === 0) return 1;
-  return std.min(1 / std.sqrt(share), MAX_SURVIVOR_SCALE);
+  return originHash(origin) >= std.clamp((far - distance) / (far - near), 0, 1);
 });
 
 /** The longest `matrix` scales an axis. */
@@ -68,17 +59,17 @@ const longestAxis = tgpu.fn(
 });
 
 /**
- * Where an instance at `matrix` stands for a camera, `source` the source's sphere (centre, radius) grown by `grow`:
+ * Where an instance at `matrix` stands for a camera, `source` the source's sphere (centre, radius):
  * the source's centre (xyz), and its height on screen (w) seen from `eye` with `scale` pixels per unit of subtense, or
  * of size with `ortho` 1, as a Lod measures its own on the CPU (see screen.ts: 2 r q / d).
  */
 export const instanceOnScreen = tgpu.fn(
-  [d.mat4x4f, d.vec4f, d.f32, d.vec3f, d.f32, d.u32],
+  [d.mat4x4f, d.vec4f, d.vec3f, d.f32, d.u32],
   d.vec4f,
-)((matrix, source, grow, eye, scale, ortho) => {
+)((matrix, source, eye, scale, ortho) => {
   "use gpu";
-  const centre = std.mul(matrix, d.vec4f(std.mul(source.xyz, grow), 1)).xyz;
-  const size = source.w * longestAxis(matrix) * grow * 2 * scale;
+  const centre = std.mul(matrix, d.vec4f(source.xyz, 1)).xyz;
+  const size = source.w * longestAxis(matrix) * 2 * scale;
   if (ortho === 1) return d.vec4f(centre, size);
   return d.vec4f(centre, size / std.max(std.distance(centre, eye), 1e-6));
 });
@@ -104,10 +95,9 @@ export function instanceLevel(
   instance.fromArray(matrices, offset);
   if (instance.getMaxScaleOnAxis() === 0) return null;
   origin.setFromMatrixPosition(instance);
-  const grow = cull ? cullScale(toVec3f(origin), origin.distanceTo(cull.eye), cull.near, cull.far, Number(cull.survivors)) : 1;
-  if (grow === 0) return null;
+  if (cull && thinnedOut(toVec3f(origin), origin.distanceTo(cull.eye), cull.near, cull.far)) return null;
   const { levels, eye, scale, ortho } = camera;
   const { center, radius } = source;
-  const height = instanceOnScreen(d.mat4x4f(...instance.elements), d.vec4f(center.x, center.y, center.z, radius), grow, toVec3f(eye), scale, Number(ortho)).w;
+  const height = instanceOnScreen(d.mat4x4f(...instance.elements), d.vec4f(center.x, center.y, center.z, radius), toVec3f(eye), scale, Number(ortho)).w;
   return drawnLevel(levelsToDraw(height, levels, loaded, loaded, 1));
 }

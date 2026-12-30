@@ -1,19 +1,9 @@
-import {
-  Box3,
-  Matrix4,
-  type InstancedBufferAttribute,
-  Sphere,
-  Vector3,
-  type Frustum,
-  type StorageBufferAttribute,
-  type StorageInstancedBufferAttribute,
-} from "three/webgpu";
+import { Box3, Matrix4, Vector3, type Frustum, type InstancedBufferAttribute, type Sphere } from "three/webgpu";
 import { at } from "../at.js";
-import { isBox3, isStorageBuffer, isStorageInstanced } from "../three.js";
+import { isBox3 } from "../three.js";
 import type { LocalCamera } from "./camera.js";
 import type { Cull } from "./cull.js";
 import type { Measured } from "./instances.js";
-import { NO_LIVE_COUNT } from "./rows.js";
 import type { InstanceShape } from "./shape.js";
 
 // Which of a Lod's instances a camera sees, cluster by cluster, and the heights they can have on its screen: what
@@ -30,33 +20,20 @@ export interface LodCluster {
   boundingBox: Box3;
   minScale?: number;
   maxScale?: number;
-  /**
-   * How many of the range's instances are live, from its start, as a GPU pass writes it: the u32 at `index` of
-   * `attribute`, a storage attribute of one u32 per item, read at every sort. `count` stays the most the range
-   * holds, which its lists and box are made for. Every cluster of a Lod with a liveCount shares one `attribute`.
-   */
-  liveCount?: LodLiveCount;
-}
-
-/** Where a cluster's live count lies (see `LodCluster.liveCount`). */
-export interface LodLiveCount {
-  attribute: StorageBufferAttribute | StorageInstancedBufferAttribute;
-  index: number;
 }
 
 /**
- * A cluster as the CPU tests it: its range clipped to `count`, its box grown for survivors (none if unbounded), its
- * scales and its liveCount.
+ * A cluster as the CPU tests it: its range clipped to `count`, its box (none if unbounded) and
+ * its scales.
  */
 interface Area {
   start: number;
   size: number;
   box: Box3 | null;
   /** What `box` holds while there is one: a copy, so that edits of the cluster wait for `clustersNeedUpdate`. */
-  readonly grown: Box3;
+  readonly copy: Box3;
   low: number;
   high: number;
-  liveCount: LodLiveCount | undefined;
 }
 
 const measuredScratch = new Box3();
@@ -75,12 +52,10 @@ export class Areas {
   readonly list: Area[] = [];
   /** Whether nothing bounds the instances: a storage instanceMatrix with neither clusters nor a boundingBox. */
   unbounded = false;
-  /** How far survivors of a cullDistance grow, which the areas' boxes are grown for. */
-  grow = 1;
   /** Every Area made, those of `list` first. */
   private readonly pool: Area[] = [];
   /**
-   * The clusters last taken in, null without, and what else their areas read, besides `grow`: `take` takes them in
+   * The clusters last taken in, null without, and what else their areas read: `take` takes them in
    * again only once some of it changed.
    */
   private clusters: readonly LodCluster[] | null = null;
@@ -90,28 +65,22 @@ export class Areas {
   private readsMeasured = false;
   private minScale: number | undefined = undefined;
   private maxScale: number | undefined = undefined;
-  private originReach = 0;
 
   /**
-   * Take in the clusters of `lod` as they are now, checked (see `checkClusters`), their boxes grown by how far
-   * survivors of a cullDistance grow past them, by up to `grow`, about their origins; and bound them all into
-   * `bounds`: what the level meshes are culled and boxed by, which three's Box3.setFromObject reads. Unbounded
+   * Take in the clusters of `lod` as they are now, checked (see `checkClusters`), and bound them all into `bounds`: what the level meshes are culled and boxed by, which three's Box3.setFromObject reads. Unbounded
    * instances give an infinite sphere and an empty box. Clusters are taken in again only once `clusters` is assigned
-   * anew, `clustersNeedUpdate` is set, or a count, `grow`, the shape's reach or measured scales an area reads changed.
+   * anew, `clustersNeedUpdate` is set, or a count or measured scales an area reads changed.
    */
-  take(lod: ClusterSource, measured: Measured | null, shape: InstanceShape, grow: number, bounds: { sphere: Sphere; box: Box3 }): void {
+  take(lod: ClusterSource, measured: Measured | null, shape: InstanceShape, bounds: { sphere: Sphere; box: Box3 }): void {
     const { clusters, count } = lod;
     const capacity = lod.instanceMatrix.count;
-    const { originReach } = shape;
     if (
       clusters &&
       !lod.clustersNeedUpdate &&
       clusters === this.clusters &&
       count === this.count &&
       capacity === this.capacity &&
-      (!this.readsMeasured || (measured?.minScale === this.minScale && measured?.maxScale === this.maxScale)) &&
-      grow === this.grow &&
-      originReach === this.originReach
+      (!this.readsMeasured || (measured?.minScale === this.minScale && measured?.maxScale === this.maxScale))
     )
       return;
     if (clusters) checkClusters(clusters, capacity);
@@ -120,19 +89,17 @@ export class Areas {
     this.readsMeasured = false;
     if (!clusters) {
       const boundingBox = lod.boundingBox ?? (measured && measuredBox(measured, shape, measuredScratch));
-      this.add({ start: 0, count, boundingBox }, count, measured, shape, grow);
+      this.add({ start: 0, count, boundingBox }, count, measured, shape);
     } else
       for (const cluster of clusters) {
         this.readsMeasured ||= cluster.minScale === undefined || cluster.maxScale === undefined;
-        this.add(cluster, count, measured, shape, grow);
+        this.add(cluster, count, measured, shape);
       }
     this.clusters = clusters ?? null;
     this.count = count;
     this.capacity = capacity;
     this.minScale = measured?.minScale;
     this.maxScale = measured?.maxScale;
-    this.grow = grow;
-    this.originReach = originReach;
     bounds.box.makeEmpty();
     for (const { box } of this.list) {
       if (box) bounds.box.union(box);
@@ -144,34 +111,25 @@ export class Areas {
   }
 
   /** Add the area of `cluster`, its box null for none, clipped to the first `count` instances, unless it holds none. */
-  private add(
-    cluster: Omit<LodCluster, "boundingBox"> & { boundingBox: Box3 | null },
-    count: number,
-    measured: Measured | null,
-    shape: InstanceShape,
-    grow: number,
-  ): void {
-    const { start, boundingBox: box, minScale, maxScale, liveCount } = cluster;
+  private add(cluster: Omit<LodCluster, "boundingBox"> & { boundingBox: Box3 | null }, count: number, measured: Measured | null, shape: InstanceShape): void {
+    const { start, boundingBox: box, minScale, maxScale } = cluster;
     const size = Math.min(cluster.count, count - start);
     if (size <= 0 || box?.isEmpty()) return;
-    const area = this.pool[this.list.length] ?? { start: 0, size: 0, box: null, grown: new Box3(), low: 0, high: 0, liveCount: undefined };
+    const area = this.pool[this.list.length] ?? { start: 0, size: 0, box: null, copy: new Box3(), low: 0, high: 0 };
     this.pool[this.list.length] = area;
     this.list.push(area);
     area.start = start;
     area.size = size;
-    area.liveCount = liveCount;
     area.low = minScale ?? measured?.minScale ?? 0;
     area.high = maxScale ?? measured?.maxScale ?? (box && shape.extent > 0 ? box.getSize(size3).length() / shape.extent : Infinity);
-    area.box = box && area.grown.copy(box).expandByScalar(shape.originReach * area.high * (grow - 1));
+    area.box = box && area.copy.copy(box);
   }
 }
 
 /** What a camera sees of a Lod's instances (see `ClusterView.see`). */
 export class ClusterView {
-  /** The ranges the camera sees, start, count and item of `liveCounts` (NO_LIVE_COUNT for none), flat, clipped to `count`. */
+  /** The ranges the camera sees, start and count, flat, clipped to `count`. */
   readonly ranges: number[] = [];
-  /** The live counts of the ranges seen; null while none has one. */
-  liveCounts: LodLiveCount["attribute"] | null = null;
   /** How many instances the ranges hold. */
   instances = 0;
   /** Whether every range seen lies wholly inside the camera's frustum. */
@@ -187,18 +145,15 @@ export class ClusterView {
   see(areas: Areas, lod: ClusterSource, measured: Measured | null, shape: InstanceShape, frustum: Frustum, camera: LocalCamera, cull: Cull | null): void {
     this.ranges.length = this.heights.length = this.seen.length = 0;
     this.instances = 0;
-    this.liveCounts = null;
     this.inside = true;
-    const { grow } = areas;
-    for (const { start, size, box, low, high, liveCount } of areas.list) {
+    for (const { start, size, box, low, high } of areas.list) {
       if (cull && box && box.distanceToPoint(cull.eye) >= cull.far) continue;
-      const heights = heightsIn(box, low, high * grow, shape, camera);
+      const heights = heightsIn(box, low, high, shape, camera);
       this.heights.push(heights);
       if (box && !frustum.intersectsBox(box)) continue;
       // A one-instance range with a CPU matrix has a known height, however loose its cluster's box.
-      this.seen.push(size === 1 && measured && grow === 1 ? instanceHeights(lod, start, shape, camera) : heights);
-      this.ranges.push(start, size, liveCount?.index ?? NO_LIVE_COUNT);
-      if (liveCount) this.liveCounts = liveCount.attribute;
+      this.seen.push(size === 1 && measured ? instanceHeights(lod, start, shape, camera) : heights);
+      this.ranges.push(start, size);
       this.instances += size;
       this.inside &&= box !== null && inside(frustum, box);
     }
@@ -264,12 +219,11 @@ function inside(frustum: Frustum, box: Box3): boolean {
 }
 
 /**
- * Throws unless `clusters` are ranges of a Lod's `capacity` instances, disjoint, each with a box, its scales and its
- * liveCount as `LodCluster` says.
+ * Throws unless `clusters` are ranges of a Lod's `capacity` instances, disjoint, each with a box and its
+ * scales as `LodCluster` says.
  */
 export function checkClusters(clusters: readonly LodCluster[], capacity: number): void {
-  let shared: LodLiveCount["attribute"] | null = null;
-  clusters.forEach(({ start, count, boundingBox, minScale, maxScale, liveCount }, i) => {
+  clusters.forEach(({ start, count, boundingBox, minScale, maxScale }, i) => {
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start + count > capacity)
       throw new RangeError(`Lod: cluster ${i}, ${count} instances from ${start}, passes the ${capacity} of its instanceMatrix`);
     if (!isBox3(boundingBox)) throw new TypeError(`Lod: cluster ${i} has no boundingBox`);
@@ -277,7 +231,6 @@ export function checkClusters(clusters: readonly LodCluster[], capacity: number)
       throw new RangeError(`Lod: cluster ${i}'s minScale must be finite and >= 0, not ${minScale}`);
     if (maxScale !== undefined && !(maxScale >= (minScale ?? 0) && Number.isFinite(maxScale)))
       throw new RangeError(`Lod: cluster ${i}'s maxScale must be finite and >= its minScale, not ${maxScale}`);
-    if (liveCount) shared = checkLiveCount(liveCount, i, shared);
   });
   const sorted = [...clusters.keys()].filter((i) => at(clusters, i).count > 0).sort((a, b) => at(clusters, a).start - at(clusters, b).start);
   for (let k = 1; k < sorted.length; k++) {
@@ -285,14 +238,4 @@ export function checkClusters(clusters: readonly LodCluster[], capacity: number)
     if (at(clusters, before).start + at(clusters, before).count > at(clusters, after).start)
       throw new RangeError(`Lod: clusters ${before} and ${after} overlap: clusters are disjoint`);
   }
-}
-
-/** Throws unless `liveCount`, cluster `i`'s, is a u32 of a storage attribute, `shared` if another cluster's was; its attribute. */
-function checkLiveCount({ attribute, index }: LodLiveCount, i: number, shared: LodLiveCount["attribute"] | null): LodLiveCount["attribute"] {
-  if (!(isStorageBuffer(attribute) || isStorageInstanced(attribute)) || !(attribute.array instanceof Uint32Array) || attribute.itemSize !== 1)
-    throw new TypeError(`Lod: cluster ${i}'s liveCount.attribute must be a storage attribute of one u32 per item`);
-  if (!Number.isInteger(index) || index < 0 || index >= attribute.count)
-    throw new RangeError(`Lod: cluster ${i}'s liveCount.index, ${index}, is not one of its attribute's ${attribute.count} items`);
-  if (shared && shared !== attribute) throw new TypeError(`Lod: cluster ${i}'s liveCount.attribute differs from another cluster's: a Lod's clusters share one`);
-  return attribute;
 }

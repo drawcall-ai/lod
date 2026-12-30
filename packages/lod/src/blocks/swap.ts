@@ -1,9 +1,7 @@
 import { Cache, CompressedTexture, SRGBColorSpace, UnsignedByteType, UVMapping, type Object3D, type Renderer, type Texture } from "three/webgpu";
 import { sampleLike } from "../codec/sampling.js";
 import { textureSlots } from "../textures.js";
-import { preserveCoverage } from "../mips.js";
-import { readMips } from "../codec/readback.js";
-import { heldChain, madeChain, writtenChain } from "./chain.js";
+import { heldChain, madeChain } from "./chain.js";
 import { deviceOf } from "../levels/renderer.js";
 import { encodeTexture } from "./encode.js";
 import { formatOf, threeFormat } from "./index.js";
@@ -11,21 +9,15 @@ import { formatOf, threeFormat } from "./index.js";
 // The maps of a decoded mesh or of a source: images until a renderer draws them, then GPU blocks encoded on its device,
 // a quarter of the memory of their RGBA8 texels.
 
-/**
- * Where a map's mips come from: `held`, its own images of them; `made`, the GPU makes them of its one image; `covered`,
- * filtered from its one image, each keeping the share of texels a cut-out's alpha test passes (see `preserveCoverage`).
- */
-export type MipSource = "held" | "made" | "covered";
-
-/** Each map to encode, how its mips are made, and once its encode started, the renderer encoding it and its blocks. */
-const swaps = new WeakMap<Texture, { mips: MipSource; renderer?: Renderer; blocks?: Promise<Texture> }>();
+/** Each map to encode, and once its encode started, the renderer encoding it and its blocks. */
+const swaps = new WeakMap<Texture, { renderer?: Renderer; blocks?: Promise<Texture> }>();
 
 /** The renderer each set of blocks was encoded on: they drop their bytes once uploaded, so they draw on it alone. */
 const owners = new WeakMap<Texture, Renderer>();
 
-/** Let `encodeMaps` replace `map`, an image texture, with blocks of the mips `mips` says it has. */
-export function encodeLater(map: Texture, mips: MipSource): void {
-  swaps.set(map, { mips });
+/** Let `encodeMaps` replace `map`, whose image and mips are image bitmaps, with blocks of its mips, made by the GPU if it has none. */
+export function encodeLater(map: Texture): void {
+  swaps.set(map, {});
 }
 
 /**
@@ -38,7 +30,7 @@ export function encodeSourceLater(source: Object3D): void {
     const { image } = texture;
     if (swaps.has(texture) || owners.has(texture) || (isBitmap(image) && image.width === 0))
       throw new Error(`@drawcall/lod: a source gave the map "${texture.name}" or its image again; make its materials, maps and images anew at each load`);
-    if (texture.mipmaps.length === 0 && isBitmap(image) && texture.mapping === UVMapping && !texture.premultiplyAlpha) swaps.set(texture, { mips: "made" });
+    if (texture.mipmaps.length === 0 && isBitmap(image) && texture.mapping === UVMapping && !texture.premultiplyAlpha) encodeLater(texture);
   }
 }
 
@@ -69,8 +61,8 @@ export function drawForBake(object: Object3D, name: string): () => void {
  * Replace every map marked to encode that the materials of `object` bind, their nodes included (see `textureSlots`),
  * with blocks of its mips encoded on `renderer`'s device: BC7 where it samples BC, else ASTC 4x4. A map whose sides are
  * not multiples of the 4-texel block stays as it is. A map another renderer encoded fails: each renderer needs levels of
- * its own. A source's images close once nothing in `object` binds them, unless three's Cache, which hands them to the
- * source's next load, is enabled.
+ * its own. Their images close once nothing in `object` binds them, but for those three's Cache holds, which it hands to
+ * a source's next load.
  */
 export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<void> {
   // A bake drawing the maps keeps them until it lets go.
@@ -83,13 +75,13 @@ export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<
     if (owner && owner !== renderer)
       throw new Error(`@drawcall/lod: the map "${texture.name}" belongs to another renderer; each renderer needs levels of its own, loaded again`);
   }
-  const images = new Set<ImageBitmap>();
+  const images = new Set<unknown>();
   const replaced = slots.flatMap(({ holder, key, texture }) => {
     const entry = swaps.get(texture);
     if (!entry) return [];
     entry.renderer = renderer;
-    if (entry.mips !== "held" && isBitmap(texture.image)) images.add(texture.image);
-    entry.blocks ??= encode(texture, renderer, entry.mips);
+    for (const image of imagesOf(texture)) images.add(image);
+    entry.blocks ??= encode(texture, renderer);
     return [
       entry.blocks.then((blocks) => {
         // A map that stays as it is, not whole blocks, draws on any renderer.
@@ -99,15 +91,16 @@ export async function encodeMaps(object: Object3D, renderer: Renderer): Promise<
     ];
   });
   await Promise.all(replaced);
-  if (Cache.enabled) return;
   // Closed, an image frees its memory at once: left to the garbage collector, a close-up's maps can exhaust a headset's.
-  const bound = new Set(textureSlots(object).map(({ texture }) => texture.image));
-  for (const image of images) if (!bound.has(image)) image.close();
+  const kept = new Set<unknown>([...textureSlots(object).flatMap(({ texture }) => imagesOf(texture)), ...Object.values(Cache.files)]);
+  for (const image of images) if (isBitmap(image) && !kept.has(image)) image.close();
 }
 
-async function encode(map: Texture, renderer: Renderer, mips: MipSource): Promise<Texture> {
-  const images: unknown[] = mips === "held" ? map.mipmaps : [map.image];
-  const bitmaps = images.map((image) => (isBitmap(image) ? image : fail(map)));
+/** The images `map` holds: its mips, or the one the GPU makes them of. */
+const imagesOf = (map: Texture): unknown[] => (map.mipmaps.length > 0 ? map.mipmaps : [map.image]);
+
+async function encode(map: Texture, renderer: Renderer): Promise<Texture> {
+  const bitmaps = imagesOf(map).map((image) => (isBitmap(image) ? image : fail(map)));
   const [base] = bitmaps;
   if (!base) return fail(map);
   const { width, height } = base;
@@ -116,12 +109,7 @@ async function encode(map: Texture, renderer: Renderer, mips: MipSource): Promis
   const device = deviceOf(renderer);
   const format = formatOf(device);
   const srgb = map.colorSpace === SRGBColorSpace;
-  const covered = mips === "covered" && preserveCoverage(await readMips(map, 0, renderer));
-  const chain = covered
-    ? () => writtenChain(device, covered)
-    : mips === "held"
-      ? () => heldChain(device, bitmaps)
-      : () => madeChain(device, base, map.flipY, srgb);
+  const chain = () => (bitmaps.length > 1 ? heldChain(device, bitmaps) : madeChain(device, base, map.flipY, srgb));
   const bytes = await encodeTexture(device, format, chain);
   const levels = bytes.map((data, m) => ({ data, width: Math.max(1, width >> m), height: Math.max(1, height >> m) }));
   const blocks = new CompressedTexture(levels, width, height, threeFormat(format), UnsignedByteType);
@@ -130,7 +118,6 @@ async function encode(map: Texture, renderer: Renderer, mips: MipSource): Promis
   // three reads a texture's levels again only once it is marked for update.
   blocks.onUpdate = () => (blocks.mipmaps = blocks.mipmaps.map(({ width, height }) => ({ data: EMPTY, width, height })));
   owners.set(blocks, renderer);
-  if (mips === "held") for (const image of bitmaps) image.close();
   map.dispose();
   return blocks;
 }

@@ -56,7 +56,7 @@ async function model(textures: Textures, url: string): Promise<Content> {
   scene.traverse((o) => {
     o.castShadow = o.receiveShadow = true;
   });
-  foliageModel(scene, { translucency: 0.6 });
+  foliageModel(scene);
   return { object: scene };
 }
 

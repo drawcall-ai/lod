@@ -7,7 +7,6 @@ const chain = <T>(level: (size: number) => T) => ({ format: RGBAFormat, mipmaps:
 const bytes = (size: number) => new Uint8Array(size * size * 4);
 
 const valid: Impostor = {
-  version: 4,
   layout: "hemi",
   frames: 4,
   size: 16,
@@ -28,7 +27,6 @@ describe("validateImpostor", () => {
 
   it.each([
     ["no object", null, /not an object/],
-    ["another version", { version: 1 }, /unsupported version/],
     ["an unknown layout", { layout: "cube" }, /unknown layout/],
     ["too few frames", { frames: 1 }, /frames must be/],
     ["fractional frames", { frames: 2.5 }, /frames must be/],
@@ -44,7 +42,7 @@ describe("validateImpostor", () => {
     ["an unknown map", { maps: ["base", "normalDepth", "height"] }, /maps must be/],
     ["names joined into one map", { maps: ["base", "normalDepth,orm", "emissive"] }, /maps must be/],
     ["a missing orm map", { maps: ["base", "normalDepth"], layers: [] }, /maps must be/],
-    ["missing foliage channel", { version: 6, foliage: "emissive" }, /foliage layer/],
+    ["missing foliage channel", { foliage: { layer: "emissive", light: [1, 1, 1] } }, /invalid foliage/],
     ["a missing layer", { layers: [chain(bytes)] }, /one layer per map/],
     ["a missing mip level", { layers: [0, 1, 2].map(() => ({ ...chain(bytes), mipmaps: chain(bytes).mipmaps.slice(0, 2) })) }, /mip chain of 3 levels/],
     ["a short level", { layers: [0, 1, 2].map(() => chain(() => new Uint8Array(4))) }, /level 0 must be a Uint8Array of 1024 bytes/],
