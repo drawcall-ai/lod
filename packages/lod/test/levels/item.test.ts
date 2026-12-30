@@ -153,6 +153,42 @@ it.each(cases)(
   },
 );
 
+it(
+  "is no longer pending once hidden between its last level's arrival and its next update, and is again while shown fading in",
+  { timeout: GPU_TIMEOUT },
+  async () => {
+    const { level, release } = gatedBox();
+    const lod = new Lod([level, { object: box(), maxPixels: 1 }]);
+    lod.position.z = -5;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+    const scene = new Scene().add(lod);
+    const now = vi.spyOn(performance, "now");
+    lod.addEventListener("levelschange", () => {
+      lod.visible = false;
+      // The fade stands still, so that the Lod is shown again within it.
+      now.mockReturnValue(performance.now());
+    });
+    release();
+    try {
+      await eventually(() => {
+        renderer.render(scene, camera);
+        expect(lod.visible).toBe(false);
+      });
+      expect(lod.pending).toBe(true);
+      await eventually(() => {
+        renderer.render(scene, camera);
+        expect(lod.pending).toBe(false);
+      });
+      lod.visible = true;
+      renderer.render(scene, camera);
+      expect(lod.pending).toBe(true);
+    } finally {
+      now.mockRestore();
+      lod.dispose();
+    }
+  },
+);
+
 it("reports a failed level the camera needs as an item error", { timeout: GPU_TIMEOUT }, async () => {
   const manager = new LoadingManager();
   const lod = new Lod([{ load: () => Promise.reject(new Error("load failed")), maxPixels: Infinity, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]) }]);

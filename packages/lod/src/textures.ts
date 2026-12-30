@@ -53,12 +53,3 @@ export function sizeOf(texture: Texture): { width: number; height: number } {
 /** The textures `material` holds as properties, its maps. */
 export const materialMaps = (material: Material): Set<Texture> =>
   new Set(Object.entries(material).flatMap(([key, value]) => (key !== "userData" && isTexture(value) ? [value] : [])));
-
-/** The maps of the materials of `object`'s meshes. */
-export function mapsOf(object: Object3D): Set<Texture> {
-  const maps = new Set<Texture>();
-  object.traverse((node) => {
-    if (isMesh(node)) for (const material of [node.material].flat()) for (const map of materialMaps(material)) maps.add(map);
-  });
-  return maps;
-}

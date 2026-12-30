@@ -148,7 +148,9 @@ export class LodLevelLoadManager {
 
   get pending(): boolean {
     if (this.disposed || this.error || !this.bound) return false;
-    if (!this.requested || !this.faded) return true;
+    if (!this.requested) return true;
+    // A Lod its renderer renders around, such as a hidden one, gets no update to draw it faded in.
+    if (!this.faded && !this.item.renderedAround) return true;
     const { requests } = this.bound;
     if (this.arriving.size > 0 || this.ready.size > 0 || (requests.needed() & ~this.loaded) !== 0) return true;
     return this.compiles.running(requests);

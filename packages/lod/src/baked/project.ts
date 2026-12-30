@@ -217,11 +217,8 @@ function basisOf(direction: Vector3): View {
  */
 function shellGeometry({ positions, normals, uvs, index }: Low): BufferGeometry {
   const count = index.length;
-  const attributes = { position: 3, normal: 3, uv: 2, face: 3, tangent: 3, bitangent: 3 } as const;
-  const data = Object.fromEntries(Object.entries(attributes).map(([name, size]) => [name, new Float32Array(count * size)])) as Record<
-    keyof typeof attributes,
-    Float32Array
-  >;
+  const vectors = () => new Float32Array(count * 3);
+  const data = { position: vectors(), normal: vectors(), uv: new Float32Array(count * 2), face: vectors(), tangent: vectors(), bitangent: vectors() };
   const p = [new Vector3(), new Vector3(), new Vector3()] as const;
   const e1 = new Vector3();
   const e2 = new Vector3();
@@ -250,7 +247,7 @@ function shellGeometry({ positions, normals, uvs, index }: Low): BufferGeometry 
     });
   }
   const geometry = new BufferGeometry();
-  for (const [name, size] of Object.entries(attributes)) geometry.setAttribute(name, new BufferAttribute(data[name as keyof typeof attributes], size));
+  for (const [name, array] of Object.entries(data)) geometry.setAttribute(name, new BufferAttribute(array, array.length / count));
   return geometry;
 }
 

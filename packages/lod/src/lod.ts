@@ -139,7 +139,7 @@ export class Lod extends Object3D<LodEventMap> {
 
   /**
    * Whether levels a camera needs were missing, compiling or fading in when it last rendered: once false, that frame
-   * showed the Lod complete.
+   * showed the Lod complete. A Lod hidden while a level fades in does not stay pending for the fade.
    */
   get pending(): boolean {
     return this.built.loads.pending;
