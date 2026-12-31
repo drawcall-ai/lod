@@ -1,7 +1,7 @@
 import type { Camera, LoadingManager, Object3D, Object3DEventMap, Renderer } from "three/webgpu";
 import type { d } from "typegpu";
 import { nextTask } from "../task.js";
-import { isObject3D, isScene, rootOf } from "../three.js";
+import { isObject3D, isScene, isShown, rootOf } from "../three.js";
 import { compilerOf, type CompileFor } from "./compile/index.js";
 import { encodeMaps } from "../blocks/swap.js";
 import { CameraRenders } from "./cameras.js";
@@ -147,10 +147,8 @@ export class LodLevelLoadManager {
   }
 
   get pending(): boolean {
-    if (this.disposed || this.error || !this.bound) return false;
-    if (!this.requested) return true;
-    // A Lod its renderer renders around, such as a hidden one, gets no update to draw it faded in.
-    if (!this.faded && !this.item.renderedAround) return true;
+    if (this.disposed || this.error || !this.bound || !isShown(this.lod)) return false;
+    if (!this.requested || !this.faded) return true;
     const { requests } = this.bound;
     if (this.arriving.size > 0 || this.ready.size > 0 || (requests.needed() & ~this.loaded) !== 0) return true;
     return this.compiles.running(requests);

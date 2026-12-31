@@ -14,8 +14,6 @@ export class LoadingItem {
   private updated = false;
   private renders = 0;
   private looking = false;
-  /** Whether the renderer has rendered around the Lod since its last update (see `look`). */
-  renderedAround = false;
 
   constructor(
     /** Names the item: the Lod and its uuid. */
@@ -27,7 +25,6 @@ export class LoadingItem {
   /** A render updated the Lod: the next look at the renderer's renders does not end the item. */
   touch(): void {
     this.updated = true;
-    this.renderedAround = false;
   }
 
   /**
@@ -76,10 +73,7 @@ export class LoadingItem {
       this.looking = false;
       if (!this.holding) return;
       const renders = renderer.info.render.calls;
-      if (renders !== this.renders && !this.updated) {
-        this.renderedAround = true;
-        return this.hold(false);
-      }
+      if (renders !== this.renders && !this.updated) return this.hold(false);
       this.renders = renders;
       this.updated = false;
       this.look(renderer);

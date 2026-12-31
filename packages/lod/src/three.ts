@@ -106,6 +106,12 @@ export function rootOf(node: Object3D): Object3D {
   return root;
 }
 
+/** Whether a render of its scene reaches `node`: it is in one, and neither it nor what holds it is hidden. */
+export function isShown(node: Object3D): boolean {
+  if (!node.visible) return false;
+  return node.parent ? isShown(node.parent) : isScene(node);
+}
+
 /** Whether `material` is the one three draws shadow maps with (a node material building for a shadow pass has it). */
 export const isShadowPass = (material: unknown): boolean => flag(material, "isShadowPassMaterial");
 
