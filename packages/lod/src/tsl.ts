@@ -42,9 +42,7 @@ interface Affine {
   solve(v: Node<"vec3">): Node<"vec3">;
   /** point `p` through the inverse of `m`: into the space `m` maps from */
   unproject(p: Node<"vec3">): Node<"vec3">;
-  /** the inverse transpose applied to `v`: how normals transform */
-  normal(v: Node<"vec3">): Node<"vec3">;
-  /** the columns of the inverse transpose */
+  /** the columns of the inverse transpose: how normals transform */
   normalColumns: [Node<"vec3">, Node<"vec3">, Node<"vec3">];
 }
 
@@ -61,7 +59,6 @@ export function affine(m: Node<"mat4">): Affine {
     apply: (v) => a0.mul(v.x).add(a1.mul(v.y)).add(a2.mul(v.z)),
     solve,
     unproject: (p) => solve(p.sub(column(m, 3).xyz)),
-    normal: (v) => c0.mul(v.x).add(c1.mul(v.y)).add(c2.mul(v.z)),
     normalColumns: [c0, c1, c2],
   };
 }

@@ -65,7 +65,6 @@ describe("simplify", () => {
 
   it("keeps ImpostorMeshes and three LODs as they are and refuses a Lod", async () => {
     const impostor: Impostor = {
-      version: 4,
       layout: "full",
       frames: 4,
       size: 16,

@@ -15,9 +15,7 @@ import {
   OrthographicCamera,
   PlaneGeometry,
   PerspectiveCamera,
-  Raycaster,
   Scene,
-  StorageBufferAttribute,
   StorageInstancedBufferAttribute,
   Vector3,
   RGBAFormat,
@@ -33,7 +31,6 @@ import { ARRIVAL_MS } from "../src/levels/manager.js";
 import { checkRenderer } from "../src/levels/renderer.js";
 import { Lod } from "../src/lod.js";
 import { Wind } from "../src/wind/index.js";
-import { opaqueSort } from "../src/index.js";
 import { ImpostorMesh } from "../src/impostor/mesh/index.js";
 import type { Impostor } from "../src/impostor/impostor.js";
 import { GPU_TIMEOUT, drawOutput, eventually, render, renderer, nextLevel, renderLod } from "./renderer.js";
@@ -44,7 +41,6 @@ import { SIZE, distanceAt, distances, sortedLists, drawnMeshes, instancesOf, onA
 
 /** A made-up impostor, which the CPU can place without its textures. */
 const impostor = (): Impostor => ({
-  version: 4,
   layout: "full",
   frames: 4,
   size: 16,
@@ -277,7 +273,7 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
     // 64 texels over 32 units: the box, about 3.5 units across, is 7 texels: the coarsest level.
     const peer = lodOf([{ object: box() }], onAxis([6]));
     peer.traverse((node) => (node.castShadow = true));
-    peer.cullDistance = { camera, near: 10, far: 20, scaleSurvivors: true };
+    peer.cullDistance = { camera, near: 10, far: 20 };
     const { scene, sun, dispose } = sunlit([lod, peer], { z: -distanceAt(50), height: 50, texels: 64, extent: 16 });
     try {
       await render(scene, camera, SIZE);
@@ -285,8 +281,8 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
       lod.instanceMatrix.needsUpdate = true;
       const compute = vi.spyOn(renderer, "compute");
       await render(scene, camera, SIZE);
-      // One submit per camera, each with both Lods' update and indirect dispatches.
-      expect(compute.mock.calls.map(([nodes]) => (Array.isArray(nodes) ? nodes.length : 1))).toEqual([4, 4]);
+      // One submit per camera, each with both Lods' sorts.
+      expect(compute.mock.calls.map(([nodes]) => (Array.isArray(nodes) ? nodes.length : 1))).toEqual([2, 2]);
       expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(50))], [], []]);
       expect((await distances(lod, sun.shadow.camera)).map((list) => list.length)).toEqual([0, 0, 2]);
       expect(await distances(peer, camera)).toEqual([[6]]);
@@ -477,58 +473,6 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
     }
   });
 
-  it("sorts only the instances of a cluster's live count, which a compute pass writes, at every update", async () => {
-    const liveCounts = new StorageBufferAttribute(new Uint32Array(2), 1);
-    const live = uniform(2, "uint");
-    const write = Fn(() => void storage(liveCounts, "uint", 2).element(1).assign(live))().compute(1);
-    const lod = lodOf([{ object: box("source") }], onAxis([10, 20, 30, 40]));
-    const boundingBox = new Box3(new Vector3(-1, -1, -41), new Vector3(1, 1, -9));
-    lod.clusters = [{ start: 0, count: 4, boundingBox, liveCount: { attribute: liveCounts, index: 1 } }];
-    const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
-    try {
-      await renderer.computeAsync(write);
-      await renderSorted(lod, camera);
-      expect(await distances(lod, camera)).toEqual([[10, 20]]);
-      live.value = 3;
-      await renderer.computeAsync(write);
-      await renderSorted(lod, camera);
-      expect(await distances(lod, camera)).toEqual([[10, 20, 30]]);
-      lod.clusters = [{ start: 0, count: 4, boundingBox, liveCount: { attribute: new StorageBufferAttribute(new Float32Array(1), 1), index: 0 } }];
-      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-      await renderSorted(lod, camera);
-      expect(lod.error?.message).toMatch(/liveCount.attribute must be a storage attribute of one u32 per item/);
-      logged.mockRestore();
-    } finally {
-      lod.dispose();
-    }
-  });
-
-  it("waits for a manually updated Lod's draw to read its live count across scenes", async () => {
-    const lod = lodOf([{ object: box() }], onAxis([10, 20]));
-    const other = lodOf([{ object: box() }], onAxis([5]));
-    const count = new StorageBufferAttribute(new Uint32Array([1]), 1);
-    const write = Fn(() => void storage(count, "uint", 1).element(0).assign(2))().compute(1);
-    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
-    const scene = new Scene().add(lod);
-    const second = new Scene().add(other);
-    lod.clusters = [{ start: 0, count: 2, boundingBox: new Box3(new Vector3(-1, -1, -21), new Vector3(1, 1, -9)), liveCount: { attribute: count, index: 0 } }];
-    try {
-      await render(scene, camera);
-      await render(second, camera);
-      lod.autoUpdate = false;
-      lod.update(camera);
-      await render(second, camera);
-      await renderer.computeAsync(write);
-      await render(scene, camera);
-      expect(await distances(lod, camera)).toEqual([[10, 20]]);
-    } finally {
-      lod.dispose();
-      other.dispose();
-      write.dispose();
-      count.dispose();
-    }
-  });
-
   it("draws an unbounded storage instanceMatrix wherever it is, warning once", async () => {
     const lod = new Lod([{ object: box("source") }], 2);
     lod.instanceMatrix = new StorageInstancedBufferAttribute(new Float32Array(onAxis([10, 20]).flatMap((matrix) => matrix.elements)), 16);
@@ -645,47 +589,6 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
 });
 
 describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
-  it("sorts a later-arriving fine level before its coarse impostor at equal depth", async () => {
-    const coarse = new ImpostorMesh(impostor());
-    coarse.name = "coarse";
-    const lod = lodOf(
-      [
-        { load: async () => box("fine"), box: new Box3(new Vector3(-1, -1, -1), new Vector3(1, 1, 1)) },
-        { object: coarse, maxPixels: 12 },
-      ],
-      onAxis([4, 80]),
-    );
-    const scene = new Scene().add(lod);
-    const camera = new PerspectiveCamera(60, 1, 0.1, 200);
-    renderer.setOpaqueSort(opaqueSort);
-    try {
-      await nextLevel(lod, camera);
-      const [first, later] = drawnMeshes(lod);
-      const far = must(first);
-      const fine = must(later);
-      expect([far.name, fine.name]).toEqual(["coarse", "fine"]);
-      expect(far.geometry.boundingSphere).toBe(fine.geometry.boundingSphere);
-      const draws: string[] = [];
-      for (const mesh of [far, fine]) {
-        const after = mesh.onAfterRender;
-        mesh.onAfterRender = (...args) => {
-          after.call(mesh, ...args);
-          draws.push(mesh.name);
-        };
-      }
-      await render(scene, camera);
-      expect(draws).toEqual(["fine", "coarse"]);
-      draws.length = 0;
-      far.renderOrder = -1;
-      await render(scene, camera);
-      expect(draws).toEqual(["coarse", "fine"]);
-    } finally {
-      renderer.setOpaqueSort(null);
-      lod.dispose();
-      coarse.dispose();
-    }
-  });
-
   it("loads shared decoded detail only in Lods near enough to draw it", async () => {
     // Memoized, as a load shared across Lods is to share one object.
     const make = vi.fn(async () => box());
@@ -736,7 +639,6 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
         await new Promise((resolve) => requestAnimationFrame(resolve));
         await render(scene, camera);
       }
-      expect(lod.pending).toBe(false);
       expect(await distances(lod, camera)).toEqual([[5], []]);
       expect(await distances(lod, sun.shadow.camera)).toEqual([[], [-5, 5]]);
     } finally {
@@ -823,7 +725,7 @@ function contains(lod: Lod, matrix: Matrix4, sway = 0): void {
     const bounds = sphere.clone().applyMatrix4(lod.matrixWorld);
     const vertices = mesh.geometry.getAttribute("position");
     // A plain level mesh draws its template's vertices as they are, placed in the shader; an impostor's cards place themselves.
-    const placement = fadeSourceOf(mesh)?.level?.placement ?? new Matrix4();
+    const placement = must(fadeSourceOf(mesh)).placement;
     for (let i = 0; i < vertices.count; i++) {
       for (const direction of [-1, 1]) {
         point.fromBufferAttribute(vertices, i).applyMatrix4(placement);
@@ -890,16 +792,16 @@ describe("a Lod's bounds", { timeout: GPU_TIMEOUT }, () => {
 
   it("bounds the sway of a taller coarse level, in a clone too", () => {
     const material = new MeshBasicMaterial();
-    const source = new Mesh(new BoxGeometry(2, 0, 2), material);
+    const source = new Mesh(new BoxGeometry(2, 1, 2).translate(0, 0.5, 0), material);
     const coarse = new Mesh(new BoxGeometry(2, 100, 2), material);
     coarse.position.y = 50;
     const lod = lodOf([{ object: source }, { object: coarse }], [shear]);
     const wind = new Wind();
-    wind.apply(lod, { amplitude: 1, baseY: 0, height: 1 });
+    wind.apply(lod, { amplitude: 1 });
     lod.matrixAutoUpdate = false;
     lod.matrix.copy(shear);
     lod.updateMatrixWorld(true);
-    // Source is flat at the wind base, but the coarse top can move 100 units.
+    // The source's top moves 1 unit, the coarse level's 100.
     contains(lod, shear, 1);
     const clone = lod.clone();
     clone.updateMatrixWorld(true);
@@ -955,7 +857,7 @@ describe("a Lod's shaders", { timeout: GPU_TIMEOUT }, () => {
 });
 
 describe("a Lod's layers", { timeout: GPU_TIMEOUT }, () => {
-  it("draws for cameras on its layers, and only raycasters on them hit it, as itself", async () => {
+  it("draws for cameras on its layers, and no others", async () => {
     const lod = lodOf([{ object: box() }], 1);
     lod.layers.set(1);
     const scene = new Scene().add(lod);
@@ -964,12 +866,8 @@ describe("a Lod's layers", { timeout: GPU_TIMEOUT }, () => {
     camera.layers.set(1);
     try {
       await eventually(async () => expect((await render(scene, camera)).some((value) => value > 0)).toBe(true));
-      const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1));
-      expect(ray.intersectObject(scene)).toEqual([]);
-      ray.layers.set(1);
-      const hits = ray.intersectObject(scene);
-      expect(hits.length).toBeGreaterThan(0);
-      expect(hits.every(({ object }) => object === lod)).toBe(true);
+      camera.layers.set(0);
+      expect((await render(scene, camera)).some((value) => value > 0)).toBe(false);
     } finally {
       lod.dispose();
     }
@@ -1002,15 +900,12 @@ describe("renderers", { timeout: GPU_TIMEOUT }, () => {
     const scene = new Scene().add(lod);
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     camera.position.z = 5;
-    const failed = vi.fn();
-    lod.addEventListener("levelserror", ({ error }) => failed(error));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       for (let i = 0; i < 2; i++) await render(scene, camera);
       expect(lod.error).toBeUndefined();
       other.render(scene, camera);
       expect(lod.error?.message).toMatch(/another renderer than the first that drew it drew it/);
-      expect(failed).toHaveBeenCalledWith(lod.error);
       expect(lit(await render(scene, camera))).toBe(true);
     } finally {
       logged.mockRestore();

@@ -2,10 +2,10 @@ import { StorageBufferAttribute } from "three/webgpu";
 import { Fn, code, instanceIndex, storage, vec3, wgslFn } from "three/tsl";
 import { d, tgpu } from "typegpu";
 import { describe, expect, it } from "vitest";
-import { MAX_SURVIVOR_SCALE, cullScale, originHash } from "../../src/instanced/measure.js";
+import { originHash } from "../../src/instanced/measure.js";
 import { GPU_TIMEOUT, renderer } from "../renderer.js";
 
-// originHash in WGSL, through toTsl as update.ts runs cullScale.
+// originHash in WGSL, through toTsl as update.ts runs thinnedOut.
 const library = code(tgpu.resolve({ template: `fn testOriginHashOf(origin: vec3f) -> f32 { return originHash(origin); }`, externals: { originHash } }));
 const hash = wgslFn(`fn testOriginHash(origin: vec3f) -> f32 { return testOriginHashOf(origin); }`, [library]);
 
@@ -34,15 +34,5 @@ describe("originHash", () => {
       buckets[bucket] = (buckets[bucket] ?? 0) + 1;
     }
     for (const count of buckets) expect(count).toBeGreaterThan(n / 8 / 2);
-  });
-});
-
-// cullScale's thinning and survivors' growth are tested where the GPU runs them, against these CPU answers (see
-// cull.test.ts); only the cap is not reached there.
-describe("cullScale", () => {
-  it("grows survivors no more than MAX_SURVIVOR_SCALE", () => {
-    const survivor = Array.from({ length: 5000 }, (_, i) => d.vec3f(i, 1, 0)).find((each) => cullScale(each, 19.99, 10, 20, 0) > 0);
-    if (!survivor) throw new Error("no survivor near far");
-    expect(cullScale(survivor, 19.99, 10, 20, 1)).toBe(MAX_SURVIVOR_SCALE);
   });
 });

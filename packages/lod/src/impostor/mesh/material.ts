@@ -1,7 +1,7 @@
 import {
+  Color,
   ConvertNode,
   DoubleSide,
-  Matrix4,
   MeshStandardNodeMaterial,
   PhysicalLightingModel,
   TSL,
@@ -12,7 +12,8 @@ import {
   type Texture,
 } from "three/webgpu";
 import { Fn, diffuseColor, float, materialColor, metalness, mix, specularColor, specularF90, instanceColor, uniform, vec3, vec4 } from "three/tsl";
-import { castPosition, instanceMatrixOf, passInstanceColor, tint } from "../../levels/fade.js";
+import { transmitted } from "../../foliage.js";
+import { castPosition, instanceMatrixOf, passInstanceColor, placement } from "../../levels/fade.js";
 import { isImpostorMesh, isShadowPass } from "../../three.js";
 import { buildKey, isNodeOf } from "../../tsl.js";
 import { boundingRadius, boxCentre, boxExtent, type Impostor } from "../impostor.js";
@@ -20,10 +21,6 @@ import { buildCard, card, type CardInputs } from "./card.js";
 import type { ImpostorShading } from "./index.js";
 import { buildSurface, cosine, type Lighting, type Surface, type SurfaceInputs } from "./surface.js";
 import { impostorTextures } from "./textures.js";
-
-const placement = uniform(new Matrix4()).onObjectUpdate(({ object }, self) =>
-  object && isImpostorMesh(object) ? self.value.copy(object.placement) : self.value.identity(),
-);
 
 /**
  * Draws an impostor: the card (see card.ts) in the vertex stage and the surface (see
@@ -36,25 +33,24 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
   readonly isImpostorMaterial = true;
   /** An object-space deformation of every instance (wind), applied before `placement`; null for none. */
   deformNode: Node<"mat4"> | null = null;
-  /** Mip bias of every atlas read: see `ImpostorMeshOptions.mipBias`, which it starts at. */
-  readonly mipBias: Node<"float"> & { value: number };
   /**
-   * The view-space mean of the normals a texel averages, its length how far they agree. A lighting term of its own reads this with
+   * Mip bias of every atlas read. Negative keeps thin features crisp at a distance; the dithered coverage absorbs the
+   * extra aliasing.
+   */
+  readonly mipBias = uniform(-0.5);
+  /**
+   * The view-space mean of the normals a texel averages, its length how far they agree. Read with
    * `cosine` rather than `normalView`, a single unit normal that would light every averaged leaf one way.
    */
-  readonly spread: Node<"vec3"> = Fn((builder: NodeBuilder) => this.lit(builder).spread)();
-  /**
-   * Diffuse light of the app's own, which the bake cannot hold as it depends on the light (leaves passing it through):
-   * given the direction to a direct light, the share of the light's colour × the surface's colour to add. Null for none.
-   * Only its source text enters the material's cache key, not what it captures: what tells two materials' shaders
-   * apart here is the ids of the nodes each makes for itself, so a value it captures needs no key of its own.
-   */
-  directTerm: ((direction: Node<"vec3">) => Node<"vec3">) | null = null;
+  private readonly spread: Node<"vec3"> = Fn((builder: NodeBuilder) => this.lit(builder).spread)();
+  /** The share of light the leaves pass on, by colour. */
+  private readonly leafLight: Node<"color">;
   /** The impostor's atlases, one per map: the material's own, freed with it. */
   readonly textures: readonly Texture[];
 
   private readonly inputs: CardInputs & SurfaceInputs;
-  private leafShare: Node<"float"> | null = null;
+  /** The leaves' share of the surface; null without leaves. */
+  private readonly leafShare: Node<"float"> | null;
   private readonly specular: Node<"vec4">;
   /**
    * Per build, one surface for every slot that reads it, made when the fragment stage
@@ -70,15 +66,16 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
 
   constructor(
     readonly impostor: Impostor,
-    readonly shading: ImpostorShading,
-    group?: Pick<CardInputs, "centre" | "extent" | "halfSize"> & Pick<SurfaceInputs, "radius" | "layer"> & { textures: readonly Texture[] },
+    private readonly shading: ImpostorShading,
   ) {
     super({ roughness: 1, metalness: 1, alphaToCoverage: true, side: DoubleSide });
     this.name = "impostor";
-    const textures = group?.textures ?? impostorTextures(impostor);
+    const textures = impostorTextures(impostor);
     this.textures = textures;
-    this.mipBias = uniform(shading.mipBias);
-    this.specular = uniform(new Vector4().fromArray(impostor.specular ?? [0.04, 0.04, 0.04, 1]));
+    // Leaves are lit as the source's Foliage.
+    this.leafLight = uniform(new Color(...(impostor.foliage?.light ?? [0, 0, 0])));
+    this.leafShare = impostor.foliage ? Fn((builder: NodeBuilder) => this.lit(builder).leafShare)() : null;
+    this.specular = uniform(new Vector4(...(impostor.specular ?? [0.04, 0.04, 0.04, 1])));
     const layer = (map: Impostor["maps"][number]) => textures[impostor.maps.indexOf(map)] ?? null;
     const base = layer("base");
     const normalDepth = layer("normalDepth");
@@ -86,18 +83,15 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     if (!base || !normalDepth || !orm) throw new Error("ImpostorMesh: the impostor lacks a base, normalDepth or orm layer");
     this.inputs = {
       layout: impostor.layout,
-      leafLayer: impostor.foliage,
-      layer: group?.layer,
-      centre: group?.centre ?? uniform(new Vector3(...boxCentre(impostor.box))),
-      extent: group?.extent ?? uniform(new Vector3(...boxExtent(impostor.box))),
-      radius: group?.radius ?? uniform(boundingRadius(impostor.box)),
-      halfSize: group?.halfSize ?? uniform(impostor.halfSize),
+      leafLayer: impostor.foliage?.layer,
+      centre: uniform(new Vector3(...boxCentre(impostor.box))),
+      extent: uniform(new Vector3(...boxExtent(impostor.box))),
+      radius: uniform(boundingRadius(impostor.box)),
+      halfSize: uniform(impostor.halfSize),
       frames: uniform(impostor.frames),
       placement,
       cell: impostor.size / impostor.frames,
       maps: { base, normalDepth, orm, emissive: layer("emissive") },
-      cutoff: shading.cutoff,
-      tolerance: shading.tolerance,
       mipBias: this.mipBias,
     };
 
@@ -107,10 +101,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
       const { color } = this.surface(builder);
       // A shadow pass reads only the coverage, and its material has no colour.
       if (isShadowPass(builder.material)) return color;
-      const rgb = color.rgb.mul(materialColor.rgb).mul(tint);
-      // three multiplies by instanceColor itself where the object building the shader has instance colours; clones
-      // with and without them share the shader, and instanceColor holds white for those without.
-      return vec4(isImpostorMesh(builder.object) && builder.object.instanceColor ? rgb : rgb.mul(instanceColor), color.a);
+      return vec4(color.rgb.mul(materialColor.rgb).mul(instanceColor), color.a);
     })();
     this.maskNode = Fn((builder) => this.surface(builder).drawn)();
     this.maskShadowNode = this.maskNode;
@@ -121,14 +112,6 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     this.metalnessNode = Fn((builder) => this.lit(builder).metalness)();
     this.aoNode = Fn((builder) => this.lit(builder).occlusion)();
     if (layer("emissive")) this.emissiveNode = Fn((builder) => this.lit(builder).emissive ?? vec3(0))();
-  }
-
-  /** Apply the same standard reflectance and transmission as the source's Foliage, only where leaves contribute. */
-  shadeFoliage(term: NonNullable<ImpostorMaterial["directTerm"]>): void {
-    if (!this.impostor.foliage) return;
-    const share = Fn((builder) => this.lit(builder).leafShare)();
-    this.leafShare = share;
-    this.directTerm = (direction) => term(direction).mul(share);
   }
 
   override setupDepth(builder: NodeBuilder): void {
@@ -151,7 +134,7 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
     super.setup(builder);
   }
 
-  /** One mesh starts or stops sharing this material, including when `copy` replaces it. */
+  /** One mesh starts or stops sharing this material. */
   acquire(): this {
     this.users++;
     return this;
@@ -194,7 +177,6 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
         parallax: shadow ? 0 : this.shading.parallax,
         multisampled,
         lit: !shadow,
-        shadeLeaves: this.leafShare !== null,
       });
       this.surfaces.set(build, surface);
     }
@@ -208,7 +190,8 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
   }
 
   override setupLightingModel(): PhysicalLightingModel {
-    return new ImpostorLightingModel(this.spread, this.directTerm);
+    const { spread, leafShare, leafLight } = this;
+    return new ImpostorLightingModel(spread, leafShare && leafLight.rgb.mul(leafShare));
   }
 
   /** Baked F0 (RGB) and F90 (A) are uniforms so different asset averages share a shader. */
@@ -231,7 +214,8 @@ export class ImpostorMaterial extends MeshStandardNodeMaterial {
 class ImpostorLightingModel extends PhysicalLightingModel {
   constructor(
     private readonly spread: Node<"vec3">,
-    private readonly term: ImpostorMaterial["directTerm"],
+    /** The share of light passed through to the far side, by colour; null without leaves. */
+    private readonly passed: Node<"vec3"> | null,
   ) {
     super();
   }
@@ -252,6 +236,7 @@ class ImpostorLightingModel extends PhysicalLightingModel {
     const fresnel = new ConvertNode<"vec3">(TSL.F_Schlick({ f0: specularColor, f90: specularF90, dotVH }), "vec3");
     const diffuse = lightColor.mul(TSL.diffuseContribution);
     directDiffuse.addAssign(cosine(this.spread, lightDirection).mul(diffuse).mul(fresnel.oneMinus()).div(Math.PI));
-    if (this.term) directDiffuse.addAssign(this.term(lightDirection).mul(diffuse));
+    // The mean over the leaves a texel averages: its one unit normal would light them all one way.
+    if (this.passed) directDiffuse.addAssign(transmitted(cosine(this.spread, lightDirection.negate()), lightDirection).mul(this.passed).mul(diffuse));
   }
 }

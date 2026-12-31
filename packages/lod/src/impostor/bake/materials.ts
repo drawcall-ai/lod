@@ -1,9 +1,13 @@
 import {
+  Color,
   ConvertNode,
   DoubleSide,
   MeshStandardNodeMaterial,
   NoBlending,
+  Triangle,
+  type BufferGeometry,
   type Material,
+  type Matrix4,
   type Node,
   type NodeBuilder,
   type NodeMaterial,
@@ -44,35 +48,61 @@ import { affine, isNodeOf, textureMip } from "../../tsl.js";
 import { placeInstances } from "../../levels/fade.js";
 import { originalOf } from "../../levels/material.js";
 import type { Foliage } from "../../foliage.js";
-import type { Impostor } from "../impostor.js";
+import { forEachMesh } from "../../source/detail.js";
+import type { Impostor, LeafLayer } from "../impostor.js";
 
 /** What every bake material reads, shared by all of them and set per bake. */
 export interface BakeSettings {
   /** the cameras' distance from the bounding box centre, and the bounding radius: the depth encoding */
   distance: number;
   radius: number;
-  foliage?: Impostor["foliage"];
-  emissive?: boolean;
+  /** The map the leaves' share goes to, if there are any. */
+  leafLayer?: LeafLayer;
   /** Undefined when shading at the native atlas footprint. */
   textureBias: number | undefined;
   msaa?: boolean;
 }
 
-/** Leave metalness intact on a mixed asset. A tree normally has a spare channel in its three required maps. */
-export function foliageLayer(root: Object3D): Impostor["foliage"] {
-  let leaves = false;
+/**
+ * The leaves under `root`: where their share is stored, in the spare channel of the three required maps unless a metal
+ * needs it, and the light they pass on.
+ */
+export function foliageOf(root: Object3D): Impostor["foliage"] {
+  const light = new Color(0, 0, 0);
+  const own = new Color();
+  let total = 0;
   let metal = false;
-  root.traverseVisible((node) => {
-    if (!isMesh(node)) return;
-    for (const material of [node.material].flat()) {
-      const source = originalOf(material);
-      if (!source.visible || !source.colorWrite) continue;
-      leaves ||= isFoliage(source);
+  forEachMesh(root, (mesh, placement) => {
+    const { geometry, material } = mesh;
+    const groups = Array.isArray(material) ? geometry.groups : [{ start: 0, count: Infinity, materialIndex: 0 }];
+    for (const { start, count, materialIndex = 0 } of groups) {
+      const slot = [material].flat()[materialIndex];
+      const source = slot && originalOf(slot);
+      if (!source?.visible || !source.colorWrite) continue;
       metal ||= (isStandard(source) && source.metalness > 0) || (isStandardNode(source) && (source.metalness > 0 || source.metalnessNode !== null));
+      if (!isFoliage(source)) continue;
+      const area = areaOf(geometry, start, count, placement);
+      total += area;
+      light.add(own.copy(source.tint).multiplyScalar(source.translucency * area));
     }
   });
-  if (!leaves) return undefined;
-  return metal ? "emissive" : "orm";
+  if (total === 0) return undefined;
+  return { layer: metal ? "emissive" : "orm", light: light.multiplyScalar(1 / total).toArray() };
+}
+
+/** The area of `count` of `geometry`'s indices (or vertices) from `start`, placed by `placement`. */
+function areaOf(geometry: BufferGeometry, start: number, count: number, placement: Matrix4): number {
+  const { index } = geometry;
+  const position = geometry.getAttribute("position");
+  const end = Math.min(start + count, index?.count ?? position.count);
+  const triangle = new Triangle();
+  const corners = [triangle.a, triangle.b, triangle.c];
+  let area = 0;
+  for (let i = start; i + 2 < end; i += 3) {
+    corners.forEach((corner, k) => corner.fromBufferAttribute(position, index ? index.getX(i + k) : i + k).applyMatrix4(placement));
+    area += triangle.getArea();
+  }
+  return area;
 }
 
 /**
@@ -82,7 +112,7 @@ export function foliageLayer(root: Object3D): Impostor["foliage"] {
  * textures of that name for, so every material writes them all and the bake decides,
  * once it knows every material, which it uses.
  */
-export const OUTPUTS = ["base", "normalDepth", "orm", "emissive", "turned", "specular", "glass", "mask"] as const;
+const OUTPUTS = ["base", "normalDepth", "orm", "emissive", "turned", "specular", "glass", "mask"] as const;
 export type Output = (typeof OUTPUTS)[number];
 
 /**
@@ -100,7 +130,7 @@ export function swapMaterials(root: Object3D, settings: BakeSettings): { materia
     if (!isMesh(node)) return;
     const swap = (material: Material): Material => {
       // A deferred bake may see a source already hooked by Lod or Wind. Bake its
-      // authored surface at rest, without the runtime fade/tint/sway wrappers.
+      // authored surface at rest, without the runtime fade and sway.
       const source = originalOf(material);
       let entry = baked.get(source);
       if (!entry) {
@@ -189,8 +219,8 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   const material = toStandard(source);
   if (isFoliage(material) && !settings.msaa) {
     // At native size keep the source's mip-dependent opacity for the binary cut-out.
-    if (settings.textureBias === undefined && material.alphaTest > 0) material.alphaToCoverage = false;
-    else material.removeCoverage();
+    material.alphaToCoverage = false;
+    if (settings.textureBias !== undefined && material.colorNode === material._coverage) material.colorNode = null;
   }
   const position = material.positionNode;
   material.positionNode = Fn((builder) => {
@@ -218,7 +248,7 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
   material.blending = NoBlending;
   material.depthWrite = true;
   // A baked mesh stores authored normals on both sides. Only an impostor has a leaf layer.
-  const leaf = settings.foliage && isFoliage(material) ? material : null;
+  const leaf = settings.leafLayer && isFoliage(material) ? material : null;
   if (settings.textureBias !== undefined) filterTextures(material, settings.textureBias, leaf);
 
   // The orthographic bake looks down -Z. Store visible leaf normals and a second,
@@ -248,8 +278,8 @@ function bakeMaterial(source: Material, settings: BakeSettings): { material: Nod
     mask: vec4(0, 0, 0, coverage),
     base: vec4(unlit ? vec3(0) : clamp(diffuseColor.rgb.mul(passes.oneMinus()), 0, 1).mul(covers), covers),
     normalDepth: vec4(toObject(own), depth).mul(covers),
-    orm: Fn((builder) => vec4(ambientOcclusion, surfaceRoughness, settings.foliage === "orm" ? share : scalar(metalness, builder), front).mul(covers))(),
-    emissive: vec4(settings.emissive === false ? vec3(0) : clamp(emitted, 0, 1), share).mul(covers),
+    orm: Fn((builder) => vec4(ambientOcclusion, surfaceRoughness, settings.leafLayer === "orm" ? share : scalar(metalness, builder), front).mul(covers))(),
+    emissive: vec4(clamp(emitted, 0, 1), share).mul(covers),
     // Schlick reflectance of a dielectric at the bake angle. Grazing leaves contribute
     // disproportionately to glints. Keep their direction without baking a light.
     turned: (leaf

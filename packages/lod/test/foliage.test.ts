@@ -1,4 +1,5 @@
 import {
+  AmbientLight,
   DataTexture,
   DirectionalLight,
   Group,
@@ -11,10 +12,10 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import { Foliage as ScriptFoliage } from "../dist/index.js";
-import { Foliage, foliageLevels, foliageModel } from "../src/foliage.js";
+import { Foliage, foliageModel } from "../src/foliage.js";
 import { adapterFormat } from "../src/blocks/index.js";
 import { bakeImpostor } from "../src/impostor/bake/index.js";
-import { decodeImpostorAsync, encodeImpostorAsync } from "../src/impostor/codec.js";
+import { impostorFile, readImpostorFile } from "../src/impostor/codec.js";
 import { ImpostorMesh } from "../src/impostor/mesh/index.js";
 import { GPU_TIMEOUT, bakeRenderer, render } from "./renderer.js";
 
@@ -22,20 +23,48 @@ it("keeps cut-out foliage's alpha threshold and coverage through conversion and 
   const map = new DataTexture(new Uint8Array([90, 120, 40, 255]), 1, 1);
   const source = new MeshStandardMaterial({ map, alphaTest: 0.5 });
   const plant = new Mesh(new PlaneGeometry(), source);
-  foliageModel(plant, { translucency: 0.6 });
+  foliageModel(plant, { translucency: 0.3 });
   expect(plant.material).toBeInstanceOf(Foliage);
   if (!(plant.material instanceof Foliage)) return;
   for (const material of [plant.material, plant.material.clone()]) {
     expect(material.alphaTest).toBe(0.5);
     expect(material.alphaToCoverage).toBe(true);
-    expect(material.opacityNode).toBeTruthy();
     expect(material.colorNode).toBeTruthy();
-    expect(material.translucency).toBe(0.6);
+    expect(material.translucency).toBe(0.3);
     material.dispose();
   }
   source.dispose();
   plant.geometry.dispose();
   map.dispose();
+});
+
+it("keeps a clone's coverage by the clone's own map", { timeout: GPU_TIMEOUT }, async () => {
+  // A quarter of the texels are opaque: minified, only the boost of its own map's mip can pass the threshold.
+  const cutOut = (size: number) => {
+    const data = new Uint8Array(size * size * 4);
+    for (let i = 0; i < size * size; i++) data.set([255, 255, 255, i % 2 && Math.floor(i / size) % 2 ? 255 : 0], i * 4);
+    const map = new DataTexture(data, size, size);
+    map.minFilter = LinearMipmapLinearFilter;
+    map.generateMipmaps = map.needsUpdate = true;
+    return map;
+  };
+  const [small, large] = [cutOut(64), cutOut(1024)];
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+  camera.position.z = 4;
+  const drawn = async (material: Foliage) => {
+    const leaf = new Mesh(new PlaneGeometry(2, 2), material);
+    const pixels = await render(new Scene().add(leaf, new AmbientLight(0xffffff, 3)), camera, 32);
+    leaf.geometry.dispose();
+    material.dispose();
+    return pixels[(16 * 32 + 16) * 4] ?? 0;
+  };
+  const source = new Foliage({ map: small, alphaTest: 0.35 });
+  const clone = source.clone();
+  clone.map = large;
+  expect(await drawn(source)).toBe(0);
+  expect(await drawn(clone)).toBeGreaterThan(100);
+  small.dispose();
+  large.dispose();
 });
 
 it("matches a cut-out leaf at one pixel per baked texel without MSAA or shadows", { timeout: GPU_TIMEOUT }, async () => {
@@ -50,12 +79,10 @@ it("matches a cut-out leaf at one pixel per baked texel without MSAA or shadows"
   map.minFilter = LinearMipmapLinearFilter;
   map.generateMipmaps = map.needsUpdate = true;
   const leaf = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map, alphaTest: 0.5 }));
-  const options = { translucency: 0.6 };
-  foliageModel(leaf, options);
+  foliageModel(leaf);
   const resolution = 32;
   const atlas = await bakeImpostor(leaf, bakeRenderer, { layout: "hemi", frames: 2, resolution, supersample: 1 });
   const card = new ImpostorMesh(atlas);
-  foliageLevels(card, options);
   const h = atlas.halfSize;
   const camera = new OrthographicCamera(-h, h, h, -h, 0.1, 10);
   camera.position.z = 4;
@@ -78,12 +105,27 @@ it("matches a cut-out leaf at one pixel per baked texel without MSAA or shadows"
   }
 });
 
+it("bakes the light its leaves pass on, each by its area", { timeout: GPU_TIMEOUT }, async () => {
+  const large = new Mesh(new PlaneGeometry(3, 1), new Foliage({ translucency: 1, tint: 0xffffff }));
+  const small = new Mesh(new PlaneGeometry(1, 1), new Foliage({ translucency: 0 }));
+  small.position.x = 3;
+  try {
+    const { foliage } = await bakeImpostor(new Group().add(large, small), bakeRenderer, { layout: "hemi", frames: 4, resolution: 16 });
+    for (const channel of foliage?.light ?? [0]) expect(channel).toBeCloseTo(0.75);
+  } finally {
+    for (const mesh of [large, small]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  }
+});
+
 it("recognizes solid blades made by a GLTS script with another copy of the package", { timeout: GPU_TIMEOUT }, async () => {
   const blade = new Mesh(new PlaneGeometry(), new ScriptFoliage());
   try {
     expect(blade.material).not.toBeInstanceOf(Foliage);
     const atlas = await bakeImpostor(blade, bakeRenderer, { layout: "hemi", frames: 4, resolution: 16 });
-    expect(atlas.foliage).toBe("orm");
+    expect(atlas.foliage?.layer).toBe("orm");
   } finally {
     blade.geometry.dispose();
     blade.material.dispose();
@@ -104,9 +146,7 @@ it.each([0, 1])("transmits backlight through leaves alone after compression with
   const source = new Group().add(surface, fence, cutout, blade);
   const atlas = await bakeImpostor(source, bakeRenderer, { layout: "hemi", frames: 4, resolution: 64 });
   expect(atlas.maps).toHaveLength(metalness ? 4 : 3);
-  const bytes = await encodeImpostorAsync(atlas, bakeRenderer, await adapterFormat());
-  const tree = new ImpostorMesh(await decodeImpostorAsync(bytes));
-  foliageLevels(tree, { translucency: 0.6 });
+  const tree = new ImpostorMesh(readImpostorFile(await impostorFile(atlas, bakeRenderer, await adapterFormat())));
   const sun = new DirectionalLight(0xffffff, 1);
   sun.position.set(0, 0.2, -1);
   const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 20);

@@ -1,7 +1,7 @@
-import type { Camera, Object3D, Object3DEventMap, Renderer } from "three/webgpu";
+import type { Camera, LoadingManager, Object3D, Object3DEventMap, Renderer } from "three/webgpu";
 import type { d } from "typegpu";
 import { nextTask } from "../task.js";
-import { isObject3D, isScene, rootOf } from "../three.js";
+import { isObject3D, isScene, isShown, rootOf } from "../three.js";
 import { compilerOf, type CompileFor } from "./compile/index.js";
 import { encodeMaps } from "../blocks/swap.js";
 import { CameraRenders } from "./cameras.js";
@@ -22,8 +22,6 @@ export const ARRIVAL_MS = 200;
 export interface LodEventMap extends Object3DEventMap {
   /** A compiled level has joined the loaded levels, or levels were unloaded. */
   levelschange: {};
-  /** Fetch, decode, or GPU preparation failed; the loaded levels still draw. */
-  levelserror: { error: Error };
 }
 
 /** What a Lod makes of a level's loaded object: `object` compiles, then joins the loaded levels or is discarded. */
@@ -65,19 +63,19 @@ export class LodLevelLoadManager {
   before = 0;
   /** The first failure; it stops further loading. */
   error: Error | undefined;
-  /** Whether a renderer has drawn the Lod: its shaders are being or have been built. */
-  started = false;
   /** When each level was last in use, which decides when it unloads (see `unloadUnused`). */
   readonly usage: LevelUsage;
   /** Whether a camera has asked for levels since the Lod was bound: until then it is pending. */
   private requested = false;
   /** Its item on a LoadingManager. */
-  readonly item: LoadingItem;
+  private readonly item: LoadingItem;
 
   /** The order levels load in: the coarsest level that draws something first, then coarse to fine. */
   private readonly order: number[];
   /** When the latest arrival began. */
   private arrival: number | undefined;
+  /** Whether an update has drawn the latest arrival faded in. */
+  private faded = true;
   /** Compiled levels waiting for the arrival under way to end. */
   private readonly ready = new Map<number, PreparedLevel>();
   /** Levels being prepared and compiled to join the loaded ones. */
@@ -89,16 +87,14 @@ export class LodLevelLoadManager {
   /** What renders told of the cameras that drew the Lod. */
   private readonly seen = new CameraRenders();
   private disposed = false;
-  /** What `LodLevel.hold` answered, each called once the Lod is disposed. */
-  private readonly releases: (() => void)[];
   /** The renderer drawing the Lod and what the cameras rendering it there asked for, once one drew it (see `see`). */
   private bound: { readonly renderer: Renderer; readonly requests: CameraRequests } | null = null;
 
   constructor(
-    private readonly lod: Object3D<LodEventMap>,
+    private readonly lod: Object3D<LodEventMap> & { readonly manager: LoadingManager },
     /** The LoadingManager item's name, which errors name too: the kind of Lod and its uuid. */
     private readonly name: string,
-    /** The levels as the Lod was given them: it holds them (see `LodLevel.hold`) until it is disposed. */
+    /** The levels as the Lod was given them. */
     private readonly levels: readonly LodLevel[],
     /** The levels as levelsToDraw reads them: which draw nothing, the coarsest that draws something, and stand-ins. */
     private readonly drawLevels: d.Infer<typeof DrawLevels>,
@@ -112,12 +108,11 @@ export class LodLevelLoadManager {
     const { coarsest } = drawLevels;
     this.order = levels.length === 0 ? [] : [coarsest, ...[...levels.keys()].reverse().filter((level) => level !== coarsest)];
     this.usage = new LevelUsage(levels.length);
-    this.releases = [...new Set(levels.flatMap(({ hold }) => (hold ? [hold] : [])))].map((hold) => hold());
     this.compiles = new ContextCompiles(
       (context, bits) => this.compileLevels(context, bits),
       (error) => this.report(error),
     );
-    this.item = new LoadingItem(name);
+    this.item = new LoadingItem(name, lod);
   }
 
   /** How far the latest arrival has faded in, in [0, 1]: 1 once it has. */
@@ -142,7 +137,6 @@ export class LodLevelLoadManager {
     }
     checkRenderer(renderer, this.name);
     this.bound = { renderer, requests: new CameraRequests(renderer, this.seen) };
-    this.started = true;
     // Its first frame drew nothing of it: it holds its item until the next asks for what its cameras need.
     this.sync();
   }
@@ -153,8 +147,8 @@ export class LodLevelLoadManager {
   }
 
   get pending(): boolean {
-    if (this.disposed || this.error || !this.bound) return false;
-    if (!this.requested) return true;
+    if (this.disposed || this.error || !this.bound || !isShown(this.lod)) return false;
+    if (!this.requested || !this.faded) return true;
     const { requests } = this.bound;
     if (this.arriving.size > 0 || this.ready.size > 0 || (requests.needed() & ~this.loaded) !== 0) return true;
     return this.compiles.running(requests);
@@ -175,6 +169,7 @@ export class LodLevelLoadManager {
     this.item.touch();
     const { requests } = this.boundOrThrow();
     this.requested = true;
+    this.faded ||= this.progress === 1;
     const frame = requests.set(scene, camera, wanted, shadow);
     this.load(requests, camera, shadow, frame);
     this.sync();
@@ -317,6 +312,7 @@ export class LodLevelLoadManager {
     }
     this.ready.clear();
     this.arrival = performance.now();
+    this.faded = false;
     this.changed();
   }
 
@@ -364,24 +360,23 @@ export class LodLevelLoadManager {
   }
 
   /**
-   * Hold the item while levels a camera wants are missing, compiling or arriving, and end it once they are done, so a host waiting for its LoadingManager renders its cameras complete. Called at
-   * the end of each request.
+   * Hold the item while `pending`, so a host waiting for its LoadingManager renders its cameras complete. Called at the
+   * end of each request.
    */
   private sync(): void {
-    this.item.sync(this.renderer, !this.disposed && !this.error && (this.pending || this.progress < 1));
+    this.item.sync(this.renderer, this.pending);
   }
 
   /**
    * The one failure rule, for a level that fails and for anything that throws while three renders, where a throw would
    * leave its internal target bound: note the error, log it, report it on the LoadingManager the item is held on and
-   * end the item, and dispatch `levelserror`. Only the first is reported; it stops further loading.
+   * end the item. Only the first is reported; it stops further loading.
    */
   report(error: unknown): void {
     if (this.disposed || this.error) return;
     const failure = (this.error = error instanceof Error ? error : new Error("Lod: level failed", { cause: error }));
     console.error(failure);
     this.item.fail();
-    this.lod.dispatchEvent({ type: "levelserror", error: failure });
   }
 
   /** Run `action`, part of an update or a draw callback, reporting what it throws instead. */
@@ -395,8 +390,8 @@ export class LodLevelLoadManager {
 
   /**
    * Stop loading, then `release` what the Lod made of its levels, give each object a load made back to its level's
-   * `unload` and let go of what it holds of them (see `LodLevel.hold`), once nothing preparing, compiling or loading
-   * still uses them. What the levels gave or loaded is not freed here: it is whoever made it's.
+   * `unload`, once nothing preparing, compiling or loading still uses them. What the levels gave or loaded is not freed
+   * here: that is its maker's.
    */
   dispose(release: () => void): void {
     this.disposed = true;
@@ -408,7 +403,7 @@ export class LodLevelLoadManager {
       const unloads = [...this.loads].map(([level, { object }]) => () => {
         if (object) this.levelAt(level).unload?.(object);
       });
-      callEach([release, ...unloads, ...this.releases]);
+      callEach([release, ...unloads]);
     };
     const finish = () => {
       const unsettled = [...this.loads.values()].flatMap((entry) => (!entry.object && !entry.error ? [entry.promise] : []));

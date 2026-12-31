@@ -21,7 +21,8 @@ const levels = await loader.loadAsync({
     { type: "empty", maxPixels: 8 },
   ],
 });
-const lod = new Lod(levels, 1, { manager: loadingManager });
+const lod = new Lod(levels);
+lod.manager = loadingManager;
 scene.add(lod);
 onDispose(() => lod.dispose());
 

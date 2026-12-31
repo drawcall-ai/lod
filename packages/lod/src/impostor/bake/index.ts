@@ -1,12 +1,12 @@
 import { Matrix4, OrthographicCamera, RGBAFormat, Scene, Vector3, type Object3D, type Renderer } from "three/webgpu";
 import { MAPS, PAD, boundingRadius, texelPixels, validateImpostor, type Impostor, type ImpostorLayout, type ImpostorMap } from "../impostor.js";
 import { frameBasis, frameDirection, type Vec3 } from "../octahedral.js";
-import { checkBakeRenderer, inTurn } from "../../bake.js";
+import { bakeCopy } from "../../bake.js";
+import { inTurn } from "../../turn.js";
 import { boundingBox, showDetail } from "../../source/detail.js";
 import { ImpostorAtlasMip, meanSpecular } from "./atlas.js";
-import { foliageLayer, swapMaterials, type BakeSettings } from "./materials.js";
+import { foliageOf, swapMaterials, type BakeSettings } from "./materials.js";
 import { bakeAtlas } from "./sheet.js";
-import { sourceForBake } from "./source.js";
 import { fittedHalfSize } from "./fit.js";
 
 export interface BakeImpostorOptions {
@@ -29,15 +29,9 @@ export interface BakeImpostorOptions {
    * Larger, it shows its top mip magnified, which then reads the source's textures as
    * sharp as they are at this height, not with the look of their small mips, and the
    * levels below average it. With "msaa" the source always shades at the native frame size.
-   * Default: the height where it is sharp (see `texelPixels`, and `framePixels` for a
-   * CachedLodLoader level).
+   * Default: the height where it is sharp (see `texelPixels`).
    */
   maxPixels?: number;
-  /**
-   * Bake emission when any material emits, clipped to 0..1 sRGB. An asset with both metal and
-   * leaves uses this layer’s alpha even with emission disabled.
-   */
-  emissive?: boolean;
   /**
    * Samples per texel per axis, a power of two (default 2). At 1, a frame drawn at native
    * size uses the source's texture filtering and cut-out. Supersampled frames keep full
@@ -54,10 +48,7 @@ export interface BakeImpostorOptions {
  * a Lod with every instance at its level 0. ImpostorMeshes are refused: bake
  * from their source instead.
  *
- * `renderer` must be one made for bakes: make one with `createBakeRenderer`, as CachedLodLoader
- * does for itself and a .glts script that bakes does too. Such a renderer is initialised,
- * clears to transparent black and only when told to (`autoClear = false`), and has no MRT
- * and no XR session; the bake throws otherwise. Bakes on one renderer run one at a time.
+ * `renderer` is a bake renderer (see `withBaker`). Bakes on one run one at a time.
  *
  * Each frame is an orthographic look at the bounding-box centre, rendered once at the top
  * mip level's size; every smaller level averages the same samples. The object's materials are
@@ -67,12 +58,13 @@ export interface BakeImpostorOptions {
  * Custom lighting behavior is not baked; the resulting surface is lit at draw time.
  */
 export function bakeImpostor(object: Object3D, renderer: Renderer, options: BakeImpostorOptions = {}): Promise<Impostor> {
+  // Bakes run one at a time on a renderer: each holds one target's renders in flight, and a scene's bakes all at once
+  // queued GPU work seconds deep (macOS ends a device whose work holds the display up).
   return inTurn(renderer, () => bake(object, renderer, options));
 }
 
 async function bake(object: Object3D, renderer: Renderer, options: BakeImpostorOptions): Promise<Impostor> {
-  checkBakeRenderer(renderer, "bakeImpostor");
-  const copy = await sourceForBake(object);
+  const copy = await bakeCopy(object);
   try {
     return await bakeSource(copy.root, renderer, options);
   } finally {
@@ -114,17 +106,17 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   const distance = 2 * radius + 1e-3;
   const sharp = texelPixels({ size: cell * frames, frames, box, halfSize });
   const magnification = msaa ? 1 : Math.max(1, (options.maxPixels ?? sharp) / sharp);
-  const foliage = foliageLayer(source);
+  const foliage = foliageOf(source);
+  const leafLayer = foliage?.layer;
   const settings: BakeSettings = {
-    foliage,
-    emissive: options.emissive,
+    leafLayer,
     distance,
     radius,
     msaa,
     textureBias: supersample === 1 && magnification === 1 ? undefined : Math.log2(supersample / magnification),
   };
   const swapped = swapMaterials(source, settings);
-  const emissive = foliage === "emissive" || (options.emissive ?? swapped.emits);
+  const emissive = leafLayer === "emissive" || swapped.emits;
   const maps: ImpostorMap[] = emissive ? [...MAPS] : ["base", "normalDepth", "orm"];
 
   const scene = new Scene();
@@ -157,7 +149,7 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
   let baked;
   try {
     const mask = msaa && swapped.materials.some((material) => material.alphaToCoverage);
-    baked = await bakeAtlas(maps, swapped.specular, foliage, frames, cell, { supersample, msaa, mask }, renderer, scene, camera, frameCameras);
+    baked = await bakeAtlas(maps, swapped.specular, leafLayer, frames, cell, { supersample, msaa, mask }, renderer, scene, camera, frameCameras);
   } finally {
     for (const material of swapped.materials) material.dispose();
   }
@@ -176,7 +168,7 @@ async function bakeSource(source: Object3D, renderer: Renderer, options: BakeImp
       return layer;
     }),
   }));
-  const impostor: Impostor = { version: foliage ? 6 : 4, layout, frames, size: cell * frames, box, halfSize, maps, layers };
+  const impostor: Impostor = { layout, frames, size: cell * frames, box, halfSize, maps, layers };
   if (foliage) impostor.foliage = foliage;
   const [top] = mips;
   if (!top) throw new Error("bakeImpostor: no mip levels");

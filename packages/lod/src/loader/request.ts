@@ -1,33 +1,26 @@
 import type { LoadingManager, Object3D } from "three/webgpu";
-import type { CachedLodLoader } from "./index.js";
-import type { ImpostorMeshOptions } from "../impostor/mesh/index.js";
-import type { BakeImpostorOptions } from "../impostor/bake/index.js";
-import type { SimplifyOptions } from "../simplify/index.js";
+import type { DerivedLevel } from "../derived/build.js";
 import { loaderPathURL } from "./url.js";
 
 // What a CachedLodLoader is asked for, normalised.
 
 /**
- * Levels derived from the source, finest first. In browsers each derived level is built when it loads and the cache
- * lacks it; in Node every level is built with the ladder. A level without `maxPixels` gets the default
- * `LodLevel.maxPixels` describes; an impostor's is `texelPixels` of its bake when Node described the ladder, which
- * bakes it first, else `framePixels` of its resolution. An impostor's `maxPixels` also sizes its bake, and a simplified
+ * Levels derived from the source, finest first. A level without `maxPixels` gets the default
+ * `LodLevel.maxPixels` describes; an impostor's is `texelPixels` of its bake. An impostor's `maxPixels` also sizes its bake, and a simplified
  * or baked level's the maps it stores with its own materials: those keep the texels it shows up to that height, without
  * it all of them. `maxPixels: Infinity` on the first level, unless it is an impostor, draws it at any height in place
  * of the source; no stored level fetches the source.
  */
-export type LodLevelRequest =
-  | ({
-      type: "simplify";
+export type LodLevelRequest = DerivedRequest | { type: "empty"; maxPixels: number };
+
+/** A level the loader builds from the source and stores: a `DerivedLevel`, a low shell loaded with it. */
+export type DerivedRequest =
+  | (Extract<DerivedLevel, { type: "simplify" }> & {
       maxPixels?: number;
       /** Store the source's node materials without their nodes, which `onLevel` adds back (see `EncodeMeshOptions`). */
       dropNodes?: boolean;
-    } & SimplifyOptions)
-  | ({
-      type: "baked";
-      maxPixels?: number;
-      textureSize?: number;
-    } & (
+    })
+  | ({ type: "baked"; maxPixels?: number; textureSize?: number } & (
       | {
           /** Authored low shell to bake onto: an asset URL relative to the source, or an inline function. */
           low: string | LodSource;
@@ -35,25 +28,18 @@ export type LodLevelRequest =
         }
       | { low?: never; ratio?: number }
     ))
-  | ({ type: "impostor"; draw?: ImpostorMeshOptions } & BakeImpostorOptions)
-  | { type: "empty"; maxPixels: number };
+  | Extract<DerivedLevel, { type: "impostor" }>;
 
 /** An impostor whose fitted atlas supplies the missing threshold. */
-export function inferredImpostor(level: LodLevelRequest): level is Extract<LodLevelRequest, { type: "impostor" }> {
+export function inferredImpostor(level: LodLevelRequest): level is Extract<DerivedLevel, { type: "impostor" }> {
   return level.type === "impostor" && level.maxPixels === undefined;
-}
-
-/** What an inline function of a request is called with. */
-export interface LodContext {
-  loader: CachedLodLoader;
-  manager: LoadingManager;
 }
 
 /**
  * Make a fresh source or low shell each time the ladder needs one, with its own materials, maps and images: the loader
  * disposes it, and closes the images of a source's maps it draws as GPU blocks.
  */
-export type LodSource = (context: LodContext) => Object3D | Promise<Object3D>;
+export type LodSource = (context: { manager: LoadingManager }) => Object3D | Promise<Object3D>;
 
 /**
  * A .glb, .gltf or .glts asset URL, or an inline function that builds the model, and the levels derived from it. The

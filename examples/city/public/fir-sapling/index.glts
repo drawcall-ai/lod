@@ -40,7 +40,8 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
 const variant = new URL(import.meta.url).searchParams.get("variant") ?? "a";
 const load = LADDERS[variant];
 if (!load) throw new Error(`fir_sapling_medium: variant must be a, b or c, not ${variant}`);
-const lod = new Lod(await load(), 1, { manager: loadingManager });
+const lod = new Lod(await load());
+lod.manager = loadingManager;
 scene.add(lod);
 onDispose(() => lod.dispose());
 

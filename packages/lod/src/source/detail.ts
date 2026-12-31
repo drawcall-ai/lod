@@ -9,7 +9,7 @@ import { isBatchedMesh, isImpostorMesh, isInstancedMesh, isLOD, isLod, isMesh, i
  * Call `visit` with every mesh of `root` drawn at full detail, and the matrix that places
  * it in `root`'s own space (`root`'s own transform not applied): `root` itself and its
  * visible descendants; of a nested LOD only its level 0, whatever it shows; and once per
- * instance, the meshes of an InstancedMesh or ImpostorMesh and of a Lod's level 0. `placement` is only valid during the call. Local matrices are
+ * instance, the meshes of an InstancedMesh and of a Lod's level 0. `placement` is only valid during the call. Local matrices are
  * brought up to date on the way.
  */
 export function forEachMesh(root: Object3D, visit: (mesh: Mesh, placement: Matrix4) => void): void {
@@ -26,7 +26,7 @@ function walk(node: Object3D, placement: Matrix4, visit: (mesh: Mesh, placement:
     for (const index of instancesOf(node)) walk(source, local(source).premultiply(node.getMatrixAt(index, instance)).premultiply(placement), visit);
     return;
   }
-  if (isInstancedMesh(node) || isImpostorMesh(node)) {
+  if (isInstancedMesh(node)) {
     const instance = new Matrix4();
     for (let i = 0; i < node.count; i++) visit(node, node.getMatrixAt(i, instance).premultiply(placement));
   } else if (isMesh(node)) visit(node, placement);
@@ -117,7 +117,7 @@ function boxes(node: Object3D, placement: Matrix4, box: Box3): void {
     } else {
       if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
       const own = node.geometry.boundingBox;
-      if (own && (isInstancedMesh(node) || isImpostorMesh(node))) {
+      if (own && isInstancedMesh(node)) {
         const instance = new Matrix4();
         for (let i = 0; i < node.count; i++) box.union(own.clone().applyMatrix4(node.getMatrixAt(i, instance).premultiply(placement)));
       } else if (own) box.union(own.clone().applyMatrix4(placement));
@@ -128,12 +128,11 @@ function boxes(node: Object3D, placement: Matrix4, box: Box3): void {
 
 /**
  * The indices of the instances `lod` draws: of its first `count`, those in its clusters, if it has any. A storage
- * instanceMatrix's live on the GPU, where the CPU cannot visit them, as do clusters' live counts.
+ * instanceMatrix's live on the GPU, where the CPU cannot visit them.
  */
 export function* instancesOf(lod: Lod): Generator<number> {
-  if (isStorageInstanced(lod.instanceMatrix)) throw new Error("@drawcall/lod: a Lod's storage instanceMatrix lives on the GPU: the CPU cannot visit its meshes");
-  if (lod.clusters?.some(({ liveCount }) => liveCount))
-    throw new Error("@drawcall/lod: a Lod's clusters' liveCount lives on the GPU: the CPU cannot visit its meshes");
+  if (isStorageInstanced(lod.instanceMatrix))
+    throw new Error("@drawcall/lod: a Lod's storage instanceMatrix lives on the GPU: the CPU cannot visit its meshes");
   if (lod.clusters) checkClusters(lod.clusters, lod.instanceMatrix.count);
   for (const { start, count } of lod.clusters ?? [{ start: 0, count: lod.count }])
     for (let index = start; index < Math.min(start + count, lod.count); index++) yield index;

@@ -16,11 +16,12 @@ import {
   type Object3D,
   type Renderer,
 } from "three/webgpu";
-import { checkBakeRenderer, inTurn } from "../bake.js";
+import { rejectImpostors } from "../bake.js";
+import { inTurn } from "../turn.js";
 import { boundingBox, forEachMesh } from "../source/detail.js";
 import { area, merge } from "../source/surface.js";
 import { mipmaps, preserveCoverage, type Mip } from "../mips.js";
-import { isImpostorMesh, placeLike } from "../three.js";
+import { placeLike } from "../three.js";
 import { layOut, simplified } from "./low.js";
 import { project } from "./project.js";
 import { glowTexels } from "./glow.js";
@@ -29,7 +30,7 @@ import { bakedMaterial } from "./material.js";
 export type BakeMeshOptions = {
   /** texels per side of each baked map; default 1024, or 512 when the source cuts out (foliage) */
   textureSize?: number;
-  /** What renders the source: one made for bakes (make one with `createBakeRenderer`; see `bakeImpostor`). */
+  /** What renders the source (see `withBaker`). */
   renderer: Renderer;
 } & (
   | {
@@ -71,10 +72,7 @@ export type BakeMeshOptions = {
  */
 export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Promise<Mesh> {
   const { renderer } = options;
-  checkBakeRenderer(renderer, "bakeMesh");
-  forEachMesh(source, (mesh) => {
-    if (isImpostorMesh(mesh)) throw new Error(`bakeMesh: cannot bake an ImpostorMesh ("${mesh.name}"); bake from its source instead`);
-  });
+  rejectImpostors(source);
   const materials = visibleMaterials(source);
   const cutout = materials.some((material) => material.alphaTest > 0 || (material.alphaToCoverage && !material.transparent));
   const size = options.textureSize ?? (cutout ? 512 : 1024);
@@ -89,6 +87,7 @@ export async function bakeMesh(source: Object3D, options: BakeMeshOptions): Prom
   // How far in front of the low surface the source it takes may be: what the low mesh cut off, short of the other side
   // of thin parts.
   const reach = radius * 0.05;
+  // One bake at a time on a renderer (see bakeImpostor).
   const maps = await inTurn(renderer, () => project(source, low, size, texelSize, reach, cutout, renderer));
 
   const geometry = new BufferGeometry();

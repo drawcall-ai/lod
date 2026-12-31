@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 // The built package, as the cache plugin loads it.
-import { CachedLodLoader, type LodRequest } from "../../dist/node.js";
-import { GLTSLoader } from "@drawcall/glts";
+import { CachedLodLoader } from "../../dist/node.js";
+import type { LodRequest } from "../../dist/loader/request.js";
 import { LoadingManager } from "three/webgpu";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -59,18 +59,9 @@ it("runs loads on one loader concurrently, each with its own GLTSLoader, baking 
     loader.loadAsync({ url: "/box.glts?size=4", levels: [{ type: "impostor", resolution: 32 }] }),
   ]);
   expect(ladders.map((levels) => levels.length)).toEqual([2, 2]);
-  // A level a camera needs once loadAsync has resolved loads the source again, through a GLTSLoader freed with the levels.
-  const level = ladders[0]?.[0];
-  const release = level?.hold?.();
-  const source = await level?.load?.();
+  // A level a camera needs once loadAsync has resolved loads the source again.
+  const source = await ladders[0]?.[0]?.load?.();
   expect(source?.getObjectByProperty("isMesh", true)).toBeDefined();
-  const dispose = vi.spyOn(GLTSLoader.prototype, "dispose");
-  try {
-    release?.();
-    await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
-  } finally {
-    dispose.mockRestore();
-  }
 });
 
 it("fails a load that fetches what it cannot record", { timeout: 120_000 }, async () => {

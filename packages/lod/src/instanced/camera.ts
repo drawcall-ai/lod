@@ -23,9 +23,6 @@ export interface Loading {
   progress: number;
 }
 
-/** How much wider than ClusterView gives them the heights a level mesh is shown for are, relatively. */
-const SLACK = 1e-4;
-
 const inverse = new Matrix4();
 
 /**
@@ -62,10 +59,7 @@ export function shownBy(
   // What every range draws.
   let common = seen.length > 0 ? ~0 : 0;
   for (const [shortest, tallest] of seen) {
-    // The GPU measures an instance's height in f32: a range a little wider holds every height it gets.
-    const low = shortest * (1 - SLACK);
-    const high = tallest * (1 + SLACK);
-    const drawn = now.drawnIn(low, high) | (then?.drawnIn(low, high) ?? 0);
+    const drawn = now.drawnIn(shortest, tallest) | (then?.drawnIn(shortest, tallest) ?? 0);
     shown |= drawn;
     common &= drawn;
   }

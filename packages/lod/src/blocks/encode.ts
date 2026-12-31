@@ -1,6 +1,7 @@
 import { deviceOf } from "../levels/renderer.js";
 import type { Encoder } from "gputex";
 import type { Renderer } from "three/webgpu";
+import { inTurn } from "../turn.js";
 import type { BlockFormat } from "./index.js";
 
 // Encoding maps to blocks with gputex's compute shaders, on the device of the renderer that baked or draws them.
@@ -19,7 +20,8 @@ export async function encodeBlocks(renderer: Renderer, format: BlockFormat, leve
     const side = Math.max(1, size >> m);
     return padToBlockMultiple({ data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: side, height: side });
   });
-  const { levels: encoded } = await inOrder(encoder, () => encoder.encodeMipChainToBytes(chain));
+  // An encoder reads back through staging buffers of its own: one encode at a time.
+  const { levels: encoded } = await inTurn(encoder, () => encoder.encodeMipChainToBytes(chain));
   return encoded.map(({ data }) => data);
 }
 
@@ -29,7 +31,7 @@ export async function encodeBlocks(renderer: Renderer, format: BlockFormat, leve
  */
 export async function encodeTexture(device: GPUDevice, format: BlockFormat, chain: () => GPUTexture): Promise<Uint8Array[]> {
   const encoder = await encoderOf(device, format);
-  const { levels } = await inOrder(encoder, async () => {
+  const { levels } = await inTurn(encoder, async () => {
     const texture = chain();
     try {
       return await encoder.encodeMipChainFromTexture(texture);
@@ -38,19 +40,6 @@ export async function encodeTexture(device: GPUDevice, format: BlockFormat, chai
     }
   });
   return levels.map(({ data }) => data);
-}
-
-/** Each encoder's encodes, run one at a time: an encoder reads back through staging buffers of its own. */
-const queues = new WeakMap<Encoder, Promise<unknown>>();
-
-function inOrder<T>(encoder: Encoder, encode: () => Promise<T>): Promise<T> {
-  const next = (queues.get(encoder) ?? Promise.resolve()).then(encode);
-  // The queue goes on past a failed encode; its caller has the failure.
-  queues.set(
-    encoder,
-    next.catch(() => {}),
-  );
-  return next;
 }
 
 function encoderOf(device: GPUDevice, format: BlockFormat): Promise<Encoder> {

@@ -67,23 +67,20 @@ export function nextLevel(lod: Lod, camera: Camera): Promise<void> {
     const clear = () => {
       cancelAnimationFrame(frame);
       lod.removeEventListener("levelschange", changed);
-      lod.removeEventListener("levelserror", failed);
     };
     const changed = () => {
       clear();
       resolve();
     };
-    const failed = ({ error }: { error: unknown }) => {
-      clear();
-      reject(error);
-    };
     const scene: Object3D = rootOf(lod);
     const update = () => {
       renderer.render(scene, camera);
       frame = requestAnimationFrame(update);
+      if (!lod.error) return;
+      clear();
+      reject(lod.error);
     };
     lod.addEventListener("levelschange", changed);
-    lod.addEventListener("levelserror", failed);
     frame = requestAnimationFrame(update);
   });
 }

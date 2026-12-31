@@ -27,7 +27,7 @@ export class Key {
       this.put(levels.count).put(levels.empty).put(levels.coarsest).put(levels.forced).put(levels.fades);
       for (const pixels of levels.maxPixels) this.put(pixels);
       this.put(Number(cull !== null));
-      if (cull) this.put(cull.eye.x).put(cull.eye.y).put(cull.eye.z).put(cull.near).put(cull.far).put(Number(cull.survivors));
+      if (cull) this.put(cull.eye.x).put(cull.eye.y).put(cull.eye.z).put(cull.near).put(cull.far);
       this.put(source.center.x).put(source.center.y).put(source.center.z).put(source.radius);
       this.put(loaded).put(before).put(progress).put(reach);
     }

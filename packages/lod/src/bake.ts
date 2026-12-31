@@ -18,52 +18,36 @@ import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { at } from "./at.js";
 import { drawForBake } from "./blocks/swap.js";
 import { callEach } from "./each.js";
-import { instancesOf } from "./source/detail.js";
-import { isLod, isMesh, isStorageInstanced } from "./three.js";
+import { forEachMesh, instancesOf } from "./source/detail.js";
+import { isImpostorMesh, isLod, isMesh, isStorageInstanced } from "./three.js";
 
 // What the GPU bakes (impostor frames, baked meshes) share: the renderer they draw with, one bake at a time on it,
 // and reading back what they drew.
 
 /**
- * A renderer for bakes, initialised: it clears to transparent black, only when a bake clears, and its canvas is never
- * shown or sized. Pass it to `bakeImpostor` or `bakeMesh`, and dispose it when done. CachedLodLoader
- * makes one for itself; so does a .glts script that bakes.
+ * `renderer`, made without antialiasing, initialised for bakes: it clears to transparent black, only when a bake
+ * clears, has no MRT and no XR session, and its canvas is never shown or sized. Bakes draw through every such setting.
  */
-export function createBakeRenderer(): Promise<WebGPURenderer> {
-  return setUpBakeRenderer(new WebGPURenderer({ antialias: false }));
-}
-
-/** `renderer`, made without antialiasing, set up and initialised as `createBakeRenderer` sets one up. */
-export async function setUpBakeRenderer(renderer: WebGPURenderer): Promise<WebGPURenderer> {
+export async function createBakeRenderer(renderer = new WebGPURenderer({ antialias: false })): Promise<WebGPURenderer> {
   renderer.setClearColor(0x000000, 0);
   renderer.autoClear = false;
   await renderer.init();
   return renderer;
 }
 
-/**
- * Throw unless `renderer` draws bakes as `createBakeRenderer` sets one up: initialised, clearing to transparent black
- * and only when told to, with no MRT or XR camera of its own. A bake draws through every such setting; `who` names it.
- */
-export function checkBakeRenderer(renderer: Renderer, who: string): void {
-  const fail = (why: string) => {
-    throw new Error(`${who}: the renderer ${why}; make one for bakes with createBakeRenderer`);
-  };
-  if (!renderer.initialized) fail("is not initialised (await renderer.init())");
-  if (!renderer.getClearColor(new Color()).equals(BLACK) || renderer.getClearAlpha() !== 0) fail("must clear to transparent black");
-  if (renderer.autoClear) fail("must not clear on its own (autoClear)");
-  if (renderer.getMRT() !== null) fail("has an MRT set");
-  if (renderer.xr.isPresenting) fail("is presenting XR");
+/** Throw if `root` draws an ImpostorMesh, which has no surface to bake. */
+export function rejectImpostors(root: Object3D): void {
+  forEachMesh(root, (mesh) => {
+    if (isImpostorMesh(mesh)) throw new Error(`@drawcall/lod: cannot bake an ImpostorMesh ("${mesh.name}"); bake from its source instead`);
+  });
 }
-
-const BLACK = new Color(0x000000);
 
 /** A copy of what a bake draws, and what frees it once drawn. */
 export interface BakeCopy {
   readonly root: Object3D;
   /**
    * Free what the copy made, its InstancedMeshes' buffers and every Lod's draw state, and give each level 0 it loaded
-   * back to the level's `unload`, letting go of its `hold`: the level may free the object then.
+   * back to the level's `unload`, which may free it then.
    */
   dispose(): void;
 }
@@ -71,9 +55,11 @@ export interface BakeCopy {
 /**
  * A fresh copy of `root` to bake, each Lod in it drawn as plain InstancedMeshes of its level 0 at every instance it
  * draws, that level loaded first where it is deferred: a Lod draws with the renderer that first drew it, the app's, and
- * nothing in its first frame. The CPU reads the instances, so a Lod with a storage attribute is refused.
+ * nothing in its first frame. The CPU reads the instances, so a Lod with a storage attribute is refused; so is an
+ * ImpostorMesh.
  */
 export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
+  rejectImpostors(root);
   root.traverse((node) => {
     if (isLod(node) && [node.instanceMatrix, node.instanceColor].some((attribute) => attribute && isStorageInstanced(attribute)))
       throw new Error(`@drawcall/lod: a bake reads a Lod's instances on the CPU, but "${node.name}" has a storage instanceMatrix or instanceColor`);
@@ -83,7 +69,7 @@ export async function bakeCopy(root: Object3D): Promise<BakeCopy> {
   copy.traverse((node) => {
     if (isLod(node)) lods.push(node);
   });
-  // Gives back each level 0 a load made, and lets go of its hold, once the copy no longer draws it.
+  // Gives back each level 0 a load made, once the copy no longer draws it.
   const giveBacks: (() => void)[] = [];
   const giveAllBack = () => callEach(giveBacks.splice(0));
   try {
@@ -133,18 +119,10 @@ async function levelZeroOf(lod: Lod, giveBacks: (() => void)[]): Promise<Object3
 
 /** What `lod`'s level 0 load makes, with what gives it back noted in `giveBacks`. */
 async function loadLevelZero(lod: Lod, giveBacks: (() => void)[]): Promise<Object3D> {
-  const { load, unload, hold } = at(lod.levels, 0);
+  const { load, unload } = at(lod.levels, 0);
   if (!load) throw new Error(`@drawcall/lod: level 0 of the Lod "${lod.name}" has neither an object nor a load`);
-  // Held while the copy draws it: the last Lod letting go of the levels would free it.
-  const release = hold?.();
-  const object = await load().catch((error: unknown) => {
-    release?.();
-    throw error;
-  });
-  giveBacks.push(
-    () => unload?.(object),
-    () => release?.(),
-  );
+  const object = await load();
+  giveBacks.push(() => unload?.(object));
   return object;
 }
 
@@ -181,24 +159,6 @@ function levelZero(lod: Lod, source: Object3D): Group {
     group.add(mesh);
   });
   return group;
-}
-
-/**
- * The bake under way on each renderer and those queued after it. Bakes run one at a time on a renderer: each holds one
- * target's renders in flight, and a scene's bakes all at once queued GPU work seconds deep (macOS ends a device whose
- * work holds the display up). A side table, as the renderers are the caller's.
- */
-const queues = new WeakMap<Renderer, Promise<unknown>>();
-
-/** Run `bake` on `renderer` once every bake queued on it before has settled. */
-export function inTurn<T>(renderer: Renderer, bake: () => Promise<T>): Promise<T> {
-  const next = (queues.get(renderer) ?? Promise.resolve()).then(bake);
-  // The queue goes on past a failed bake; its caller has the failure.
-  queues.set(
-    renderer,
-    next.catch(() => {}),
-  );
-  return next;
 }
 
 /**

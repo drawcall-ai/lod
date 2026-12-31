@@ -32,26 +32,26 @@ import {
   vec4,
 } from "three/tsl";
 import { dither, keepsPixel } from "../../levels/fade.js";
-import type { Impostor } from "../impostor.js";
+import type { LeafLayer } from "../impostor.js";
 import type { Card } from "./card.js";
 
 // The impostor's surface: where the view ray meets the object, blended from the three
 // frames around the view direction, and what the pixel shows of it.
 
+/** Coverage below which a pixel is empty. */
+const CUTOFF = 0.5;
+/** Depth disagreement, in depth-channel units, at which a frame's sample counts half in the blend: smaller suppresses ghosting harder. */
+const TOLERANCE = 0.03;
+
 /** What the surface of one impostor reads besides its card. */
 export interface SurfaceInputs {
-  layer?: Node<"uint">;
   radius: Node<"float">;
   halfSize: Node<"float">;
   frames: Node<"float">;
   /** atlas texels per frame side */
   cell: number;
   maps: { base: Texture; normalDepth: Texture; orm: Texture; emissive: Texture | null };
-  leafLayer: Impostor["foliage"];
-  /** coverage below which a pixel is empty */
-  cutoff: number;
-  /** depth disagreement at which a frame's sample counts half in the blend */
-  tolerance: number;
+  leafLayer: LeafLayer | undefined;
   /** mip bias of every atlas read */
   mipBias: Node<"float">;
 }
@@ -64,8 +64,6 @@ interface Pass {
   multisampled: boolean;
   /** whether to read the maps that only lighting needs */
   lit: boolean;
-  /** Whether foliageLevels is shading the baked leaf mask. */
-  shadeLeaves: boolean;
 }
 
 export interface Surface {
@@ -96,7 +94,7 @@ export interface Lighting {
 }
 
 export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Surface {
-  const { radius, halfSize, frames, cell, maps, cutoff, tolerance, mipBias } = inputs;
+  const { radius, halfSize, frames, cell, maps, mipBias } = inputs;
   const [a, b, c] = card.views;
   // The bake frame is orthonormal, so every view has the same ray length. Keep the
   // intersection in units of the original ray for both perspective and orthographic depth.
@@ -122,10 +120,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const inset = exp2(ceil(mip))
     .mul(0.5 / cell)
     .toVar();
-  const read = (map: Texture, uv: Node<"vec2">) => {
-    const sample = texture(map, uv).level(mip);
-    return inputs.layer ? sample.depth(inputs.layer) : sample;
-  };
+  const read = (map: Texture, uv: Node<"vec2">) => texture(map, uv).level(mip);
   const atlas = (frame: Node<"vec2">, uv: Node<"vec2">) => frame.add(clamp(uv, inset, inset.oneMinus())).div(frames);
   const inside = (uv: Node<"vec2">) => step(0, uv.x).mul(step(0, uv.y)).mul(step(uv.x, 1)).mul(step(uv.y, 1));
 
@@ -146,7 +141,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
     const sample = () => (texel ??= read(maps.normalDepth, at).toVar());
     const trust = () => {
       if (!previous) return float(1);
-      const miss = abs(sample().a.sub(previous)).div(tolerance);
+      const miss = abs(sample().a.sub(previous)).div(TOLERANCE);
       return float(1).div(miss.mul(miss).add(1));
     };
     const run = () => p.t.add(sample().a.sub(0.5).mul(radius.mul(2)).div(p.along));
@@ -170,10 +165,10 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const grain = dither(screenCoordinate.xy.add(17));
   // A block can decode transparent texels one code above zero. Never dither those
   // errors into visible samples scattered across the empty part of the card.
-  const threshold = mix(float(cutoff), max(grain, 1 / 255 + 1e-6), minified);
+  const threshold = mix(float(CUTOFF), max(grain, 1 / 255 + 1e-6), minified);
   // The final coverage is a weighted average of the three alphas. Even their
   // maximum cannot pass here, so skip the last depth read in each parallax walk.
-  if (pass.lit && pass.parallax > 0 && (!pass.multisampled || pass.shadeLeaves)) {
+  if (pass.lit && pass.parallax > 0 && (!pass.multisampled || inputs.leafLayer)) {
     const minimum = pass.multisampled ? float(1 / 255) : threshold;
     Discard(max(c0.a, max(c1.a, c2.a)).add(1e-6).lessThan(minimum));
   }
@@ -187,7 +182,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   const visible = covered.div(max(cover, 1e-4));
   // The derivative of the leaf normal includes empty neighbours. Blend their
   // padded normals by view weight and trust, since their coverage is zero.
-  const w = (pass.lit && pass.shadeLeaves ? select(cover.greaterThan(0), visible, trusted.div(trustSum)) : visible).toVar();
+  const w = (pass.lit && inputs.leafLayer ? select(cover.greaterThan(0), visible, trusted.div(trustSum)) : visible).toVar();
   const blend = (a: Node<"vec4">, b: Node<"vec4">, c: Node<"vec4">) => a.mul(w.x).add(b.mul(w.y)).add(c.mul(w.z));
   const rgb = blend(c0, c1, c2).rgb;
 
@@ -201,7 +196,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
   if (pass.multisampled) {
     const sharp = clamp(
       cover
-        .sub(cutoff)
+        .sub(CUTOFF)
         .div(max(fwidth(cover), 1e-4))
         .add(0.5),
       0,
@@ -209,7 +204,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
     );
     // Leaves already contain fractional coverage at native resolution.
     const noise = hash(dot(grid, vec2(1, cell)));
-    const amount = mix(sharp, cover, pass.shadeLeaves ? min(texels, 1) : minified);
+    const amount = mix(sharp, cover, inputs.leafLayer ? min(texels, 1) : minified);
     alpha = mix(amount, select(noise.lessThan(amount), float(1), float(0)), minified.mul(0.25)).toVar();
     covers = cover.greaterThan(1 / 255).and(alpha.greaterThan(0));
   } else {
@@ -254,7 +249,7 @@ export function buildSurface(inputs: SurfaceInputs, card: Card, pass: Pass): Sur
     // ordinary surfaces, lean toward the view to suppress spurious grazing glare.
     const deviation = sqrt(agreed.mul(agreed).oneMinus());
     let lean: Node<"float"> = deviation;
-    if (pass.shadeLeaves) {
+    if (inputs.leafLayer) {
       // Edge-on leaves catch backlight that the mean misses. Estimate their tilt from
       // the local change in the mean's view component. Limit it to the length lost
       // to averaging and keep it below the remaining length to avoid a normal flip.

@@ -1,4 +1,4 @@
-import { Color, type Box3, type Object3D } from "three/webgpu";
+import type { Box3, Object3D } from "three/webgpu";
 import type { d } from "typegpu";
 import { at } from "../at.js";
 import { levelBox } from "./bounds.js";
@@ -42,19 +42,13 @@ export interface LodLevel {
    * raised to leave room for the fades. Level 1 at Infinity never draws level 0, and the level after it defaults to 512.
    */
   maxPixels?: number;
-  /**
-   * Holds what the level's object comes from while a Lod draws it: every Lod made from the level, a copy or clone
-   * included, calls each distinct `hold` once as it is made, and the release it answers once it is disposed; so does a
-   * bake (`bakeImpostor`, `bakeMesh`) for the level 0 it loads, until it is done.
-   */
-  hold?: () => () => void;
 }
 
 /** A level with its threshold, as `lod.levels` holds it. */
 export type ThresholdedLevel = LodLevel & { maxPixels: number };
 
 /** Throws unless `levels` can be drawn: each given or deferred with a finite box, and thresholds as `LodLevel` says. */
-export function checkLevels(levels: readonly ThresholdedLevel[], who: string): void {
+function checkLevels(levels: readonly ThresholdedLevel[], who: string): void {
   if (levels.length > MAX_LEVELS) throw new Error(`${who}: ${levels.length} levels, but at most ${MAX_LEVELS}`);
   levels.forEach(({ object, load, box }, i) => {
     if (!object && !load) throw new Error(`${who}: level ${i} has neither an object nor a load`);
@@ -100,13 +94,6 @@ export function emptyLevels(levels: readonly LodLevel[]): number {
   return levels.reduce((bits, level, i) => (levelBox(level).isEmpty() ? bits | (1 << i) : bits), 0);
 }
 
-/** Debug tints by level index, see `Lod.debug`. */
-const TINTS = [0xff6060, 0x60ff60, 0x6080ff, 0xffd040, 0xff60ff, 0x60ffff].map((hex) => new Color(hex));
-const WHITE = new Color(1, 1, 1);
-
-/** Level `index`'s debug tint, or white. */
-export const tintOf = (index: number, debug: boolean): Color => (debug ? at(TINTS, index % TINTS.length) : WHITE);
-
 /** A level to find a threshold for: its own maxPixels, else the height its impostor is sharp to, if it is one. */
 interface Unresolved {
   maxPixels?: number;
@@ -137,14 +124,10 @@ export function resolveThresholds(levels: readonly Unresolved[], who: string): n
   return thresholds;
 }
 
-/**
- * Levels as levelsToDraw reads them, and what they draw at each height once asked: all loaded, and with the two sets of
- * loaded levels last asked for (an arrival's levels before and after).
- */
+/** Levels as levelsToDraw reads them, and what they draw at each height, per set of loaded levels asked for. */
 interface Encoding {
   readonly levels: d.Infer<typeof DrawLevels>;
-  heights: LevelHeights | null;
-  readonly loading: LevelHeights[];
+  readonly heights: Map<number, LevelHeights>;
 }
 
 /**
@@ -182,13 +165,10 @@ export class EncodedLevels {
     const { fading, still } = this.encoded;
     const encoding = levels === fading.levels ? fading : levels === still.levels ? still : null;
     if (!encoding) throw new Error(`${this.who}: heights of levels it did not encode, or no longer does`);
-    if (loaded === (1 << levels.count) - 1) return (encoding.heights ??= new LevelHeights(levels));
-    const { loading } = encoding;
-    const found = loading.find((heights) => heights.loaded === loaded);
+    const found = encoding.heights.get(loaded);
     if (found) return found;
     const made = new LevelHeights(levels, loaded);
-    loading.unshift(made);
-    loading.length = Math.min(loading.length, 2);
+    encoding.heights.set(loaded, made);
     return made;
   }
 
@@ -198,7 +178,7 @@ export class EncodedLevels {
     if (forced !== null && !levels[forced]) throw new Error(`${who}: forceLevel ${forced} is not a level`);
     this.thresholds = levels.map(({ maxPixels }) => maxPixels);
     this.forced = forced;
-    const encoding = (fades: boolean): Encoding => ({ levels: drawLevels(levels, empty, forced, fades), heights: null, loading: [] });
+    const encoding = (fades: boolean): Encoding => ({ levels: drawLevels(levels, empty, forced, fades), heights: new Map() });
     return { fading: encoding(true), still: encoding(false) };
   }
 }

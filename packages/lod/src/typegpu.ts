@@ -8,11 +8,14 @@ import { isNodeOf, type NodeType } from "./tsl.js";
 // WGSL in a TSL node graph.
 
 /** The WGSL types a TypeGPU function given to toTsl takes or returns, by TypeGPU's names, and the TSL node type of each. */
-const NODE_TYPES = { f32: "float", i32: "int", u32: "uint", vec3f: "vec3", vec4f: "vec4", mat4x4f: "mat4" } as const satisfies Record<string, NodeType>;
+const NODE_TYPES = { bool: "bool", f32: "float", i32: "int", u32: "uint", vec3f: "vec3", vec4f: "vec4", mat4x4f: "mat4" } as const satisfies Record<
+  string,
+  NodeType
+>;
 type WgslType = keyof typeof NODE_TYPES;
 
 /** The WGSL types such a function returns. */
-type ReturnedType = "f32" | "vec3f" | "vec4f";
+type ReturnedType = "bool" | "f32" | "vec3f" | "vec4f";
 
 /** A TypeGPU data type, such as `d.f32`, by its WGSL name. */
 type Typed<T extends WgslType = WgslType> = { readonly type: T };

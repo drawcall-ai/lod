@@ -1,4 +1,3 @@
-import { opaqueSort } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 import { context, renderOutput, texture, vec4 } from "three/tsl";
 
@@ -71,7 +70,6 @@ export class Pipeline {
     // before init: three requests the GPU adapter compatible with WebXR then, as a headset's session needs it
     renderer.xr.enabled = true;
     await renderer.init();
-    renderer.setOpaqueSort(opaqueSort);
     renderer.setPixelRatio(pixelRatio);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;

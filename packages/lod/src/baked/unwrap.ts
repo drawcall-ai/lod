@@ -1,4 +1,4 @@
-import { inflateSync } from "fflate";
+import { piped } from "../bytes.js";
 import { XATLAS_WASM } from "./xatlas.js";
 import type { Surface } from "../source/surface.js";
 
@@ -150,7 +150,8 @@ async function instantiate(): Promise<XAtlas> {
       },
     },
   };
-  const bytes = inflateSync(Uint8Array.from(atob(XATLAS_WASM), (c) => c.charCodeAt(0)));
+  const deflated = Uint8Array.from(atob(XATLAS_WASM), (c) => c.charCodeAt(0));
+  const bytes = await piped(new Blob([deflated]), new DecompressionStream("deflate-raw"));
   const { exports } = (await WebAssembly.instantiate(bytes, imports)).instance;
   const exported = exports.memory;
   if (!(exported instanceof WebAssembly.Memory)) throw new Error("bakeMesh: xatlas exports no memory");

@@ -1,16 +1,15 @@
-import { DirectionalLight, Matrix4, Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene, Vector3 } from "three/webgpu";
+import { DirectionalLight, Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene, Vector3 } from "three/webgpu";
 import { d } from "typegpu";
 import { describe, expect, it } from "vitest";
-import { cullScale } from "../../src/instanced/measure.js";
+import { thinnedOut } from "../../src/instanced/measure.js";
 import { GPU_TIMEOUT, render, renderer } from "../renderer.js";
-import { drawnSlots, lodOf } from "../instances.js";
-import { must } from "../must.js";
+import { lodOf } from "../instances.js";
 import { box } from "../box.js";
-import { SIZE, distanceAt, distances, instancesOf, drawnMeshes, readBack, onAxis, renderSorted } from "./fixture.js";
+import { SIZE, distances, onAxis, renderSorted } from "./fixture.js";
 
 /** Whether cullDistance draws an instance at `origin`, `distance` from its camera: the CPU's answer. */
 const culled = (origin: Vector3, distance: number, near: number, far: number) =>
-  cullScale(d.vec3f(origin.x, origin.y, origin.z), Math.fround(distance), near, far, 0) === 0;
+  thinnedOut(d.vec3f(origin.x, origin.y, origin.z), Math.fround(distance), near, far);
 
 describe("cullDistance", { timeout: GPU_TIMEOUT }, () => {
   const spots = Array.from({ length: 20 }, (_, i) => 10 * (i + 1));
@@ -71,41 +70,6 @@ describe("cullDistance", { timeout: GPU_TIMEOUT }, () => {
       sun.dispose();
       ground.geometry.dispose();
       ground.material.dispose();
-    }
-  });
-
-  it("scales survivors by 1 / sqrt of the share drawn when asked, choosing their level at that size", async () => {
-    // 30 px tall unscaled: the simplified level; where a quarter is drawn, twice that: the source.
-    const distance = distanceAt(30);
-    // An origin whose hash survives a quarter.
-    let x = 0;
-    const from = (x: number) => Math.hypot(x, distance);
-    while (culled(new Vector3(x, 0, -distance), from(x), from(x) - 3, from(x) + 1)) x += 0.01;
-    const origin = new Matrix4().makeTranslation(x, 0, -distance);
-    const lod = lodOf([{ object: box("source") }, { object: box("simplified") }], [origin]);
-    must(lod.levels[1]).maxPixels = 40;
-    const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
-    const near = from(x) - 3;
-    lod.cullDistance = { camera, near, far: near + 4 };
-    try {
-      await renderSorted(lod, camera);
-      expect(lod.getLevelAt(0, camera)).toBe(1);
-      expect((await distances(lod, camera)).map((level) => level.length)).toEqual([0, 1]);
-      lod.cullDistance = { ...lod.cullDistance, scaleSurvivors: true };
-      await renderSorted(lod, camera);
-      expect(lod.getLevelAt(0, camera)).toBe(0);
-      expect((await distances(lod, camera)).map((level) => level.length)).toEqual([1, 0]);
-      const source = must(drawnMeshes(lod)[0]);
-      const { matrices } = instancesOf(source);
-      // The instance the source level's list holds first: the draw's first instance.
-      const { indices, args } = drawnSlots(source, camera);
-      const first = new Uint32Array(await readBack(args))[4] ?? 0;
-      const index = new Uint32Array(await readBack(indices))[first] ?? 0;
-      const scaled = new Matrix4().fromArray(new Float32Array(await readBack(matrices)), index * 16);
-      expect(scaled.getMaxScaleOnAxis()).toBeCloseTo(2, 3);
-      expect(scaled.elements[14]).toBeCloseTo(-distance, 3);
-    } finally {
-      lod.dispose();
     }
   });
 });

@@ -36,7 +36,7 @@ describe("a Lod's cameras", { timeout: GPU_TIMEOUT }, () => {
       lod.update(behind);
       expect(compute).not.toHaveBeenCalled();
       // Each camera's draws run its sort.
-      lod.autoUpdate = false;
+      vi.spyOn(lod, "update").mockImplementation(() => {});
       for (const camera of [ahead, behind]) await render(scene, camera, SIZE);
       expect(compute).toHaveBeenCalledTimes(2);
       expect(await distances(lod, ahead)).toEqual([[], [Math.round(distanceAt(100))], []]);

@@ -1,8 +1,7 @@
-import { validateBytes } from "gltf-validator";
 import { AmbientLight, CompressedTexture, DoubleSide, Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene } from "three/webgpu";
 import { expect, it } from "vitest";
 import { encodeMaps } from "../../src/blocks/swap.js";
-import { decodeBakedAsync, encodeBakedAsync } from "../../src/baked/codec.js";
+import { decodeMeshAsync, encodeMeshAsync } from "../../src/codec/mesh.js";
 import { bakeMesh } from "../../src/baked/index.js";
 import { disposeRecursive } from "../../src/dispose.js";
 import { bakeRenderer, GPU_TIMEOUT, render, renderer } from "../renderer.js";
@@ -11,7 +10,7 @@ import { house } from "../house.js";
 import { gradient, psnr } from "../images.js";
 
 it(
-  "stores glowing, glazed and cut-out bakes as GLBs the Khronos validator passes, drawn as baked, and as blocks once encoded",
+  "stores glowing, glazed and cut-out bakes, drawn as baked, and as blocks once encoded",
   async () => {
     const wall = new Mesh(new PlaneGeometry(1.8, 1.8), new MeshStandardMaterial({ color: 0x8a8070, emissive: 0x802000 })).translateZ(0.7);
     const plane = new Mesh(new PlaneGeometry(2, 2), new MeshStandardMaterial({ map: gradient(32, 12), alphaTest: 0.5, side: DoubleSide }));
@@ -30,11 +29,8 @@ it(
       return pixels;
     };
     for (const original of bakes) {
-      const bytes = await encodeBakedAsync(original, { renderer: bakeRenderer });
-      // Viewers make the normal map's tangents, as three does: on a baked shell's flat triangles, the frame its UVs give.
-      const issues = (await validateBytes(bytes)).issues.messages.filter(({ severity }) => severity <= 1).map(({ code }) => code);
-      expect(issues).toEqual(["MESH_PRIMITIVE_GENERATED_TANGENT_SPACE"]);
-      const restored = await decodeBakedAsync(bytes);
+      const restored = await decodeMeshAsync(await encodeMeshAsync(original));
+      if (!(restored instanceof Mesh)) throw new Error("expected a decoded mesh");
       expect([restored.position, restored.castShadow, restored.receiveShadow]).toEqual([original.position, original.castShadow, original.receiveShadow]);
       const before = await drawn(original);
       expect(psnr(await drawn(restored), before)).toBeGreaterThan(35);

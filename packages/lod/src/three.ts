@@ -12,8 +12,6 @@ import {
   type Box3,
   type BufferAttribute,
   type Camera,
-  type Color,
-  type CompressedTexture,
   type InstancedMesh,
   type Material,
   type Matrix4,
@@ -26,7 +24,6 @@ import {
   type Renderer,
   type Scene,
   type SkinnedMesh,
-  type StorageBufferAttribute,
   type StorageInstancedBufferAttribute,
   type Texture,
 } from "three/webgpu";
@@ -68,7 +65,6 @@ export const isStandardNode = (material: Material): material is MeshStandardNode
 export const isPhysicalNode = (material: Material): material is MeshPhysicalNodeMaterial => flag(material, "isMeshPhysicalNodeMaterial");
 export const isStorageInstanced = (attribute: BufferAttribute): attribute is StorageInstancedBufferAttribute =>
   flag(attribute, "isStorageInstancedBufferAttribute");
-export const isStorageBuffer = (value: unknown): value is StorageBufferAttribute => flag(value, "isStorageBufferAttribute");
 
 /** The node material each built-in mesh material draws as with WebGPU. */
 const NODE_MATERIALS: Record<string, new () => NodeMaterial> = {
@@ -100,8 +96,6 @@ function nodeMaterialOf(material: Material): new () => NodeMaterial {
 }
 export const isBox3 = (value: unknown): value is Box3 => flag(value, "isBox3");
 export const isTexture = (value: unknown): value is Texture => flag(value, "isTexture");
-export const isCompressedTexture = (value: unknown): value is CompressedTexture => flag(value, "isCompressedTexture");
-export const isColor = (value: unknown): value is Color => flag(value, "isColor");
 
 export const isRenderer = (value: unknown): value is Renderer => flag(value, "isRenderer");
 
@@ -110,6 +104,12 @@ export function rootOf(node: Object3D): Object3D {
   let root = node;
   while (root.parent) root = root.parent;
   return root;
+}
+
+/** Whether a render of its scene reaches `node`: it is in one, and neither it nor what holds it is hidden. */
+export function isShown(node: Object3D): boolean {
+  if (!node.visible) return false;
+  return node.parent ? isShown(node.parent) : isScene(node);
 }
 
 /** Whether `material` is the one three draws shadow maps with (a node material building for a shadow pass has it). */

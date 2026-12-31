@@ -1,9 +1,8 @@
 import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, foliageLevels, Lod, type LodLevel } from "@drawcall/lod";
+import { CachedLodLoader, Lod, type LodLevel } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 import { Fn, cameraPosition, distance, mix, modelWorldMatrix, positionLocal, reference, smoothstep, vec3, vec4 } from "three/tsl";
 import { BLOCK, HERO_VARIANT, VARIANTS } from "./layout.ts";
-import { LEAF_FOLIAGE } from "./leaf.ts";
 import { canopy, SINK, TOP } from "./block/shapes.ts";
 
 // A corn plant, ?variant=0 to 3, or with ?variant=2&hero=1 the plant the city's tour ends at, with every leaf in
@@ -35,7 +34,6 @@ if (isPreview) {
 async function plant(): Promise<Lod> {
   const plants = new CachedLodLoader(loadingManager, {
     onLevel: (object, index) => {
-      foliageLevels(object, LEAF_FOLIAGE);
       object.traverse((node) => {
         if (!(node instanceof THREE.Mesh)) return;
         if (index > 0) node.castShadow = false;
@@ -92,7 +90,8 @@ async function plant(): Promise<Lod> {
   if (hero !== "0" && hero !== "1") throw new Error(`corn: hero must be 0 or 1, not ${hero}`);
   const load = LADDERS[hero === "1" ? `${variant} hero` : variant];
   if (!load) throw new Error(`corn: variant must be a whole number below ${VARIANTS}, or ${HERO_VARIANT} with hero=1, not ${variant}`);
-  const lod = new Lod(await load(), 1, { manager: loadingManager });
+  const lod = new Lod(await load());
+  lod.manager = loadingManager;
   onDispose(() => lod.dispose());
   return lod;
 }
@@ -156,16 +155,15 @@ async function fieldBlock(block: string): Promise<Lod> {
   const load = BAKES[block];
   if (!load) throw new Error(`corn: block must be a design from 0 to 3, or x or z for a wall, not ${block}`);
   const [, nearBake, farBake] = await load();
-  if (!nearBake?.load || !nearBake.hold || !farBake?.load || !farBake.hold) throw new Error("corn: a block's ladder has no deferred bakes");
-  // Its levels are made from the bakes, which it holds until it is disposed; it loads the far one now, the near one
-  // once a camera first draws the block near.
-  const releases = [nearBake.hold(), farBake.hold()];
+  if (!nearBake?.load || !farBake?.load) throw new Error("corn: a block's ladder has no deferred bakes");
+  // Its levels are made from the bakes, which it gives back once disposed; it loads the far one now, the near one once a
+  // camera first draws the block near.
   const loadNear = nearBake.load;
   const far = bakedMesh(await farBake.load());
   const data = { rises: new THREE.Vector2(-2, -1) };
   // What the block makes for its levels, freed with it; a near load that finishes after that frees what it made at
   // once.
-  const made: Resource[] = [];
+  const made: Resource[] = [{ dispose: () => farBake.unload?.(far) }];
   let disposed = false;
   const own: Own = (resource) => {
     if (disposed) resource.dispose();
@@ -174,17 +172,18 @@ async function fieldBlock(block: string): Promise<Lod> {
   };
   const near = once(async () => {
     const mesh = bakedMesh(await loadNear());
+    own({ dispose: () => nearBake.unload?.(mesh) });
     for (const map of [mesh.material.map, mesh.material.normalMap]) if (map) map.anisotropy = 8;
     return { mesh, rising: own(risingFrom(mesh.material, data)) };
   });
   const shell = boxOf(far.geometry);
   const levels = block === "x" || block === "z" ? wallLevels(far, shell, near, own) : canopyLevels(far, shell, near, own);
-  const lod = new Lod([{ object: new THREE.Object3D() }, ...levels], 1, { manager: loadingManager });
+  const lod = new Lod([{ object: new THREE.Object3D() }, ...levels]);
+  lod.manager = loadingManager;
   lod.userData = data;
   onDispose(() => {
     disposed = true;
     lod.dispose();
-    for (const release of releases) release();
     for (const resource of made) resource.dispose();
   });
   return lod;

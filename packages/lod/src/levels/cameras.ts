@@ -14,7 +14,7 @@ const canvas = new Vector2();
  * except one the canvas's size, which stands in for it (a post-processing target); pixels in the output target, as a
  * headset's layer (one eye's height) is; in a shadow pass, the map's texels.
  */
-export function drawingHeight(renderer: Renderer, shadow: boolean): number | null {
+function drawingHeight(renderer: Renderer, shadow: boolean): number | null {
   const active = drawnTarget(renderer);
   if (shadow) return active ? active.height : null;
   if (!active) return renderer.getViewport(viewport).w;

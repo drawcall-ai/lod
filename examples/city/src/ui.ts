@@ -31,9 +31,6 @@ export class Ui {
     strength.addEventListener("input", () => {
       if (wind) wind.strength = Number(strength.value);
     });
-    const debug = element("#debug", HTMLInputElement);
-    debug.checked = Lod.debug;
-    debug.addEventListener("change", () => (Lod.debug = debug.checked));
     const quality = element("#quality", HTMLInputElement);
     const value = element("#qualityValue", HTMLSpanElement);
     quality.value = String(Lod.quality);

@@ -1,7 +1,7 @@
 // The city showcase: a 4 × 4 km world from a seed, every kind of content on the levels
 // that suit it, a scripted flight from two kilometres up to a ladybird, free flight.
-// ?shot hides the overlay (scripts/tour.ts); ?seed=<n> changes the world; ?debug tints
-// levels and ?quality=<q> sets Lod.quality from the start; ?terrain=0 leaves the ground
+// ?shot hides the overlay (scripts/tour.ts); ?seed=<n> changes the world;
+// ?quality=<q> sets Lod.quality from the start; ?terrain=0 leaves the ground
 // mesh out (everything still stands where the ground would be; roads and the creek stay).
 // ?ratio=<n> overrides the native device pixel ratio.
 // ?timing enables GPU timings in the overlay; ?shot enables them too, for scripts/tour.ts.
@@ -45,7 +45,6 @@ const loadPlan = async (seed: number) => (seed === 7 ? new CachedPlanLoader().lo
 const params = new URLSearchParams(location.search);
 const shot = params.has("shot");
 const drawTerrain = params.get("terrain") !== "0";
-Lod.debug = params.has("debug");
 const quality = params.get("quality") ?? "0.4";
 if (!(/^\d+(\.\d+)?$/.test(quality) && Number(quality) >= 0.01 && Number(quality) <= 100)) throw new Error(`quality must be in [0.01, 100], not ${quality}`);
 Lod.quality = Number(quality);

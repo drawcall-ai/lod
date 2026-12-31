@@ -21,6 +21,7 @@ export type ImpostorLayout = "hemi" | "full";
  */
 export const MAPS = ["base", "normalDepth", "orm", "emissive"] as const;
 export type ImpostorMap = (typeof MAPS)[number];
+export type LeafLayer = Extract<ImpostorMap, "orm" | "emissive">;
 
 /**
  * One map's mip chain, `size >> level` square, from `size` down to one texel per frame (`frames` square): RGBA8 as
@@ -41,8 +42,6 @@ export type ImpostorLayer = MapLevels;
  * toward the camera that baked the frame and 0 is away from it.
  */
 export interface Impostor {
-  /** 4 for ordinary surfaces, 6 for a leaf mask and split normals. */
-  version: 4 | 6;
   layout: ImpostorLayout;
   /** frames per atlas side */
   frames: number;
@@ -61,11 +60,16 @@ export interface Impostor {
    * specularColor or their maps).
    */
   specular?: [number, number, number, number];
-  /** Where the coverage-weighted share of leaves is stored: orm.b on a nonmetal, otherwise emissive.a. */
-  foliage?: "orm" | "emissive";
+  /** The leaves drawn with `Foliage`, if any. */
+  foliage?: {
+    /** The map holding their coverage-weighted share of the surface: orm.b on a nonmetal, otherwise emissive.a. */
+    layer: LeafLayer;
+    /** The light they pass on, linear RGB: their tint × translucency, averaged by area. */
+    light: readonly number[];
+  };
   /**
    * One per entry in `maps`. An ImpostorMesh's textures share these arrays, so they stay in memory while the impostor is
-   * referenced, ready for `encodeImpostorAsync` when they are RGBAFormat.
+   * referenced.
    */
   layers: ImpostorLayer[];
 }
@@ -91,12 +95,6 @@ export function boundingRadius(b: Impostor["box"]): number {
 export const PAD = 0.06;
 
 /**
- * `texelPixels` of any impostor baked at `resolution`, at least: a frame fitted to the source's bounding sphere, the
- * widest it can be. The default `maxPixels` of an impostor level a loader describes before its bake.
- */
-export const framePixels = (resolution = 128): number => 2 ** Math.floor(Math.log2(resolution)) / (2 * (1 + PAD));
-
-/**
  * On-screen height of the object at which two atlas texels span one pixel: the default
  * `LodLevel.maxPixels` of an impostor. An impostor blends filtered reads of several
  * views, so it keeps the source's colour detail only down to about two texels per pixel.
@@ -111,6 +109,17 @@ export function texelPixels(impostor: Pick<Impostor, "size" | "frames" | "box" |
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isBox = (v: unknown): v is Impostor["box"] => Array.isArray(v) && v.length === 6 && v.every(isNumber);
 
+function isFoliage(value: unknown, maps: readonly unknown[]): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { layer, light }: Partial<Record<"layer" | "light", unknown>> = value;
+  return (
+    (layer === "orm" || (layer === "emissive" && maps.includes(layer))) &&
+    Array.isArray(light) &&
+    light.length === 3 &&
+    light.every((v) => isNumber(v) && v >= 0)
+  );
+}
+
 /** Throws unless `value` is a usable impostor. */
 export function validateImpostor(value: unknown): asserts value is Impostor {
   function fail(why: string): never {
@@ -118,8 +127,7 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
   }
   if (typeof value !== "object" || value === null) fail("not an object");
   const fields: Partial<Record<keyof Impostor, unknown>> = value;
-  const { version, layout, frames, size, box, halfSize, maps, specular, layers, foliage } = fields;
-  if (version !== 4 && version !== 6) fail(`unsupported version ${String(version)}; bake it again`);
+  const { layout, frames, size, box, halfSize, maps, specular, layers, foliage } = fields;
   if (layout !== "hemi" && layout !== "full") fail(`unknown layout "${String(layout)}"`);
   if (!isNumber(frames) || !Number.isInteger(frames) || frames < 2) fail("frames must be an integer >= 2");
   if (!isNumber(size) || !Number.isInteger(size) || size <= 0 || size % frames !== 0)
@@ -129,8 +137,7 @@ export function validateImpostor(value: unknown): asserts value is Impostor {
   if (!isNumber(halfSize) || halfSize <= 0) fail("halfSize must be a positive number");
   if (!Array.isArray(maps) || maps.length < 3 || !maps.every((map, i) => map === MAPS[i]))
     fail(`maps must be base, normalDepth, orm, optionally followed by emissive; got ${String(maps)}`);
-  if (version === 4 && foliage !== undefined) fail("unexpected foliage layer");
-  if (version !== 4 && foliage !== "orm" && !(foliage === "emissive" && maps.includes("emissive"))) fail("invalid foliage layer");
+  if (foliage !== undefined && !isFoliage(foliage, maps)) fail("invalid foliage");
   if (specular !== undefined && !(Array.isArray(specular) && specular.length === 4 && specular.every((v) => isNumber(v) && v >= 0 && v <= 1)))
     fail("specular must be 4 numbers in [0, 1]");
   if (!Array.isArray(layers) || layers.length !== maps.length) fail("one layer per map");

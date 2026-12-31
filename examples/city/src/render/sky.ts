@@ -51,7 +51,7 @@ export function skyDome({ background, turn }: Sky): THREE.Mesh {
   dome.name = "sky";
   dome.rotation.y = turn;
   dome.frustumCulled = false;
-  // the last opaque draw: render order sorts within a group order (see opaqueSort)
+  // the last opaque draw: render order sorts within a group order
   dome.renderOrder = Infinity;
   return dome;
 }

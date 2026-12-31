@@ -14,10 +14,10 @@ import {
   Vector3,
   type InterleavedBufferAttribute,
   type Material,
-  type Renderer,
   type Texture,
   type TypedArrayConstructor,
 } from "three/webgpu";
+import { withBaker } from "../baker.js";
 import { pack, unpack } from "./container.js";
 import { boolean, fail, file, refuse, integer, list, number, record, string } from "./fields.js";
 import { readMaps, writeMaps } from "./maps.js";
@@ -46,8 +46,6 @@ export const containers: Record<string, new () => Object3D> = { Scene, Group, Ob
 const BITS = 18;
 
 export interface EncodeMeshOptions {
-  /** A renderer made with `createBakeRenderer`, which reads the maps' texels: needed where the materials have maps. */
-  renderer?: Renderer;
   /** The tallest the hierarchy draws, in pixels, as a Lod measures heights: its maps keep the texels it shows; default Infinity, all of them. */
   maxPixels?: number;
   /**
@@ -62,7 +60,7 @@ export interface EncodeMeshOptions {
  * each from the finest mip level the hierarchy shows up to `maxPixels` tall. Attributes and indices are meshopt-encoded, and
  * float attributes hold `BITS` significant bits, as meshopt's exponential filter stores them.
  */
-export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = Infinity, dropNodes = false }: EncodeMeshOptions = {}): Promise<Uint8Array> {
+export async function encodeMeshAsync(object: Object3D, { maxPixels = Infinity, dropNodes = false }: EncodeMeshOptions = {}): Promise<Uint8Array> {
   await MeshoptEncoder.ready;
   const files: Uint8Array[] = [];
   const geometries: BufferGeometry[] = [];
@@ -136,10 +134,8 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
   });
   const maps: Texture[] = [];
   const material = materials.map((value) => writeMaterial(value, maps, dropNodes));
-  const map = maps.length
-    ? await writeMaps(maps, object, maxPixels, renderer ?? refuse("maps without a renderer to read them; pass one made with createBakeRenderer"), files)
-    : [];
-  return pack({ version: 6, root, geometry, material, map }, files);
+  const map = maps.length ? await withBaker(async (renderer) => writeMaps(maps, object, maxPixels, await renderer(), files)) : [];
+  return pack({ version: 7, root, geometry, material, map }, files);
 }
 
 /**
@@ -149,7 +145,7 @@ export async function encodeMeshAsync(object: Object3D, { renderer, maxPixels = 
 export async function decodeMeshAsync(input: Uint8Array): Promise<Object3D> {
   const { header, files } = await unpack(input, fail);
   const meta = record(header);
-  if (meta.version !== 6) fail("unsupported version; encode it again");
+  if (meta.version !== 7) fail("unsupported version; encode it again");
   const decoder = meshoptDecoder();
   async function attribute(value: unknown): Promise<BufferAttribute> {
     const meta = record(value);

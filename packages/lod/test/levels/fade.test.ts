@@ -88,20 +88,19 @@ describe("casters smaller than a shadow texel", { timeout: GPU_TIMEOUT }, () => 
     expect(large).toBeGreaterThan(0.15);
   });
 
-  it("cast nothing: an ImpostorMesh's instances, each by its own size, the wind's sway included", async () => {
+  it("cast nothing: a Lod's impostors, each by its own size, the wind's sway included", async () => {
     const impostor = await bakeImpostor(box(), bakeRenderer, { frames: 4, resolution: 16 });
-    const mesh = new ImpostorMesh(impostor, 2);
-    mesh.setMatrixAt(0, at(SMALL));
-    // Many texels wide: an impostor minified to about a texel dithers its coverage.
-    mesh.setMatrixAt(1, at(LARGE, 8));
-    mesh.computeBoundingSphere();
-    const [small, large] = await shadowAt(mesh, SMALL, LARGE);
+    // The larger one is many texels wide: an impostor minified to about a texel dithers its coverage.
+    const cards = lodOf([{ object: new ImpostorMesh(impostor) }], [at(SMALL), at(LARGE, 8)]);
+    const [small, large] = await shadowAt(cards, SMALL, LARGE);
     expect(small).toBeLessThan(0.1);
     expect(large).toBeGreaterThan(0.15);
+    cards.dispose();
     // The sway envelope widens the smaller one past a texel.
-    new Wind().apply(mesh, { amplitude: 1 });
-    expect((await shadowAt(mesh, SMALL))[0]).toBeGreaterThan(0.15);
-    mesh.dispose();
+    const lod = lodOf([{ object: new ImpostorMesh(impostor) }], [at(SMALL)]);
+    new Wind().apply(lod, { amplitude: 1 });
+    expect((await shadowAt(lod, SMALL))[0]).toBeGreaterThan(0.15);
+    lod.dispose();
   });
 });
 

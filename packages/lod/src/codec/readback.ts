@@ -1,6 +1,7 @@
 import { NoBlending, NoColorSpace, NodeMaterial, QuadMesh, RenderTarget, SRGBColorSpace, UnsignedByteType, type Renderer, type Texture } from "three/webgpu";
 import { float, texture as sample, uv, vec2 } from "three/tsl";
-import { inTurn, readBytes } from "../bake.js";
+import { readBytes } from "../bake.js";
+import { inTurn } from "../turn.js";
 import { mipmaps, type Mip } from "../mips.js";
 import { sizeOf } from "../textures.js";
 

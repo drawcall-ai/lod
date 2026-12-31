@@ -4,7 +4,7 @@
 // .artifacts/<out>/.
 //
 //   pnpm --filter @drawcall/lod-example-city tour [--size=1512x982] [--dpr=2] [--no-terrain]
-//     [--query=debug] [--keys=1,5] [--out=tour] [--cold] [--browser-profile=<dir>]
+//     [--query=wind=0] [--keys=1,5] [--out=tour] [--cold] [--browser-profile=<dir>]
 //
 // `ms` is the median of five runs' summed GPU pass durations per frame, sampled
 // at stationary keys and while moving. Passes can overlap, so this is not elapsed

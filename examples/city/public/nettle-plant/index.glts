@@ -61,7 +61,8 @@ const LADDERS: Record<string, () => Promise<LodLevel[]>> = {
 const variant = new URL(import.meta.url).searchParams.get("variant") ?? "small_a";
 const load = LADDERS[variant];
 if (!load) throw new Error(`nettle_plant: variant must be small_a, small_b, medium_a, medium_b, tall_a or tall_b, not ${variant}`);
-const lod = new Lod(await load(), 1, { manager: loadingManager });
+const lod = new Lod(await load());
+lod.manager = loadingManager;
 scene.add(lod);
 onDispose(() => lod.dispose());
 

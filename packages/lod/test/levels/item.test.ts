@@ -17,7 +17,7 @@ import { box } from "../box.js";
 import { lodOf } from "../instances.js";
 import { gatedBox, waitUntilIdle } from "./fixture.js";
 
-/** Waits as the skill does with one camera of `scene`, compiling it while loading unless `compile` is false. */
+/** Waits as a host does with one camera of `scene`, compiling it while loading unless `compile` is false. */
 const compileUntilIdle = (scene: Scene, camera: PerspectiveCamera, manager: LoadingManager, compile = true) =>
   waitUntilIdle(manager, () => renderer.render(scene, camera), compile ? () => renderer.compileAsync(scene, camera) : undefined);
 
@@ -37,13 +37,13 @@ it.each(placements.map((placement) => ({ placement })))(
     // The box is about 40 px tall: the camera needs the deferred source.
     const levels = [level, { object: box(), maxPixels: 1 }];
     const manager = new LoadingManager();
-    const lod = new Lod(levels, 1, { manager });
+    const lod = Object.assign(new Lod(levels), { manager });
     lod.position.z = shadow ? 5 : -5;
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     // What a camera requests follows its position, not its frustum.
     if (placement === "facing away") camera.rotation.y = Math.PI;
     const scene = new Scene().add(lod);
-    const seen = new Lod([{ object: box() }], 1, { manager });
+    const seen = Object.assign(new Lod([{ object: box() }]), { manager });
     if (shadow) {
       const lamp = placement === "point shadow" ? new PointLight(0xffffff, 100) : new DirectionalLight();
       lamp.castShadow = true;
@@ -78,7 +78,7 @@ it("holds a Lod's item while a camera of the current or last round misses a leve
   const { level } = gatedBox();
   const manager = new LoadingManager();
   // The installed coarse box draws from afar; only near does the deferred source draw.
-  const lod = new Lod([level, { object: box(), maxPixels: 10 }], 1, { manager });
+  const lod = Object.assign(new Lod([level, { object: box(), maxPixels: 10 }]), { manager });
   lod.position.z = -50;
   const [main, thumbnail] = [new PerspectiveCamera(60, 1, 0.1, 100), new PerspectiveCamera(60, 1, 0.1, 100)];
   thumbnail.position.z = -45;
@@ -115,7 +115,6 @@ const cases: { how: string; leave: (parts: Parts) => unknown; back: (parts: Part
   { how: "under a removed group", leave: ({ scene, group }: Parts) => scene.remove(group), back: ({ scene, group }: Parts) => scene.add(group) },
   { how: "hidden", leave: ({ lod }: Parts) => (lod.visible = false), back: ({ lod }: Parts) => (lod.visible = true) },
   { how: "on a layer the camera does not test", leave: ({ lod }: Parts) => lod.layers.set(1), back: ({ lod }: Parts) => lod.layers.set(0) },
-  { how: "not auto-updated", leave: ({ lod }: Parts) => (lod.autoUpdate = false), back: ({ lod }: Parts) => (lod.autoUpdate = true) },
 ];
 it.each(cases)(
   "ends a held Lod's item once its renderer renders a frame's time without it, $how, and holds it again once drawn",
@@ -123,7 +122,7 @@ it.each(cases)(
   async ({ leave, back }) => {
     const { level } = gatedBox();
     const manager = new LoadingManager();
-    const lod = new Lod([level, { object: box(), maxPixels: 1 }], 1, { manager });
+    const lod = Object.assign(new Lod([level, { object: box(), maxPixels: 1 }]), { manager });
     lod.position.z = -5;
     const group = new Group().add(lod);
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
@@ -154,11 +153,58 @@ it.each(cases)(
   },
 );
 
+it.each([
+  { how: "hidden", set: (lod: Lod, _: Scene, shown: boolean) => (lod.visible = shown) },
+  { how: "in a hidden parent", set: (_: Lod, scene: Scene, shown: boolean) => (scene.visible = shown) },
+  { how: "in no scene", set: (lod: Lod, scene: Scene, shown: boolean) => (shown ? scene.add(lod) : scene.remove(lod)) },
+])("is pending while it loads and fades in, whatever else renders, but not while $how", { timeout: GPU_TIMEOUT }, async ({ set }) => {
+  const { level, release } = gatedBox();
+  const lod = new Lod([level, { object: box(), maxPixels: 1 }]);
+  lod.position.z = -5;
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+  const scene = new Scene().add(lod);
+  const arrived = vi.fn();
+  lod.addEventListener("levelschange", arrived);
+  const now = vi.spyOn(performance, "now");
+  const expectPending = async () => {
+    // Long enough for the item's looks at the renderer to find it rendering around the Lod.
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      renderer.render(new Scene(), camera);
+    }
+    expect(lod.pending).toBe(true);
+    set(lod, scene, false);
+    expect(lod.pending).toBe(false);
+    set(lod, scene, true);
+    expect(lod.pending).toBe(true);
+  };
+  try {
+    renderer.render(scene, camera);
+    renderer.render(scene, camera);
+    await expectPending();
+    // The fade stands still.
+    now.mockReturnValue(performance.now());
+    release();
+    await eventually(() => {
+      renderer.render(scene, camera);
+      expect(arrived).toHaveBeenCalled();
+    });
+    await expectPending();
+    now.mockRestore();
+    await eventually(() => {
+      renderer.render(scene, camera);
+      expect(lod.pending).toBe(false);
+    });
+  } finally {
+    now.mockRestore();
+    lod.dispose();
+  }
+});
+
 it("reports a failed level the camera needs as an item error", { timeout: GPU_TIMEOUT }, async () => {
   const manager = new LoadingManager();
-  const lod = new Lod([{ load: () => Promise.reject(new Error("load failed")), maxPixels: Infinity, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]) }], 1, {
-    manager,
-  });
+  const lod = new Lod([{ load: () => Promise.reject(new Error("load failed")), maxPixels: Infinity, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]) }]);
+  lod.manager = manager;
   lod.position.z = -5;
   const camera = new PerspectiveCamera(60, 1, 0.1, 100);
   const scene = new Scene().add(lod);
@@ -171,42 +217,38 @@ it("reports a failed level the camera needs as an item error", { timeout: GPU_TI
   }
 });
 
-it(
-  "fails a Lod that a render of a non-Scene root reaches, and loads it in a nested Scene rendered on its own",
-  { timeout: GPU_TIMEOUT },
-  async () => {
-    const make = (manager: LoadingManager) => {
-      const levels = [gatedBox().level, { object: box(), maxPixels: 1 }];
-      const lod = new Lod(levels, 1, { manager });
-      lod.position.z = -5;
-      return lod;
-    };
-    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
-    const report = vi.spyOn(console, "error").mockImplementation(() => {});
-    const lone = make(new LoadingManager());
-    const group = new Group().add(lone);
-    const manager = new LoadingManager();
-    const { level, release } = gatedBox();
-    const levels = [level, { object: box(), maxPixels: 1 }];
-    const nested = new Lod(levels, 1, { manager });
-    nested.position.z = -5;
-    const inner = new Scene().add(nested);
-    new Scene().add(inner);
-    try {
-      // The first render learns the renderer; the second asks for the levels.
-      for (let i = 0; i < 2; i++) expect(() => renderer.render(group, camera)).not.toThrow();
-      expect(lone.error?.message).toMatch(/render a Scene/);
-      expect(report).toHaveBeenCalledOnce();
-      release();
-      await waitUntilIdle(manager, () => renderer.render(inner, camera));
-      expect(nested.getLevelAt(0, camera)).toBe(0);
-    } finally {
-      report.mockRestore();
-      lone.dispose();
-      nested.dispose();
-    }
-  },
-);
+it("fails a Lod that a render of a non-Scene root reaches, and loads it in a nested Scene rendered on its own", { timeout: GPU_TIMEOUT }, async () => {
+  const make = (manager: LoadingManager) => {
+    const levels = [gatedBox().level, { object: box(), maxPixels: 1 }];
+    const lod = Object.assign(new Lod(levels), { manager });
+    lod.position.z = -5;
+    return lod;
+  };
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+  const report = vi.spyOn(console, "error").mockImplementation(() => {});
+  const lone = make(new LoadingManager());
+  const group = new Group().add(lone);
+  const manager = new LoadingManager();
+  const { level, release } = gatedBox();
+  const levels = [level, { object: box(), maxPixels: 1 }];
+  const nested = Object.assign(new Lod(levels), { manager });
+  nested.position.z = -5;
+  const inner = new Scene().add(nested);
+  new Scene().add(inner);
+  try {
+    // The first render learns the renderer; the second asks for the levels.
+    for (let i = 0; i < 2; i++) expect(() => renderer.render(group, camera)).not.toThrow();
+    expect(lone.error?.message).toMatch(/render a Scene/);
+    expect(report).toHaveBeenCalledOnce();
+    release();
+    await waitUntilIdle(manager, () => renderer.render(inner, camera));
+    expect(nested.getLevelAt(0, camera)).toBe(0);
+  } finally {
+    report.mockRestore();
+    lone.dispose();
+    nested.dispose();
+  }
+});
 
 it("ends a Lod's item whose camera also renders another scene into a target each frame", { timeout: GPU_TIMEOUT }, async () => {
   const { level, release } = gatedBox();

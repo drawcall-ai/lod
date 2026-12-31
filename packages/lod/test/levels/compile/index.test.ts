@@ -91,7 +91,6 @@ it(
     geometry.addGroup(18, 18, 1);
     // An impostor holds its atlases where only its nodes reach them.
     const card = new ImpostorMesh({
-      version: 4,
       layout: "full",
       frames: 4,
       size: 16,
@@ -268,7 +267,6 @@ it.each(["texture", "node"])(
   "builds the impostor's multisampled variant, with a %s background, across async shader-stage yields",
   async (kind) => {
     const card = new ImpostorMesh({
-      version: 4,
       layout: "full",
       frames: 4,
       size: 16,

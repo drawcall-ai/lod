@@ -22,7 +22,7 @@ import { psnr } from "../images.js";
 
 /** A decoded plane drawing `map`, its colour node sampling the map too. */
 async function decoded(map: Texture): Promise<{ mesh: Mesh; material: MeshBasicNodeMaterial }> {
-  const mesh = await decodeMeshAsync(await encodeMeshAsync(new Mesh(new PlaneGeometry(2, 2), new MeshBasicNodeMaterial({ map })), { renderer: bakeRenderer }));
+  const mesh = await decodeMeshAsync(await encodeMeshAsync(new Mesh(new PlaneGeometry(2, 2), new MeshBasicNodeMaterial({ map }))));
   if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshBasicNodeMaterial)) throw new Error("expected a decoded plane");
   return { mesh, material: mesh.material };
 }
@@ -101,15 +101,17 @@ it.each([false, true])(
 );
 
 it.each([false, true])(
-  "closes a source's images once encoded, unless three's Cache is enabled (%s)",
+  "closes a source's images once encoded, unless three's Cache holds them (%s)",
   async (cached) => {
     const image = await gradient();
     const { mesh } = plane(new Texture(image));
     encodeSourceLater(mesh);
-    Cache.enabled = cached;
+    Cache.enabled = true;
     try {
+      if (cached) Cache.add("image-bitmap:map", image);
       await encodeMaps(mesh, renderer);
     } finally {
+      Cache.clear();
       Cache.enabled = false;
     }
     // A closed image has no size.
