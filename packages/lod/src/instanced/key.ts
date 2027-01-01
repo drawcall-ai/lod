@@ -7,7 +7,7 @@ export class Key {
   private dirty = false;
 
   /** Ignore camera motion when every cluster is inside and it cannot change the chosen levels. */
-  changed({ view, version, onlyLevel, frustum, eye, scale, ortho, levels, cull, source, loaded, before, progress, reach }: SortInputs): boolean {
+  changed({ view, version, onlyLevel, frustum, eye, scale, ortho, levels, cull, source, loaded, before, progress, reach, asks }: SortInputs): boolean {
     this.length = 0;
     this.dirty = false;
     const inside = view.inside && !cull;
@@ -29,7 +29,7 @@ export class Key {
       this.put(Number(cull !== null));
       if (cull) this.put(cull.eye.x).put(cull.eye.y).put(cull.eye.z).put(cull.near).put(cull.far);
       this.put(source.center.x).put(source.center.y).put(source.center.z).put(source.radius);
-      this.put(loaded).put(before).put(progress).put(reach);
+      this.put(loaded).put(before).put(progress).put(reach).put(Number(asks));
     }
     const changed = this.dirty || this.length !== this.values.length;
     this.values.length = this.length;

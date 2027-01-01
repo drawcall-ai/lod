@@ -2,9 +2,10 @@ import type { Camera, Renderer, Scene } from "three/webgpu";
 import { busy, inShadowMap } from "./renderer.js";
 import type { CameraRenders } from "./cameras.js";
 
-/** A camera's last request, the round it was made in and, a shadow map's, the renderer's frame. */
+/** A camera's last request, whether the camera wants no more, the round it was made in and, a shadow map's, the renderer's frame. */
 interface Request {
   levels: number;
+  complete: boolean;
   round: number;
   frame: number | null;
 }
@@ -31,19 +32,20 @@ export class CameraRequests {
   ) {}
 
   /**
-   * `camera`, a shadow map's when `shadow`, rendering `scene`, wants the levels of the bits `wanted`: note it, drop the
-   * cameras that stopped rendering the Lod, and answer the renderer's frame.
+   * `camera`, a shadow map's when `shadow`, rendering `scene`, wants the levels of the bits `wanted`, and no
+   * others if `complete`: note it, drop the cameras that stopped rendering the Lod, and answer the renderer's frame.
    */
-  set(scene: Scene, camera: Camera, wanted: number, shadow: boolean): number {
+  set(scene: Scene, camera: Camera, wanted: number, complete: boolean, shadow: boolean): number {
     this.see(scene, camera);
     for (const [other, request] of this.requests) if (!this.fresh(other, request)) this.requests.delete(other);
     let request = this.requests.get(camera);
-    if (!request) this.requests.set(camera, (request = { levels: 0, round: this.round, frame: null }));
+    if (!request) this.requests.set(camera, (request = { levels: 0, complete, round: this.round, frame: null }));
     request.round = this.round;
     const frame = this.renderer.info.frame;
     request.frame = shadow ? frame : null;
     if (!shadow) this.cameraFrame = frame;
     request.levels = wanted;
+    request.complete = complete;
     return frame;
   }
 
@@ -73,6 +75,12 @@ export class CameraRequests {
     let bits = 0;
     for (const [camera, request] of this.requests) if (this.fresh(camera, request)) bits |= request.levels;
     return bits;
+  }
+
+  /** Whether all that the cameras still rendering the Lod want is known (see `rendering`). */
+  complete(): boolean {
+    for (const [camera, request] of this.requests) if (!request.complete && this.fresh(camera, request)) return false;
+    return true;
   }
 
   /**

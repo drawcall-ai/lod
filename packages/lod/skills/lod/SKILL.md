@@ -71,7 +71,7 @@ Dispose a `Lod` when you remove it. Levels from a `CachedLodLoader` free themsel
 
 ## Place and bound instances
 
-Edit instances as on an `InstancedMesh`. For instances a compute pass writes, assign its storage attribute as `instanceMatrix`, run the pass before rendering the scene, and write a matrix of scale 0 for an instance that should not draw. The CPU cannot read such matrices, so set `boundingBox` or `clusters` yourself; picking and `getLevelAt` do not work on them.
+Edit instances as on an `InstancedMesh`. For instances a compute pass writes, assign its storage attribute as `instanceMatrix`, run the pass before rendering the scene, and write a matrix of scale 0 for an instance that should not draw. The CPU cannot read such matrices: picking and `getLevelAt` do not work on them, and without a `boundingBox`, or a cluster's, it learns from the GPU which levels they need. That suits instances placed around the camera. Where you know boxes, set them: the GPU then passes over what is out of view, and levels start to load a few frames sooner.
 
 Give a Lod that spans a large area `clusters`: ranges of instances that are culled and choose levels on their own. Without them, one near instance loads the detailed level for the whole Lod's bounds, and broad bounds can load every level. Only instances inside a cluster draw.
 

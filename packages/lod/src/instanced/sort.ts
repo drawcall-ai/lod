@@ -7,7 +7,7 @@ import type { DrawnInstances, InstanceSlots } from "../levels/fade.js";
 import { deviceOf } from "../levels/renderer.js";
 import type { ClusterView } from "./clusters.js";
 import type { Cull } from "./cull.js";
-import { DRAW_WORDS, drawRangesOf } from "./draws.js";
+import { DRAW_WORDS, drawRangesOf, wantedWord } from "./draws.js";
 import { BLOCKS_AT, BLOCK_WORDS, FLOATS_AT, INTS_AT, floatsBuffer, forcedWord, wordsBuffer } from "./rows.js";
 import { BLOCK, MAX_BLOCKS, sortPass, type SortPass } from "./update.js";
 
@@ -46,13 +46,39 @@ export function sortDue(renderer: Renderer, camera: Camera): void {
 function submit(renderer: Renderer, camera: Camera, all: readonly InstanceLists[]): void {
   try {
     const passes = all.flatMap((lists) => lists.prepare(camera) ?? []);
-    if (passes.length > 0) renderer.compute(passes);
+    if (passes.length > 0) {
+      renderer.compute(passes);
+      hearWanted(renderer, camera, all);
+    }
     // Creating a buffer uploads it whole and keeps its ranges, which a later upload would write over what the GPU counted.
     for (const lists of all) lists.slots(camera)?.draws.args.clearUpdateRanges();
   } catch (error) {
     const [only, ...others] = all;
     if (only && others.length === 0) return only.report(error);
     for (const lists of all) submit(renderer, camera, [lists]);
+  }
+}
+
+/** Have those of `all` that ask know, in a few frames, which levels the sorts just submitted for `camera` found wanted. */
+function hearWanted(renderer: Renderer, camera: Camera, all: readonly InstanceLists[]): void {
+  const asking = all.flatMap((lists) => {
+    const buffers = lists.asking(camera);
+    if (!buffers) return [];
+    // Where it is told now: its draws may have moved by the time it is read.
+    const { draws } = buffers.slots;
+    return [{ lists, buffers, args: draws.args, word: wantedWord(draws) }];
+  });
+  for (const args of new Set(asking.map((asked) => asked.args))) {
+    const told = asking.filter((asked) => asked.args === args);
+    renderer.getArrayBufferAsync(args).then(
+      (read) => {
+        const words = new Uint32Array(read);
+        for (const { buffers, word } of told) buffers.wanted = at(words, word);
+      },
+      (error: unknown) => {
+        for (const { lists } of told) lists.report(error);
+      },
+    );
   }
 }
 
@@ -64,6 +90,8 @@ export interface SortInputs extends LocalCamera, Loading {
   frustum: Frustum;
   view: ClusterView;
   onlyLevel: number;
+  /** Whether the CPU asks the GPU which levels the instances want. */
+  asks: boolean;
   version: number;
 }
 
@@ -77,6 +105,9 @@ interface CameraBuffers {
   /** How many blocks it sorts. */
   blockCount: number;
   listSize: number;
+  asks: boolean;
+  /** The bits of the levels its instances want, as the GPU last told; null before it has. */
+  wanted: number | null;
 }
 
 /** One Lod's sorts: every camera's buffers, and the pass sorting into them. */
@@ -115,6 +146,17 @@ export class InstanceLists {
     return this.cameras.get(camera)?.slots ?? null;
   }
 
+  /** The bits of the levels the instances want for `camera`, in its frustum or not, as the GPU last told; null before it has. */
+  wanted(camera: Camera): number | null {
+    return this.cameras.get(camera)?.wanted ?? null;
+  }
+
+  /** `camera`'s buffers, if it asks which levels are wanted. */
+  asking(camera: Camera): CameraBuffers | null {
+    const buffers = this.cameras.get(camera);
+    return buffers?.asks ? buffers : null;
+  }
+
   /** Have `camera` sort by `values` before `renderer` next draws it, unless it last sorted by the same. */
   sort(renderer: Renderer, camera: Camera, values: SortInputs): void {
     const { ranges, instances } = values.view;
@@ -130,11 +172,12 @@ export class InstanceLists {
       this.free(camera, buffers);
       throw error;
     }
-    const { levels, loaded, before, progress, eye, scale, ortho, cull, source, reach, frustum } = values;
+    const { levels, loaded, before, progress, eye, scale, ortho, cull, source, reach, frustum, asks } = values;
+    buffers.asks = asks;
     const words = buffers.words.array;
     words.set([levels.count, levels.coarsest, forcedWord(levels.forced)], INTS_AT.levels * 4);
     words.set([levels.empty, levels.fades, loaded, before], INTS_AT.masks * 4);
-    words.set([Number(ortho), Number(cull !== null)], INTS_AT.flags * 4);
+    words.set([Number(ortho), Number(cull !== null), Number(asks)], INTS_AT.flags * 4);
     this.place(buffers);
     const floats = buffers.floats.array;
     floats.set(levels.maxPixels, FLOATS_AT.low * 4);
@@ -189,6 +232,8 @@ export class InstanceLists {
       floats: floatsBuffer(),
       blockCount: 1,
       listSize: 0,
+      asks: false,
+      wanted: null,
       slots: {
         indices: new StorageBufferAttribute(new Uint32Array(1), 1),
         fades: new StorageBufferAttribute(new Float32Array(1), 1),

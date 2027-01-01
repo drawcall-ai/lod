@@ -1,5 +1,5 @@
-import type { GLTSInstances, GLTSLoader } from "@drawcall/glts";
-import { Lod, type LodCluster } from "@drawcall/lod";
+import type { GLTSCluster, GLTSInstances, GLTSLoader } from "@drawcall/glts";
+import { Lod } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 import { envelope } from "./bounds.ts";
 import type { Spot } from "./plan.ts";
@@ -89,7 +89,7 @@ export class Scatter extends THREE.Group {
       const stride = computed ? 4 : 3;
       const matrices = new Float32Array(size * 16);
       const colors = new Float32Array(size * stride).fill(1);
-      const clusters: LodCluster[] = [];
+      const clusters: GLTSCluster[] = [];
       const box = envelope(lod.levels);
       for (const { start, copies } of placed) {
         copies.forEach(([, { matrix, color }], i) => {
@@ -142,8 +142,8 @@ function regionOf(copy: Copy): string {
  * A cluster per region of `copies`, sorted by region, from instance `start`: bounded by `box`, every level's, at each
  * copy, and, where `scaled`, by the scales of their matrices, which a Lod measures itself of CPU matrices only.
  */
-function regions(start: number, copies: readonly Regioned[], box: THREE.Box3, scaled: boolean): LodCluster[] {
-  const clusters: LodCluster[] = [];
+function regions(start: number, copies: readonly Regioned[], box: THREE.Box3, scaled: boolean): GLTSCluster[] {
+  const clusters: GLTSCluster[] = [];
   let last: string | undefined;
   for (const [i, [region, copy]] of copies.entries()) {
     const scale = copy.matrix.getMaxScaleOnAxis();

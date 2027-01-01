@@ -11,13 +11,14 @@ import type { InstanceShape } from "./shape.js";
 // one cluster bounded by `boundingBox`, else by what the CPU measures of a CPU instanceMatrix.
 
 /**
- * A range of a Lod's instances, `count` from `start`, which draw inside `boundingBox` in the Lod's space, with the
- * smallest scale of their matrices' longest axes and the largest stretch of any direction when known.
+ * A range of a Lod's instances, `count` from `start`, which draw inside `boundingBox` in the Lod's space, anywhere
+ * without one, with the smallest scale of their matrices' longest axes and the largest stretch of any direction when
+ * known.
  */
 export interface LodCluster {
   start: number;
   count: number;
-  boundingBox: Box3;
+  boundingBox?: Box3;
   minScale?: number;
   maxScale?: number;
 }
@@ -50,7 +51,7 @@ const size3 = new Vector3();
 export class Areas {
   /** One per cluster that holds instances. */
   readonly list: Area[] = [];
-  /** Whether nothing bounds the instances: a storage instanceMatrix with neither clusters nor a boundingBox. */
+  /** Whether some of the instances have no box: only the GPU can tell where they are. */
   unbounded = false;
   /** Every Area made, those of `list` first. */
   private readonly pool: Area[] = [];
@@ -88,7 +89,7 @@ export class Areas {
     this.unbounded = false;
     this.readsMeasured = false;
     if (!clusters) {
-      const boundingBox = lod.boundingBox ?? (measured && measuredBox(measured, shape, measuredScratch));
+      const boundingBox = lod.boundingBox ?? (measured ? measuredBox(measured, shape, measuredScratch) : undefined);
       this.add({ start: 0, count, boundingBox }, count, measured, shape);
     } else
       for (const cluster of clusters) {
@@ -110,8 +111,8 @@ export class Areas {
     else bounds.box.getBoundingSphere(bounds.sphere);
   }
 
-  /** Add the area of `cluster`, its box null for none, clipped to the first `count` instances, unless it holds none. */
-  private add(cluster: Omit<LodCluster, "boundingBox"> & { boundingBox: Box3 | null }, count: number, measured: Measured | null, shape: InstanceShape): void {
+  /** Add the area of `cluster`, clipped to the first `count` instances, unless it holds none. */
+  private add(cluster: LodCluster, count: number, measured: Measured | null, shape: InstanceShape): void {
     const { start, boundingBox: box, minScale, maxScale } = cluster;
     const size = Math.min(cluster.count, count - start);
     if (size <= 0 || box?.isEmpty()) return;
@@ -122,7 +123,7 @@ export class Areas {
     area.size = size;
     area.low = minScale ?? measured?.minScale ?? 0;
     area.high = maxScale ?? measured?.maxScale ?? (box && shape.extent > 0 ? box.getSize(size3).length() / shape.extent : Infinity);
-    area.box = box && area.copy.copy(box);
+    area.box = box ? area.copy.copy(box) : null;
   }
 }
 
@@ -134,7 +135,7 @@ export class ClusterView {
   instances = 0;
   /** Whether every range seen lies wholly inside the camera's frustum. */
   inside = true;
-  /** The heights the instances of every cluster within cullDistance can have, shortest and tallest: what loads. */
+  /** The heights the instances of every cluster with a box within cullDistance can have, shortest and tallest: what loads. */
   readonly heights: [number, number][] = [];
   /** The same, of the clusters seen: what draws. */
   readonly seen: [number, number][] = [];
@@ -149,7 +150,7 @@ export class ClusterView {
     for (const { start, size, box, low, high } of areas.list) {
       if (cull && box && box.distanceToPoint(cull.eye) >= cull.far) continue;
       const heights = heightsIn(box, low, high, shape, camera);
-      this.heights.push(heights);
+      if (box) this.heights.push(heights);
       if (box && !frustum.intersectsBox(box)) continue;
       // A one-instance range with a CPU matrix has a known height, however loose its cluster's box.
       this.seen.push(size === 1 && measured ? instanceHeights(lod, start, shape, camera) : heights);
@@ -219,14 +220,14 @@ function inside(frustum: Frustum, box: Box3): boolean {
 }
 
 /**
- * Throws unless `clusters` are ranges of a Lod's `capacity` instances, disjoint, each with a box and its
+ * Throws unless `clusters` are ranges of a Lod's `capacity` instances, disjoint, each with what it has of a box and
  * scales as `LodCluster` says.
  */
 export function checkClusters(clusters: readonly LodCluster[], capacity: number): void {
   clusters.forEach(({ start, count, boundingBox, minScale, maxScale }, i) => {
     if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 || start + count > capacity)
       throw new RangeError(`Lod: cluster ${i}, ${count} instances from ${start}, passes the ${capacity} of its instanceMatrix`);
-    if (!isBox3(boundingBox)) throw new TypeError(`Lod: cluster ${i} has no boundingBox`);
+    if (boundingBox && !isBox3(boundingBox)) throw new TypeError(`Lod: cluster ${i}'s boundingBox is not a Box3`);
     if (minScale !== undefined && !(minScale >= 0 && Number.isFinite(minScale)))
       throw new RangeError(`Lod: cluster ${i}'s minScale must be finite and >= 0, not ${minScale}`);
     if (maxScale !== undefined && !(maxScale >= (minScale ?? 0) && Number.isFinite(maxScale)))

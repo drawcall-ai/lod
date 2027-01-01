@@ -10,13 +10,19 @@ export const DRAW_BYTES = DRAW_WORDS * 4;
 /** Draws per buffer, unless one range needs more. */
 const BUFFER_DRAWS = 1024;
 
-/** `count` indirect draws of `args`, from draw `first` on. */
+/**
+ * `count` indirect draws of `args`, from draw `first` on. No mesh draws the last: its first word tells the bits of the
+ * levels the instances want, which the CPU clears with the draws' counts and the sort sets.
+ */
 export interface DrawRange {
   /** Shared: upload only a range's own words, as the GPU wrote the others'. */
   readonly args: IndirectStorageBufferAttribute;
   readonly first: number;
   readonly count: number;
 }
+
+/** The word of `args` that tells which levels the instances want. */
+export const wantedWord = ({ first, count }: DrawRange): number => (first + count - 1) * DRAW_WORDS;
 
 /** Hands out ranges, and takes them back to hand them out again to who needs as many draws. */
 class DrawRanges {
@@ -25,7 +31,9 @@ class DrawRanges {
   private args = drawBuffer(BUFFER_DRAWS);
   private used = 0;
 
-  take(count: number): DrawRange {
+  /** A range for the draws of `draws` meshes. */
+  take(draws: number): DrawRange {
+    const count = draws + 1;
     const freed = this.free.get(count)?.pop();
     if (freed) return freed;
     if (this.used + count > this.args.count / DRAW_WORDS) {

@@ -150,16 +150,16 @@ export class LodLevelLoadManager {
     if (this.disposed || this.error || !this.bound || !isShown(this.lod)) return false;
     if (!this.requested || !this.faded) return true;
     const { requests } = this.bound;
-    if (this.arriving.size > 0 || this.ready.size > 0 || (requests.needed() & ~this.loaded) !== 0) return true;
+    if (this.arriving.size > 0 || this.ready.size > 0 || !requests.complete() || (requests.needed() & ~this.loaded) !== 0) return true;
     return this.compiles.running(requests);
   }
 
   /**
-   * `camera`, a shadow map's when `shadow`, wants the levels of the bits `wanted` (see levelsToLoad) in an update once
-   * the Lod is bound to a renderer (see `see`): load what is missing, and answer the bits of the levels loaded now. Outside a
-   * Scene a missing level is an error, as no render of it would load it.
+   * `camera`, a shadow map's when `shadow`, wants the levels of the bits `wanted` (see levelsToLoad), and no others
+   * if `complete`, in an update once the Lod is bound to a renderer (see `see`): load what is missing, and answer the
+   * bits of the levels loaded now. Outside a Scene a missing level is an error, as no render of it would load it.
    */
-  request(camera: Camera, wanted: number, shadow: boolean): number {
+  request(camera: Camera, wanted: number, complete: boolean, shadow: boolean): number {
     const scene = rootOf(this.lod);
     if (this.disposed || this.error) return this.loaded;
     if (!isScene(scene)) {
@@ -170,7 +170,7 @@ export class LodLevelLoadManager {
     const { requests } = this.boundOrThrow();
     this.requested = true;
     this.faded ||= this.progress === 1;
-    const frame = requests.set(scene, camera, wanted, shadow);
+    const frame = requests.set(scene, camera, wanted, complete, shadow);
     this.load(requests, camera, shadow, frame);
     this.sync();
     return this.loaded;

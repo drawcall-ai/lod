@@ -473,18 +473,87 @@ describe("a Lod's instances", { timeout: GPU_TIMEOUT }, () => {
     }
   });
 
-  it("draws an unbounded storage instanceMatrix wherever it is, warning once", async () => {
-    const lod = new Lod([{ object: box("source") }], 2);
-    lod.instanceMatrix = new StorageInstancedBufferAttribute(new Float32Array(onAxis([10, 20]).flatMap((matrix) => matrix.elements)), 16);
+  it("loads what the GPU finds that instances without a box need, in view or not, and is pending until it has told", async () => {
+    const loads = [vi.fn(async () => box("source")), vi.fn(async () => box("simplified"))];
+    const deferred = (level: number) => ({ load: must(loads[level]), box: new Box3().setFromObject(box("size")) });
+    const lod = new Lod([deferred(0), { ...deferred(1), maxPixels: 40 }, { object: box("impostor"), maxPixels: 10 }], 4);
+    const place = (pixels: readonly number[]) =>
+      new StorageInstancedBufferAttribute(
+        new Float32Array(
+          onAxis(pixels.map((each) => (each === 0 ? 0 : distanceAt(each)))).flatMap(({ elements }, i) =>
+            pixels[i] === 0 ? Array<number>(16).fill(0) : elements,
+          ),
+        ),
+        16,
+      );
+    lod.instanceMatrix = place([5, 20, 0, 5]);
+    lod.clusters = [{ start: 0, count: 3 }];
     const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const scene = new Scene().add(lod);
+    const complete = async () => {
+      await eventually(async () => {
+        await render(scene, camera, SIZE);
+        expect(lod.pending).toBe(false);
+      });
+    };
     try {
       await renderSorted(lod, camera);
-      await renderSorted(lod, camera);
-      expect(await distances(lod, camera)).toEqual([[10, 20]]);
-      expect(warned).toHaveBeenCalledOnce();
-      expect(warned.mock.calls[0]?.[0]).toMatch(/set boundingBox or clusters/);
+      expect(lod.pending).toBe(true);
+      await complete();
+      expect(loads.map((load) => load.mock.calls.length)).toEqual([0, 1]);
+      expect((await distances(lod, camera)).map((level) => level.length)).toEqual([1, 1]);
+      // Behind the camera: needed as it turns.
+      lod.instanceMatrix = place([5, -100, 0, 5]);
+      await eventually(async () => {
+        await render(scene, camera, SIZE);
+        expect(must(lod.levels[0]).object).toBeDefined();
+      });
+      await complete();
+      expect((await distances(lod, camera)).map((level) => level.length)).toEqual([0, 0, 1]);
     } finally {
+      lod.dispose();
+    }
+  });
+
+  it("is complete without asking the GPU where an instance without a box is known to draw nothing", async () => {
+    const lod = lodOf([{ object: box("source") }, { object: new Group() }], onAxis([distanceAt(5)]));
+    must(lod.levels[1]).maxPixels = 10;
+    lod.clusters = [{ start: 0, count: 1 }];
+    const scene = new Scene().add(lod);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
+    try {
+      await render(scene, camera, SIZE);
+      await vi.waitFor(async () => {
+        await render(scene, camera, SIZE);
+        expect(lod.pending).toBe(false);
+      }, 5000);
+    } finally {
+      lod.dispose();
+    }
+  });
+
+  it("unloads a level that instances without a box need no more, also while a shadow map draws them", async () => {
+    const unload = vi.fn();
+    const caster = () => Object.assign(box(), { castShadow: true });
+    const lod = new Lod([
+      { load: async () => caster(), unload, box: new Box3().setFromObject(box()) },
+      { object: caster(), maxPixels: 40 },
+    ]);
+    const place = (pixels: number) =>
+      (lod.instanceMatrix = new StorageInstancedBufferAttribute(new Float32Array(must(onAxis([distanceAt(pixels)])[0]).elements), 16));
+    lod.unloadAfter = 100;
+    place(60);
+    const { scene, dispose } = sunlit([lod], { height: 20, texels: 64, extent: 50 });
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1e3);
+    try {
+      await nextLevel(lod, camera);
+      place(20);
+      await eventually(async () => {
+        await render(scene, camera);
+        expect(unload).toHaveBeenCalledOnce();
+      });
+    } finally {
+      dispose();
       lod.dispose();
     }
   });
