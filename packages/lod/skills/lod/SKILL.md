@@ -144,4 +144,6 @@ if (failed) throw failed.error;
 
 Ship textures sized to their on-screen use: they download and decode at full size, so variants that each carry their own 2048² maps delay close views. Prefer instance colours to separately textured variants. Filter every texture linearly; three's `DataTexture` defaults to nearest, which can fail the compilation of other levels.
 
+Draw surfaces solid where you can, without `alphaTest`, `alphaHash`, `alphaToCoverage` or a `maskNode`: the GPU then skips shading what they hide from each other, which pays off most in dense scenes. Where the mesh itself models the outline of its leaves, clear their cut-out in `onLevel`.
+
 Judge performance on the complete scene in motion, after its levels have loaded: hiding foliage exposes what it covers. If shadows dominate, turn off `castShadow` for the levels whose shadow is not missed.

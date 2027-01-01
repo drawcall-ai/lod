@@ -2,13 +2,12 @@ import { StorageBufferAttribute, type Camera, type Frustum, type Renderer, type 
 import { at } from "../at.js";
 import type { Loading, LocalCamera } from "./camera.js";
 import { Key } from "./key.js";
-import { MAX_LEVELS } from "../levels/draw.js";
 import type { DrawnInstances, InstanceSlots } from "../levels/fade.js";
 import { deviceOf } from "../levels/renderer.js";
 import type { ClusterView } from "./clusters.js";
 import type { Cull } from "./cull.js";
 import { DRAW_WORDS, drawRangesOf } from "./draws.js";
-import { BLOCKS_AT, BLOCK_WORDS, FLOATS_AT, INTS_AT, floatsBuffer, forcedWord, wordsBuffer } from "./rows.js";
+import { BLOCKS_AT, BLOCK_WORDS, FLOATS_AT, INTS_AT, LISTS, floatsBuffer, forcedWord, wordsBuffer } from "./rows.js";
 import { BLOCK, MAX_BLOCKS, sortPass, type SortPass } from "./update.js";
 
 // A Lod sorts its instances for each camera with a pass of its own (see update.ts), submitted together with the other
@@ -16,9 +15,10 @@ import { BLOCK, MAX_BLOCKS, sortPass, type SortPass } from "./update.js";
 // what the Lod wrote for it. After the draws change, every camera sorts again with the values it last sorted with before
 // it next draws.
 
-/** One indirect draw: a level's mesh, drawing `count` indices (or vertices) from `start`. */
+/** One indirect draw: a level's mesh, drawing `count` indices (or vertices) from `start` for the instances of `list`. */
 export interface IndirectDraw {
-  level: number;
+  /** See `LISTS`. */
+  list: number;
   count: number;
   start: number;
   indexed: boolean;
@@ -88,7 +88,7 @@ export class InstanceLists {
   private renderer: Renderer | null = null;
 
   constructor(
-    /** As a mask, the levels that have an instance list: those that draw something. */
+    /** As a mask, the levels that have instance lists: those that draw something. */
     private readonly listed: number,
     /** The instances it sorts. */
     private readonly instances: DrawnInstances,
@@ -96,7 +96,7 @@ export class InstanceLists {
     readonly report: (error: unknown) => void,
   ) {}
 
-  /** The meshes draw `draws`, in level order, in place of those they drew. */
+  /** The meshes draw `draws`, in list order, in place of those they drew. */
   setDraws(draws: readonly IndirectDraw[]): void {
     this.draws = draws;
     const { renderer } = this;
@@ -197,14 +197,15 @@ export class InstanceLists {
     };
   }
 
-  /** Grow `buffers`' lists to hold `instances` per level, by doubling, each buffer within `limit` bytes. */
+  /** Grow `buffers`' lists to hold `instances` each, by doubling, each buffer within `limit` bytes. */
   private grow(buffers: CameraBuffers, instances: number, limit: number): void {
     let size = Math.max(buffers.listSize, 1);
     while (size < instances) size *= 2;
-    const slots = countBits(this.listed) * size;
+    const lists = countBits(this.listed) * 2;
+    const slots = lists * size;
     if (slots * 4 > limit)
       throw new RangeError(
-        `Lod: lists of ${size} instances for each of its ${countBits(this.listed)} levels take ${slots * 4} bytes, more than the device's storage binding of ${limit} bytes: draw fewer instances in view of one camera per Lod, or raise maxStorageBufferBindingSize in the renderer's requiredLimits`,
+        `Lod: its ${lists} lists of ${size} instances take ${slots * 4} bytes, more than the device's storage binding of ${limit} bytes: draw fewer instances in view of one camera per Lod, or raise maxStorageBufferBindingSize in the renderer's requiredLimits`,
       );
     buffers.slots.indices.dispose();
     buffers.slots.fades.dispose();
@@ -238,22 +239,22 @@ export class InstanceLists {
     buffers.words.needsUpdate = true;
   }
 
-  /** Write where each level's list and indirect draws lie into the row of `buffers`, and the draws, of no instances yet. */
+  /** Write where each list and its indirect draws lie into the row of `buffers`, and the draws, of no instances yet. */
   private place({ words, listSize, slots: { draws: range } }: CameraBuffers): void {
     const starts: number[] = [];
     let start = 0;
     let next = 0;
-    for (let level = 0; level < MAX_LEVELS; level++) {
+    for (let list = 0; list < LISTS; list++) {
       starts.push(start);
-      words.array[INTS_AT.starts * 4 + level] = start;
-      words.array[INTS_AT.draws * 4 + level] = range.first + next;
-      while (this.draws[next]?.level === level) next++;
-      if (this.listed & (1 << level)) start += listSize;
+      words.array[INTS_AT.starts * 4 + list] = start;
+      words.array[INTS_AT.draws * 4 + list] = range.first + next;
+      while (this.draws[next]?.list === list) next++;
+      if (this.listed & (1 << (list >> 1))) start += listSize;
     }
-    words.array[INTS_AT.draws * 4 + MAX_LEVELS] = range.first + next;
+    words.array[INTS_AT.draws * 4 + LISTS] = range.first + next;
     words.needsUpdate = true;
-    this.draws.forEach(({ level, count, start, indexed }, i) => {
-      const slot = at(starts, level);
+    this.draws.forEach(({ list, count, start, indexed }, i) => {
+      const slot = at(starts, list);
       // Indexed: count, instances, first index, base vertex, first instance; else count, instances, first vertex, first
       // instance and an unused word.
       range.args.array.set(indexed ? [count, 0, start, 0, slot] : [count, 0, start, slot, 0], (range.first + i) * DRAW_WORDS);

@@ -20,17 +20,29 @@ import { DRAW_BYTES, DRAW_WORDS, type DrawRange } from "./draws.js";
 import type { IndirectDraw } from "./sort.js";
 
 // The meshes that draw a Lod's level: one plain three Mesh per mesh and material group of its object, or an
-// ImpostorMesh for an impostor, each drawing every instance in its level's list for a camera with one indirect draw.
+// ImpostorMesh for an impostor. Each has two indirect draws: of its level's settled instances for a camera, and of its
+// fading ones. A plain mesh draws them as two geometry groups, both of its whole geometry, so that the settled instances'
+// material discards nothing for a fade; the other group is left out where no instance can fade. An impostor always
+// discards: its one material draws both.
 
 /** One indirect draw of nothing: what a level mesh draws before its Lod's first sort for a camera. */
 const NOTHING = new IndirectStorageBufferAttribute(new Uint32Array(DRAW_WORDS), 1);
+
+const SETTLED = { start: 0, count: Infinity, materialIndex: 0 };
+const FADING = { start: 0, count: Infinity, materialIndex: 1 };
+const SETTLED_ONLY = [SETTLED];
+const SETTLED_AND_FADING = [SETTLED, FADING];
+
+/** How much later than the next finer level's a level's meshes draw: too little to reorder an app's own render orders. */
+const LEVEL_ORDER = 1e-6;
 
 /** A mesh of a level's object and one of its material groups, with where it sits in the instance's space. */
 export interface Part {
   template: Mesh;
   placement: Matrix4;
   group: number;
-  draw: IndirectDraw;
+  level: number;
+  range: { count: number; start: number; indexed: boolean };
 }
 
 /** What every level mesh of one Lod draws from. */
@@ -47,8 +59,12 @@ export interface MeshInputs {
   readonly slots: (camera: Camera) => InstanceSlots | null;
   /** One instance's bounding radius in its own space, which shadow casters are cut off at. */
   readonly radius: number;
+  /** How they sway, if they do. */
+  readonly sway: Sway | null;
   /** The Lod's layers, which its meshes are on. */
   readonly layers: Layers;
+  /** The Lod's world matrix, which is its meshes' too. */
+  readonly matrixWorld: Matrix4;
   /**
    * Where `camera`'s indirect draws lie as `renderer` draws a mesh for it, its lists sorted: the camera's due sort runs
    * now; null before the Lod's first sort for it. Never throws: three is rendering.
@@ -68,13 +84,13 @@ export function partsOf(object: Object3D, level: number): Part[] {
     if (isLine(node) || isPoints(node) || isSprite(node)) throw new Error(`Lod: levels draw meshes, not the line, points or sprite "${node.name}"`);
     if (!isMesh(node)) return;
     const placement = outside.clone().multiply(node.matrixWorld);
-    ranges(node).forEach((range, group) => found.push({ template: node, placement, group, draw: { level, ...range } }));
+    ranges(node).forEach((range, group) => found.push({ template: node, placement, group, level, range }));
   });
   return found;
 }
 
 /** The index (or vertex) ranges `mesh` draws, clipped to its draw range, in group order, empty draws included. */
-function ranges(mesh: Mesh): Array<{ count: number; start: number; indexed: boolean }> {
+function ranges(mesh: Mesh): Array<Part["range"]> {
   const { geometry } = mesh;
   const indexed = geometry.index !== null;
   const total = geometry.index?.count ?? geometry.getAttribute("position").count;
@@ -90,22 +106,28 @@ function ranges(mesh: Mesh): Array<{ count: number; start: number; indexed: bool
 export interface LevelMeshes {
   readonly parts: readonly Part[];
   readonly meshes: Mesh[];
-  /** The meshes' indirect draws, in order. */
+  /** The meshes' indirect draws, in order: each one's of settled instances, then each one's of fading ones. */
   readonly draws: IndirectDraw[];
   /** Draw from the camera's draw `first` on, where its Lod laid `draws` (see `InstanceSlots.draws`). */
   drawFrom(first: number): void;
 }
 
-/** The meshes drawing `parts`. */
+/** The meshes drawing `parts`, a level's. */
 export function levelMeshes(parts: readonly Part[], inputs: MeshInputs): LevelMeshes {
   let first: number | null = null;
-  const meshes = parts.map((part, i) => levelMesh(part, () => (first === null ? null : first + i), inputs));
+  const meshes = parts.map((part, i) => levelMesh(part, () => (first === null ? null : [first + i, first + parts.length + i]), inputs));
   return {
     parts,
     meshes,
-    draws: parts.map((part) => part.draw),
+    draws: [0, 1].flatMap((fading) => parts.map(({ level, range }) => ({ list: level * 2 + fading, ...range }))),
     drawFrom: (start) => void (first = start),
   };
+}
+
+/** Show `mesh`, a level mesh, or hide it, `fading` telling whether instances of it can fade. */
+export function showMesh(mesh: Mesh, shown: boolean, fading: boolean): void {
+  mesh.visible = shown;
+  mesh.geometry.groups = fading ? SETTLED_AND_FADING : SETTLED_ONLY;
 }
 
 /**
@@ -129,38 +151,49 @@ export function drawInstances(meshes: readonly Mesh[], instances: DrawnInstances
 }
 
 /**
- * Material group `group` of `template` drawn for every instance in its level's list, with draw `index()` of a
- * camera's draws, once there is one, on the Lod's layers. Only the Lod's raycast hits its instances.
+ * Material group `group` of `template` drawn for every instance in its level's lists, on the Lod's layers, with the draws
+ * `own()` of a camera's, once it has them: of settled and of fading instances. Only the Lod's raycast hits its instances.
  */
-function levelMesh({ template, placement, group }: Part, index: () => number | null, inputs: MeshInputs): Mesh {
-  const { instances, bounds, box, slots, radius, layers, drawFor } = inputs;
+function levelMesh({ template, placement, group, level }: Part, own: () => readonly number[] | null, inputs: MeshInputs): Mesh {
+  const { instances, bounds, box, slots, radius, layers, matrixWorld, sway, drawFor } = inputs;
   // Both are placed in the instance's space in the shader: an impostor's card, and any other mesh's geometry as it is.
-  const mesh = isImpostorMesh(template) ? new ImpostorMesh(template.impostor, template.options, template.material) : plain(template, group, inputs);
+  const mesh = isImpostorMesh(template)
+    ? new ImpostorMesh(template.impostor, template.options, template.material)
+    : plain(template, materialOf(template, group), inputs);
   setFadeSource(mesh, { slots, radius, instances, placement });
+  if (sway) setSway(mesh, sway);
+  // Its still copies share the material, and keep the shader they have: a new version would build it anew for each.
+  if (sway && isImpostorMesh(mesh)) mesh.material.deformNode = impostorSway;
   mesh.name = template.name;
-  // A mesh drawn first, such as a depth pre-pass, stays first.
-  mesh.renderOrder = template.renderOrder;
+  // Near levels hide far ones, and what is hidden is cheapest drawn last. A mesh drawn first, such as a depth pre-pass,
+  // stays first, and transparent ones keep three's order, back to front.
+  mesh.renderOrder = template.renderOrder + (materialOf(template, group).transparent ? 0 : level * LEVEL_ORDER);
   mesh.castShadow = template.castShadow;
   mesh.receiveShadow = template.receiveShadow;
   mesh.layers = layers;
+  // It stands where its Lod does: sharing the matrix spares three working it out for every mesh of every level.
+  mesh.matrixWorld = matrixWorld;
+  mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
   mesh.raycast = () => {};
   // Three sorts by the geometry's sphere, including for instanced impostors.
   mesh.geometry.boundingSphere = bounds;
   mesh.geometry.boundingBox = box;
   // Three can draw this same mesh into a shadow map between onBeforeRender and the camera's GPU draw, so each render
   // pushes what it bound, and the end of a nested one binds the outer render's draw again.
-  type Bound = { args: DrawRange["args"]; offset: number };
+  type Bound = { args: DrawRange["args"]; offsets: number[] };
   const active: Bound[] = [];
-  const bind = ({ args, offset }: Bound) => mesh.geometry.setIndirect(args, offset);
+  const bind = ({ args, offsets }: Bound) => mesh.geometry.setIndirect(args, offsets);
   const before = mesh.onBeforeRender;
   const after = mesh.onAfterRender;
   // Each camera draws the instances in its own lists. A level compiling to join draws nothing yet: its pipelines do not
   // depend on the indirect draw.
   mesh.onBeforeRender = (renderer, scene, camera, geometry, material, drawn) => {
     before.call(mesh, renderer, scene, camera, geometry, material, drawn);
-    const own = index();
-    const range = own === null ? null : drawFor(renderer, camera);
-    const bound = own === null || !range ? { args: NOTHING, offset: 0 } : { args: range.args, offset: (range.first + own) * DRAW_BYTES };
+    const draws = own();
+    const range = draws && drawFor(renderer, camera);
+    // three names the geometry group it draws of a mesh with several materials.
+    const named = draws?.filter((_, fading) => !drawn || Object.is(drawn, SETTLED_AND_FADING[fading]));
+    const bound = range && named ? { args: range.args, offsets: named.map((draw) => (range.first + draw) * DRAW_BYTES) } : { args: NOTHING, offsets: [0] };
     active.push(bound);
     bind(bound);
   };
@@ -174,39 +207,28 @@ function levelMesh({ template, placement, group }: Part, index: () => number | n
 }
 
 /**
- * A plain mesh drawing `template`'s geometry, with a geometry of its own, which its draws point at their camera's
- * indirect draws, over the template's buffers.
+ * A plain mesh drawing `template`'s geometry with the level's copies of `material`, with a geometry of its own, which its
+ * draws point at their camera's indirect draws, over the template's buffers.
  */
-function plain(template: Mesh, group: number, { instances }: MeshInputs): Mesh {
+function plain(template: Mesh, material: Material, { instances, sway }: MeshInputs): Mesh {
+  const swaying = sway !== null;
+  if (swaying && "normalMap" in material && material.normalMap && "normalMapType" in material && material.normalMapType === ObjectSpaceNormalMap)
+    throw new Error("Wind: use tangent-space normal maps");
   const geometry = over(template.geometry);
+  geometry.groups = SETTLED_AND_FADING;
+  const materials = [levelMaterial(material, { settled: true, swaying }), levelMaterial(material, { settled: false, swaying })];
   // three's NodeMaterial multiplies a draw's colour by its varying instanceColor wherever its object has an
   // instanceColor attribute; placeInstances (see fade.ts) writes it.
-  return Object.assign(new Mesh(geometry, groupMaterial(template, group)), { instanceColor: instances.colors });
+  return Object.assign(new Mesh(geometry, materials), { instanceColor: instances.colors });
 }
 
-/** Sway `mesh`, a level mesh, as `sway` says. */
-export function swayMesh(mesh: Mesh, sway: Sway): void {
-  setSway(mesh, sway);
-  if (isImpostorMesh(mesh)) {
-    // Its still copies share the material, and keep the shader they have: a new version would build it anew for each.
-    mesh.material.deformNode = impostorSway;
-    return;
-  }
-  const swaying = (material: Material) => {
-    if ("normalMap" in material && material.normalMap && "normalMapType" in material && material.normalMapType === ObjectSpaceNormalMap)
-      throw new Error("Wind: use tangent-space normal maps");
-    return levelMaterial(material, true);
-  };
-  mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swaying) : swaying(mesh.material);
-}
-
-/** The level material of `mesh`'s material group `group`. */
-function groupMaterial(mesh: Mesh, group: number) {
-  if (!Array.isArray(mesh.material)) return levelMaterial(mesh.material);
+/** The material of `mesh`'s material group `group`. */
+function materialOf(mesh: Mesh, group: number): Material {
+  if (!Array.isArray(mesh.material)) return mesh.material;
   const index = mesh.geometry.groups[group]?.materialIndex ?? 0;
   const material = mesh.material[index];
   if (!material) throw new Error(`Lod: "${mesh.name}" has no material ${index}`);
-  return levelMaterial(material);
+  return material;
 }
 
 /**

@@ -1,12 +1,10 @@
 /**
  * A triangle list laid out in its UVs on a `size`² texel grid: per texel, the triangle
- * covering its centre (-1 for none) and that point's weights for the triangle's second
- * and third corners.
+ * covering its centre (-1 for none).
  */
 export interface Raster {
   size: number;
   triangles: Int32Array;
-  weights: Float32Array;
   /** texels covered */
   covered: number;
   /** texels whose centre more than one triangle covers: UVs that overlap */
@@ -20,7 +18,6 @@ export interface Raster {
  */
 export function rasterize(uvs: Float32Array, index: Uint32Array, size: number): Raster {
   const triangles = new Int32Array(size * size).fill(-1);
-  const weights = new Float32Array(size * size * 2);
   let covered = 0;
   let overlaps = 0;
   const p = new Float64Array(6);
@@ -33,7 +30,7 @@ export function rasterize(uvs: Float32Array, index: Uint32Array, size: number): 
     const [ax = 0, ay = 0, bx = 0, by = 0, cx = 0, cy = 0] = p;
     const area = edge(ax, ay, bx, by, cx, cy);
     if (area === 0) continue;
-    // Corners in counter-clockwise order for the fill rule; weights stay the input's.
+    // Corners in counter-clockwise order for the fill rule.
     const sign = area > 0 ? 1 : -1;
     const claimA = claims(bx, by, cx, cy, sign);
     const claimB = claims(cx, cy, ax, ay, sign);
@@ -58,11 +55,9 @@ export function rasterize(uvs: Float32Array, index: Uint32Array, size: number): 
         }
         covered++;
         triangles[texel] = t;
-        weights[texel * 2] = (wb * sign) / area;
-        weights[texel * 2 + 1] = (wc * sign) / area;
       }
   }
-  return { size, triangles, weights, covered, overlaps };
+  return { size, triangles, covered, overlaps };
 }
 
 /**

@@ -14,7 +14,9 @@ export interface Shape {
 
 export function shapeOf(source: Object3D): Shape {
   if (source.matrixAutoUpdate) source.updateMatrix();
-  return { box: boundingBox(source), matrix: source.matrix.clone() };
+  const box = boundingBox(source);
+  if (box.isEmpty()) throw new Error("CachedLodLoader: the source has no visible geometry to measure");
+  return { box, matrix: source.matrix.clone() };
 }
 
 /** `shape` on its own, as its cache entry holds it. */
@@ -29,12 +31,10 @@ const shapeFields = ({ box, matrix, texels }: Shape) => ({
 });
 
 function parseShape(meta: Record<string, unknown>): Shape {
-  const box = new Box3().setFromArray(numbers(meta.box, 6));
-  if (box.isEmpty()) fail("empty source box");
   const texels = meta.texels;
   if (texels !== undefined && (!Array.isArray(texels) || texels.some((n) => typeof n !== "number" || !Number.isFinite(n) || n <= 0)))
     fail("invalid impostor heights");
-  return { box, matrix: new Matrix4().fromArray(numbers(meta.placement, 16)), texels };
+  return { box: new Box3().setFromArray(numbers(meta.box, 6)), matrix: new Matrix4().fromArray(numbers(meta.placement, 16)), texels };
 }
 
 /** The bounds every drawable level declares, in the space of the Lod that holds it. */

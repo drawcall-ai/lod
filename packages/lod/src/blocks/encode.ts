@@ -14,11 +14,10 @@ const encoders = new WeakMap<GPUDevice, Map<BlockFormat, Promise<Encoder>>>();
  * A level smaller than a block is padded as the GPU samples it, clamped to its edge.
  */
 export async function encodeBlocks(renderer: Renderer, format: BlockFormat, levels: readonly Uint8Array[], size: number): Promise<Uint8Array[]> {
-  const { padToBlockMultiple } = await import("gputex");
   const encoder = await encoderOf(deviceOf(renderer), format);
   const chain = levels.map((data, m) => {
     const side = Math.max(1, size >> m);
-    return padToBlockMultiple({ data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: side, height: side });
+    return { data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), width: side, height: side };
   });
   // An encoder reads back through staging buffers of its own: one encode at a time.
   const { levels: encoded } = await inTurn(encoder, () => encoder.encodeMipChainToBytes(chain));

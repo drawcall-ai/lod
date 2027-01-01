@@ -1,4 +1,4 @@
-import { Color, Matrix4, PerspectiveCamera, Scene, type BufferAttribute, type Camera, type Object3D } from "three/webgpu";
+import { Color, Matrix4, PerspectiveCamera, Scene, type BufferAttribute, type Camera, type Mesh, type Object3D } from "three/webgpu";
 import type { Lod } from "../../src/lod.js";
 import { DRAW_WORDS } from "../../src/instanced/draws.js";
 import { fadeSourceOf, white } from "../../src/levels/fade.js";
@@ -52,34 +52,43 @@ export function instancesOf(mesh: Object3D) {
 
 /**
  * Per level mesh, what the GPU put in its lists for `camera`: each instance's distance, colour and signed fade, in list
- * order, as the camera's last draw sorted them.
+ * order, the settled before the fading, as the camera's last draw sorted them.
  */
 export async function sortedLists(lod: Lod, camera: Camera) {
+  const meshes = drawnMeshes(lod);
   return Promise.all(
-    drawnMeshes(lod).map(async (mesh, index) => {
-      const { indices, fades, draws } = drawnSlots(mesh, camera);
-      // One draw per mesh, in the order of the meshes.
-      const draw = (draws.first + index) * DRAW_WORDS;
-      const words = new Uint32Array(await readBack(draws.args));
-      const count = words[draw + 1] ?? 0;
-      // The level's first slot: the draw's first instance (after its base vertex, indexed).
-      const first = words[draw + (mesh.geometry.index ? 4 : 3)] ?? 0;
-      const listed = new Uint32Array(await readBack(indices));
-      const { matrices, colors } = instancesOf(mesh);
-      const floats = new Float32Array(await readBack(matrices));
-      const signed = new Float32Array(await readBack(fades));
-      // A draw without colours reads white's one.
-      const tints = colors && colors !== white ? new Float32Array(await readBack(colors)) : null;
-      return Array.from({ length: count }, (_, k) => {
-        const i = listed[first + k] ?? 0;
-        return {
-          distance: Math.round(-(floats[i * 16 + 14] ?? 0)),
-          fade: signed[first + k] ?? 0,
-          color: tints ? new Color().fromArray(tints, i * 4).getHex() : 0xffffff,
-        };
-      });
+    meshes.map(async (mesh) => {
+      // A level's draws are its meshes' of settled instances, then theirs of fading ones, after the draws of finer levels.
+      const level = meshes.filter(({ renderOrder }) => renderOrder === mesh.renderOrder);
+      const finer = meshes.filter(({ renderOrder }) => renderOrder < mesh.renderOrder);
+      const settled = finer.length * 2 + level.indexOf(mesh);
+      return [...(await listOf(mesh, settled, camera)), ...(await listOf(mesh, settled + level.length, camera))];
     }),
   );
+}
+
+/** The list of `mesh`, whose draw is its camera's `index`th. */
+async function listOf(mesh: Mesh, index: number, camera: Camera) {
+  const { indices, fades, draws } = drawnSlots(mesh, camera);
+  const draw = (draws.first + index) * DRAW_WORDS;
+  const words = new Uint32Array(await readBack(draws.args));
+  const count = words[draw + 1] ?? 0;
+  // The list's first slot: the draw's first instance (after its base vertex, indexed).
+  const first = words[draw + (mesh.geometry.index ? 4 : 3)] ?? 0;
+  const listed = new Uint32Array(await readBack(indices));
+  const { matrices, colors } = instancesOf(mesh);
+  const floats = new Float32Array(await readBack(matrices));
+  const signed = new Float32Array(await readBack(fades));
+  // A draw without colours reads white's one.
+  const tints = colors && colors !== white ? new Float32Array(await readBack(colors)) : null;
+  return Array.from({ length: count }, (_, k) => {
+    const i = listed[first + k] ?? 0;
+    return {
+      distance: Math.round(-(floats[i * 16 + 14] ?? 0)),
+      fade: signed[first + k] ?? 0,
+      color: tints ? new Color().fromArray(tints, i * 4).getHex() : 0xffffff,
+    };
+  });
 }
 
 /** Per level, the distances of the instances it draws for `camera`, nearest first. */

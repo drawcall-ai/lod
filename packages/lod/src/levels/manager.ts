@@ -405,14 +405,9 @@ export class LodLevelLoadManager {
       });
       callEach([release, ...unloads]);
     };
-    const finish = () => {
-      const unsettled = [...this.loads.values()].flatMap((entry) => (!entry.object && !entry.error ? [entry.promise] : []));
-      // A mesh decode can begin its source-material dependency after disposal starts.
-      if (unsettled.length) void Promise.allSettled(unsettled).then(free);
-      else free();
-    };
-    const tasks = [...this.arriving.values(), ...this.compiles.tasks()];
-    if (tasks.length > 0) void Promise.all(tasks).then(finish);
-    else finish();
+    const loading = [...this.loads.values()].flatMap(({ object, error, promise }) => (object || error ? [] : [promise]));
+    const running = [...loading, ...this.arriving.values(), ...this.compiles.tasks()];
+    if (running.length > 0) void Promise.allSettled(running).then(free);
+    else free();
   }
 }

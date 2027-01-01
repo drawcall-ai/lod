@@ -122,6 +122,33 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
     lod.dispose();
   });
 
+  it("discards for a fade only in the draws of fading instances", async () => {
+    const { lod, camera } = boxesAtHeights([100, 40 * (1 - Lod.fade / 2)]);
+    await renderSorted(lod, camera);
+    const masked = drawnMeshes(lod).map(({ material }) => [material].flat().map((drawn) => "maskNode" in drawn && drawn.maskNode !== null));
+    expect(masked).toEqual([
+      [false, true],
+      [false, true],
+      [false, true],
+    ]);
+    const fading = (await sortedLists(lod, camera)).map((list) => list.map(({ fade }) => fade !== 0));
+    expect(fading).toEqual([[false, true], [true], []]);
+    lod.dispose();
+  });
+
+  it("draws near levels first, but transparent ones in three's order", () => {
+    const orders = (transparent: boolean) => {
+      const mesh = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial({ transparent }));
+      const lod = lodOf([{ object: mesh() }, { object: mesh() }], 1);
+      const order = drawnMeshes(lod).map(({ renderOrder }) => renderOrder);
+      lod.dispose();
+      return order;
+    };
+    const [near = 0, far = 0] = orders(false);
+    expect(near).toBeLessThan(far);
+    expect(new Set(orders(true)).size).toBe(1);
+  });
+
   it("reports the level drawing most of each instance's pixels, and carries colours with the instances", async () => {
     const heights = [100, 40 * (1 - Lod.fade / 2), 5];
     const lod = lodOf(
@@ -818,15 +845,23 @@ describe("a Lod's shaders", { timeout: GPU_TIMEOUT }, () => {
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     camera.position.z = 5;
     await render(scene, camera);
-    const draw = must(drawnMeshes(first)[0]);
-    const before = await renderer.debug.getShaderAsync(scene, camera, draw);
+    /** The shaders of `lod`'s settled instances: three finds a mesh's by its one material. */
+    const shadersOf = async (lod: Lod) => {
+      const mesh = must(drawnMeshes(lod)[0]);
+      const { material } = mesh;
+      mesh.material = must([material].flat()[0]);
+      const shaders = await renderer.debug.getShaderAsync(scene, camera, mesh);
+      mesh.material = material;
+      return shaders;
+    };
+    const before = await shadersOf(first);
     // Unrelated asynchronous asset arrivals allocate nodes between equivalent Lods.
     for (let i = 0; i < 23; i++) uniform(i);
     const second = lodOf([{ object: box() }], 17);
     scene.add(second);
     try {
       await render(scene, camera);
-      const after = await renderer.debug.getShaderAsync(scene, camera, must(drawnMeshes(second)[0]));
+      const after = await shadersOf(second);
       expect(before.vertexShader).toContain("lodInstanceMatrices");
       expect(after.vertexShader).toBe(before.vertexShader);
       expect(after.fragmentShader).toBe(before.fragmentShader);

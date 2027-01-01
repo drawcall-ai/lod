@@ -98,7 +98,6 @@ export class CachedLodLoader extends Loader<LodLevel[], LodRequest> {
       }
       const shape = readShape(await (page ?? this.entry(ladder)).read("shape.json", outputs));
       const box = placedBox(shape);
-      if (box.isEmpty()) throw new Error("CachedLodLoader: the source has no visible geometry to measure");
       let fit = 0;
       const defaults = requests.map((level) => {
         if (!inferredImpostor(level)) return { maxPixels: level.maxPixels };

@@ -11,13 +11,13 @@ import { BLOCKS_AT, BLOCK_WORDS, FLOATS_AT, INTS_AT } from "./rows.js";
 // sort.ts).
 //
 // One workgroup per block of `BLOCK` instances of the ranges the camera sees (see clusters.ts), one lane per instance:
-// updateInstance skips an instance at scale
-// 0, thins it out by `cullDistance`, skips it outside the camera's frustum, measures its height on screen from its
-// matrix with instanceOnScreen, picks what it draws with levelsToDraw, the function the CPU runs too, and appends itself
-// to each level it draws: counting itself in the level's indirect draws gives it the next free slot of the level's list,
-// for its index and signed fade. The list starts at the slot the row gives, where the level's draws start too (their
-// first instance), and holds every instance sorted. The blocks share the row's u32s' buffer, within WebGPU's default
-// limit of 8 storage buffers per stage.
+// updateInstance skips an instance at scale 0, thins it out by `cullDistance`, skips it outside the camera's frustum,
+// measures its height on screen from its matrix with instanceOnScreen, picks what it draws with levelsToDraw, the
+// function the CPU runs too, and appends itself to the list of each level it draws, a fading instance to that of the
+// level's fading ones: counting itself in the list's indirect draws gives it the next free slot, for its index and
+// signed fade. The list starts at the slot the row gives, where its draws start too (their first instance), and holds
+// every instance sorted. The blocks share the row's u32s' buffer, within WebGPU's default limit of 8 storage buffers
+// per stage.
 
 const thinnedOutNode = toTsl("lodThinnedOut", ["origin", "distance", "near", "far"], thinnedOut);
 const instanceOnScreenNode = toTsl("lodInstanceOnScreen", ["matrix", "source", "eye", "scale", "ortho"], instanceOnScreen);
@@ -103,10 +103,10 @@ function rowOf(nodes: Nodes) {
     before: u(INTS_AT.masks, 3),
     ortho: u(INTS_AT.flags, 0),
     culled: u(INTS_AT.flags, 1),
-    /** The first slot of level `level`'s list. */
-    start: (level: Node<"uint">) => nodes.words.element(uint(INTS_AT.starts * 4).add(level)),
-    /** The first of level `level`'s indirect draws, which end where the next level's start. */
-    draw: (level: Node<"uint">) => nodes.words.element(uint(INTS_AT.draws * 4).add(level)),
+    /** List `list`'s first slot. */
+    start: (list: Node<"uint">) => nodes.words.element(uint(INTS_AT.starts * 4).add(list)),
+    /** The first of list `list`'s indirect draws, which end where the next list's start. */
+    draw: (list: Node<"uint">) => nodes.words.element(uint(INTS_AT.draws * 4).add(list)),
     low: f4(FLOATS_AT.low),
     high: f4(FLOATS_AT.high),
     eye: eye.xyz,
@@ -147,13 +147,16 @@ function updateInstance(nodes: Nodes, index: Node<"uint">): void {
   const fade = drawn.z.toVar();
   /** Count the instance in indirect draw `draw`, and return how many it held. */
   const countIn = (draw: Node<"uint">) => atomicAdd(nodes.args.element(draw.mul(DRAW_WORDS).add(1)), uint(1));
-  /** Append the instance to level `at`'s list with `signed`, if the level draws something. */
+  /** Append the instance to level `at`'s list for `signed`, if the level draws something. */
   const append = (at: Node<"int">, signed: Node<"float">) => {
-    const level = uint(at).toVar();
-    const first = r.draw(level).toVar();
-    const end = r.draw(level.add(1)).toVar();
+    const list = uint(at)
+      .mul(2)
+      .add(uint(signed.notEqual(0)))
+      .toVar();
+    const first = r.draw(list).toVar();
+    const end = r.draw(list.add(1)).toVar();
     If(first.lessThan(end), () => {
-      const slot = countIn(first).add(r.start(level)).toVar();
+      const slot = countIn(first).add(r.start(list)).toVar();
       nodes.indices.element(slot).assign(index);
       nodes.fades.element(slot).assign(signed);
       Loop({ start: first.add(1), end, type: "uint", condition: "<" }, ({ i }) => void countIn(i));

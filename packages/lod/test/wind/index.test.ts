@@ -28,6 +28,7 @@ import { isLod, isMesh } from "../../src/three.js";
 import { Wind } from "../../src/wind/index.js";
 import { fadeSourceOf } from "../../src/levels/fade.js";
 import { GPU_TIMEOUT, bakeRenderer, render as draw, renderer, renderLod } from "../renderer.js";
+import { drawnMeshes } from "../instanced/fixture.js";
 import { lodOf } from "../instances.js";
 import { must } from "../must.js";
 
@@ -229,6 +230,13 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
       vi.restoreAllMocks();
       lod.dispose();
     }
+  });
+
+  it("keeps a Lod's meshes hidden until its first sort", () => {
+    const lod = alone(plant());
+    new Wind().apply(lod, { amplitude: 0.9 });
+    expect(drawnMeshes(lod).map(({ visible }) => visible)).toEqual([false, false]);
+    lod.dispose();
   });
 
   it("refuses wind once a Lod has rendered", async () => {

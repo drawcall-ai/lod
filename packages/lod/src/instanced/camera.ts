@@ -43,8 +43,9 @@ export function localCamera(camera: Camera, height: number, space: Matrix4, enco
 /**
  * The levels whose meshes draw for a camera seeing instances of the heights `seen`, with what is loaded: those
  * levelsToDraw draws at such a height with the levels of `loaded`, and while an arrival is under way those of `before`
- * too, as levelsToDraw draws only what one or the other draws until the arrival ends; and `only`, the bit of the one
- * level they all draw without a fade while no arrival is under way, else 0.
+ * too, as levelsToDraw draws only what one or the other draws until the arrival ends; `fading`, those of them that can
+ * draw with a fade; and `only`, the bit of the one level they all draw without a fade while no arrival is under way,
+ * else 0.
  */
 export function shownBy(
   seen: readonly (readonly [number, number])[],
@@ -56,16 +57,18 @@ export function shownBy(
   const now = encoded.heights(levels, loaded);
   const then = arriving ? encoded.heights(levels, before) : null;
   let shown = 0;
+  let fading = 0;
   // What every range draws.
   let common = seen.length > 0 ? ~0 : 0;
   for (const [shortest, tallest] of seen) {
     const drawn = now.drawnIn(shortest, tallest) | (then?.drawnIn(shortest, tallest) ?? 0);
     shown |= drawn;
     common &= drawn;
+    // Not one level alone: drawnIn holds a fading level's finer neighbour too.
+    if (arriving || (levels.fades === 1 && (drawn & (drawn - 1)) !== 0)) fading |= drawn;
   }
-  // One level alone: drawnIn holds a fading level's finer neighbour too.
-  const only = !arriving && common === shown && (shown & (shown - 1)) === 0 ? shown : 0;
-  return { shown, only };
+  const only = fading === 0 && common === shown && (shown & (shown - 1)) === 0 ? shown : 0;
+  return { shown, fading, only };
 }
 
 const projection = new Matrix4();
