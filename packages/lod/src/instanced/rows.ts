@@ -10,9 +10,9 @@ const FLOAT_ROW = 12;
 /**
  * Where each vec4 of the row lies. Of its u32s (`INTS_AT`): `levels`, the level count, the coarsest level and the forced
  * level as `forcedWord` writes it; `masks`, the levels that draw nothing, whether they fade (1 or 0), those loaded and
- * those loaded before; `flags`, whether the camera is orthographic and cullDistance is set (1 or 0); `starts`, per level
- * the first slot of its list; `draws`, per level its first indirect draw, which the next level's follow, and after the
- * last level where its draws end.
+ * those loaded before; `flags`, whether the camera is orthographic, cullDistance is set and the CPU asks which levels
+ * the instances want (1 or 0); `starts`, per level the first slot of its list; `draws`, per level its first indirect
+ * draw, which the next level's follow, and after the last level the draw that tells the levels wanted (see `DrawRange`).
  * Of its f32s (`FLOATS_AT`): maxPixels of levels 0 to 3 and 4 to 7, the camera in the Lod's space (eye and pixels per
  * unit of subtense, or of size, ortho), one instance's source sphere, the arrival's progress, the reach of every level
  * and its sway, cullDistance's near and far, cullDistance's camera, and the frustum's six planes.

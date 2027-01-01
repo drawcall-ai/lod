@@ -1,6 +1,24 @@
 import type { IndirectStorageBufferAttribute, Node, StorageBufferAttribute, StorageInstancedBufferAttribute } from "three/webgpu";
-import { Fn, If, Loop, Return, atomicAdd, computeKernel, distance, dot, int, localId, storage, uint, vec4, workgroupId } from "three/tsl";
-import { levelsToDrawNode } from "../levels/draw.js";
+import {
+  Fn,
+  If,
+  Loop,
+  Return,
+  atomicAdd,
+  atomicOr,
+  computeKernel,
+  distance,
+  dot,
+  float,
+  int,
+  localId,
+  select,
+  storage,
+  uint,
+  vec4,
+  workgroupId,
+} from "three/tsl";
+import { MAX_LEVELS, levelsToDrawNode } from "../levels/draw.js";
 import { column, maxScale, stretch } from "../tsl.js";
 import { toTsl } from "../typegpu.js";
 import { instanceOnScreen, thinnedOut } from "./measure.js";
@@ -11,13 +29,12 @@ import { BLOCKS_AT, BLOCK_WORDS, FLOATS_AT, INTS_AT } from "./rows.js";
 // sort.ts).
 //
 // One workgroup per block of `BLOCK` instances of the ranges the camera sees (see clusters.ts), one lane per instance:
-// updateInstance skips an instance at scale
-// 0, thins it out by `cullDistance`, skips it outside the camera's frustum, measures its height on screen from its
-// matrix with instanceOnScreen, picks what it draws with levelsToDraw, the function the CPU runs too, and appends itself
-// to each level it draws: counting itself in the level's indirect draws gives it the next free slot of the level's list,
-// for its index and signed fade. The list starts at the slot the row gives, where the level's draws start too (their
-// first instance), and holds every instance sorted. The blocks share the row's u32s' buffer, within WebGPU's default
-// limit of 8 storage buffers per stage.
+// updateInstance skips an instance at scale 0, thins it out by `cullDistance`, measures its height on screen from its
+// matrix with instanceOnScreen, tells the levels it wants if the CPU asks, skips it outside the camera's frustum, picks
+// what it draws with levelsToDraw, the function the CPU runs too, and appends itself to each level it draws: counting
+// itself in the level's indirect draws gives it the next free slot of the level's list, for its index and signed fade.
+// The list starts at the slot the row gives, where the level's draws start too (their first instance), and holds every
+// instance sorted. The blocks share the row's u32s' buffer, within WebGPU's default limit of 8 storage buffers per stage.
 
 const thinnedOutNode = toTsl("lodThinnedOut", ["origin", "distance", "near", "far"], thinnedOut);
 const instanceOnScreenNode = toTsl("lodInstanceOnScreen", ["matrix", "source", "eye", "scale", "ortho"], instanceOnScreen);
@@ -103,9 +120,10 @@ function rowOf(nodes: Nodes) {
     before: u(INTS_AT.masks, 3),
     ortho: u(INTS_AT.flags, 0),
     culled: u(INTS_AT.flags, 1),
+    asked: u(INTS_AT.flags, 2),
     /** The first slot of level `level`'s list. */
     start: (level: Node<"uint">) => nodes.words.element(uint(INTS_AT.starts * 4).add(level)),
-    /** The first of level `level`'s indirect draws, which end where the next level's start. */
+    /** The first of level `level`'s indirect draws, which end where the next level's start; after the last level, the draw that tells the levels wanted. */
     draw: (level: Node<"uint">) => nodes.words.element(uint(INTS_AT.draws * 4).add(level)),
     low: f4(FLOATS_AT.low),
     high: f4(FLOATS_AT.high),
@@ -134,13 +152,21 @@ function updateInstance(nodes: Nodes, index: Node<"uint">): void {
   });
   const onScreen = instanceOnScreenNode({ matrix: m, source: r.source, eye, scale, ortho }).toVar();
   const centre = onScreen.xyz;
+  const height = onScreen.w;
+  // In the frustum or not, so that levels are there as the camera turns.
+  If(r.asked.equal(uint(1)), () => {
+    const all = uint(1).shiftLeft(uint(count)).sub(1).toVar();
+    const wanted = levelsToDrawNode({ height, count, low, high, empty, coarsest, forced, fades, loaded: all, before: all, progress: float(1) }).toVar();
+    const bit = (level: Node<"float">) => uint(1).shiftLeft(uint(level));
+    const finer = select(wanted.z.greaterThan(0), bit(wanted.y), uint(0));
+    atomicOr(nodes.args.element(r.draw(uint(MAX_LEVELS)).mul(DRAW_WORDS)), bit(wanted.x).bitOr(finer));
+  });
   // Outside the camera's frustum: wholly behind one of its planes, with every level and its sway.
   const extent = reach
     .mul(stretch(m))
     .mul(1 + 1e-4)
     .negate();
   for (const plane of r.planes) If(dot(plane.xyz, centre).add(plane.w).lessThan(extent), hide);
-  const height = onScreen.w;
   const drawn = levelsToDrawNode({ height, count, low, high, empty, coarsest, forced, fades, loaded, before, progress }).toVar();
   const level = int(drawn.x).toVar();
   const finer = int(drawn.y).toVar();

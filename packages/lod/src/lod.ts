@@ -18,7 +18,7 @@ import { disposeCopies } from "./dispose.js";
 import { EncodedLevels, emptyLevels, levelsFrom, type LodLevel, type ThresholdedLevel } from "./levels/index.js";
 import { FADE } from "./levels/draw.js";
 import type { DrawnInstances } from "./levels/fade.js";
-import { levelsToLoad } from "./levels/load.js";
+import { levelsInUse, levelsToLoad } from "./levels/load.js";
 import { LodLevelLoadManager, type LodEventMap } from "./levels/manager.js";
 import { deviceOf, inShadowMap } from "./levels/renderer.js";
 import { isRenderer, isStorageInstanced, sameClass } from "./three.js";
@@ -48,10 +48,10 @@ import { InstanceShape } from "./instanced/shape.js";
  *
  * Each camera, a shadow map's included, draws the instances in its frustum and loads the levels they can need, judged
  * by the instances' bounds: per cluster, its box and scales, and then only the clusters' instances draw; without
- * clusters, `boundingBox` around the first `count` instances, else what the CPU measures of a CPU instanceMatrix. A
- * storage instanceMatrix with neither loads levels for every screen size (it warns once). Nothing draws until the
- * coarsest level that draws something has loaded; from then on the nearest loaded coarser level stands in for a missing
- * one.
+ * clusters, `boundingBox` around the first `count` instances, else what the CPU measures of a CPU instanceMatrix. Where
+ * a cluster or a storage instanceMatrix has no box, the GPU alone culls them, and tells the Lod a few frames later which
+ * levels they need. Nothing draws until the coarsest level that draws something has loaded; from then on the nearest
+ * loaded coarser level stands in for a missing one.
  *
  * It draws with the first renderer that draws it, three's WebGPURenderer on its WebGPU backend with
  * `indirect-first-instance`; that renderer's first frame draws nothing of it, and another renderer drawing it is its
@@ -87,7 +87,7 @@ export class Lod extends Object3D<LodEventMap> {
   count: number;
   /** Bounds every instance at every level, in the Lod's space (see `computeBoundingBox`); measured when null. */
   boundingBox: Box3 | null = null;
-  /** Disjoint ranges of instances, each inside its box, which cull and choose levels apart; clipped to `count`. */
+  /** Disjoint ranges of instances, which cull and choose levels apart where they have a box; clipped to `count`. */
   clusters: LodCluster[] | undefined = undefined;
   /**
    * Set after editing `clusters` in place, the array or a cluster, as three's `needsUpdate`: the next update takes
@@ -119,7 +119,6 @@ export class Lod extends Object3D<LodEventMap> {
   /** What `cullIn` writes cullDistance into, in this Lod's space. */
   private readonly cull = emptyCull();
   private readonly sentinel: Sentinel;
-  private warned = false;
   /** Whether the instances were taken in whole, every edit marked or not, once a renderer drew the Lod. */
   private takenWhole = false;
 
@@ -139,7 +138,8 @@ export class Lod extends Object3D<LodEventMap> {
 
   /**
    * Whether levels a camera needs were missing, compiling or fading in when it last rendered: once false, that frame
-   * showed the Lod complete. Never while it is hidden or in no Scene, as no camera waits for it then.
+   * showed the Lod complete. Never while it is hidden or in no Scene, as no camera waits for it then. What instances
+   * without a box need, it knows as of a few frames before.
    */
   get pending(): boolean {
     return this.built.loads.pending;
@@ -291,21 +291,25 @@ export class Lod extends Object3D<LodEventMap> {
     const frustum = frustumIn(this.frustum, camera, this.matrixWorld);
     const { view } = this;
     view.see(this.areas, this, this.instances.measured, shape, frustum, local, cull);
-    if (this.areas.unbounded && !this.warned) {
-      this.warned = true;
-      console.warn(
-        `Lod ${this.uuid}: nothing bounds its storage instanceMatrix, so it loads levels for every screen size and the CPU culls nothing; set boundingBox or clusters`,
-      );
-    }
     const { levels } = local;
+    const heights = encoded.heights(levels);
+    // What instances without a box want the GPU tells as it draws them, unless they draw nothing at any height they can have.
+    const asks = this.areas.unbounded && (levelsToLoad(view.seen, heights) & ~levels.empty) !== 0;
+    const told = asks ? lists.wanted(camera) : 0;
+    const wanted = levelsToLoad(view.heights, heights) | (told ?? 0) | (asks ? 1 << levels.coarsest : 0);
     // A shadow map draws from the levels its scene's cameras loaded.
-    loads.request(camera, levelsToLoad(shadow ? [] : view.heights, encoded.heights(levels)), shadow);
+    loads.request(camera, shadow ? 0 : wanted, shadow || told !== null, shadow);
     lists.prune(camera, (other) => loads.rendering(other));
-    const { loaded, before, progress } = loads;
+    const { progress } = loads;
+    const inUse = asks && told !== null ? levelsInUse(wanted, loads.loaded, levels) | levelsInUse(wanted, loads.before, levels) | levels.empty : ~0;
+    // A draw of no instances costs time too, so a camera draws from the levels in use alone. A shadow map may be redrawn so
+    // seldom that what the GPU told is long past.
+    const drawable = shadow ? ~0 : inUse;
+    const [loaded, before] = [loads.loaded & drawable, loads.before & drawable];
     // Three projects this Lod's children for the camera after this update.
     const { shown, only } = shownBy(view.seen, levels, encoded, { loaded, before, progress });
     // A shadow map uses the levels it casts with; what a camera uses, its manager counts as it requests them.
-    if (shadow) loads.usage.use(shown & meshes.casting());
+    if (shadow) loads.usage.use(shown & inUse & meshes.casting());
     meshes.show(shown);
     if (!shown) return;
     lists.sort(renderer, camera, {
@@ -319,6 +323,7 @@ export class Lod extends Object3D<LodEventMap> {
       frustum,
       view,
       onlyLevel: only,
+      asks,
       version: this.instances.version,
     });
   }
@@ -375,7 +380,7 @@ export class Lod extends Object3D<LodEventMap> {
     this.instanceColor = instanceColor && new InstancedBufferAttribute(instanceColor.array.slice(), 3);
     this.count = source.count;
     this.boundingBox = source.boundingBox?.clone() ?? null;
-    this.clusters = source.clusters?.map((cluster) => ({ ...cluster, boundingBox: cluster.boundingBox.clone() }));
+    this.clusters = source.clusters?.map((cluster) => ({ ...cluster, boundingBox: cluster.boundingBox?.clone() }));
     this.cullDistance = source.cullDistance && { ...source.cullDistance };
     this.forceLevel = source.forceLevel;
     this.manager = source.manager;
