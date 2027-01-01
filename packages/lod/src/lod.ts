@@ -215,7 +215,6 @@ export class Lod extends Object3D<LodEventMap> {
       inputs,
       encoded.get(null, true),
       (level, loaded) => meshes.prepare(level, loaded),
-      (level) => meshes.of(level),
       (level) => meshes.remove(level),
     );
     return { ...drawing, meshes, loads, encoded };
@@ -396,7 +395,7 @@ export class Lod extends Object3D<LodEventMap> {
   }
 
   /**
-   * Release its buffers and what it made of its levels, once nothing it prepares or compiles still uses them, and give
+   * Release its buffers and what it made of its levels, once nothing it prepares still uses them, and give
    * each object a load made back to its level's `unload`. Objects you give, its attributes among them, and those a load
    * without an `unload` makes are yours to dispose; CachedLodLoader frees its own (see `CachedLodLoader.loadAsync`). The
    * GPU buffers it drew their geometries with, and what three keeps of the meshes it drew them with, this Lod among it,

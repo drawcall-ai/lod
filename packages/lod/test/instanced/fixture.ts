@@ -40,8 +40,8 @@ export async function renderSorted(lod: Lod, camera: Camera): Promise<void> {
 }
 
 export const readBack = async (attribute: BufferAttribute) => renderer.getArrayBufferAsync(attribute);
-/** Its level meshes, in the order of their draws. */
-export const drawnMeshes = (lod: Lod) => lod.children.filter(isMesh).filter((mesh) => fadeSourceOf(mesh) !== undefined);
+/** The meshes of its loaded levels, in the order of their draws: those of a level being warmed are never culled. */
+export const drawnMeshes = (lod: Lod) => lod.children.filter(isMesh).filter((mesh) => fadeSourceOf(mesh) !== undefined && mesh.frustumCulled);
 
 /** The instances `mesh` draws: its matrices and colours. */
 export function instancesOf(mesh: Object3D) {

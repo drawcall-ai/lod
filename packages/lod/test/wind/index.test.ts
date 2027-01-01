@@ -7,7 +7,6 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
-  NodeMaterial,
   OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
@@ -26,7 +25,6 @@ import { Lod } from "../../src/lod.js";
 import { readBytes } from "../../src/bake.js";
 import { isLod, isMesh } from "../../src/three.js";
 import { Wind } from "../../src/wind/index.js";
-import { fadeSourceOf } from "../../src/levels/fade.js";
 import { GPU_TIMEOUT, bakeRenderer, render as draw, renderer, renderLod } from "../renderer.js";
 import { drawnMeshes } from "../instanced/fixture.js";
 import { lodOf } from "../instances.js";
@@ -199,23 +197,6 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
     const camera = new PerspectiveCamera(30, 1, 0.1, 100);
     camera.position.set(0, 1.5, 12);
     const scene = new Scene().add(lod);
-    // Level shaders built while a frame renders, rather than in the compiles between frames.
-    let inFrame = 0;
-    let rendering = false;
-    const frame = renderer.render.bind(renderer);
-    const setup = NodeMaterial.prototype.setup;
-    vi.spyOn(renderer, "render").mockImplementation((...args) => {
-      rendering = true;
-      try {
-        frame(...args);
-      } finally {
-        rendering = false;
-      }
-    });
-    vi.spyOn(NodeMaterial.prototype, "setup").mockImplementation(function (this: NodeMaterial, builder) {
-      if (rendering && fadeSourceOf(builder.object)) inFrame++;
-      return setup.call(this, builder);
-    });
     try {
       await draw(scene, camera, 128);
       for (let frame = 0; frame < 200 && lod.pending; frame++) {
@@ -223,7 +204,6 @@ describe("Wind", { timeout: GPU_TIMEOUT }, () => {
         await draw(scene, camera, 128);
       }
       const swayed = await draw(scene, camera, 128);
-      expect(inFrame).toBe(0);
       const sheared = new Scene().add(new Mesh(geometry.clone().applyMatrix4(SHEAR()), material));
       expect(overlap(swayed, await draw(sheared, camera, 128))).toBeGreaterThan(0.97);
     } finally {

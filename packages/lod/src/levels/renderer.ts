@@ -5,21 +5,14 @@ import { isScene, isShadowPass } from "../three.js";
 // read of one of its private fields below says why none serves.
 
 /**
- * How deep in renders `renderer` is: -1 outside them, 0 in a render of its own, 1 in one it draws inside another, as it
- * draws shadow maps and post-processing. Read from r187's `_callDepth`: three keeps a draw's built shader per depth,
- * and no public API tells which.
+ * Whether `renderer` is rendering or compiling now, as it is while it updates what it draws; not while an app calls
+ * `update` itself or another renderer draws. Read from r187's `_callDepth`, -1 outside renders: no public API tells.
  */
-export function callDepth(renderer: Renderer): number {
+export function busy(renderer: Renderer): boolean {
   const depth: unknown = Reflect.get(renderer, "_callDepth");
   if (typeof depth !== "number") throw new Error("Lod: three's renderer keeps no call depth (lod mirrors three r187)");
-  return depth;
+  return depth >= 0;
 }
-
-/**
- * Whether `renderer` is rendering or compiling now, as it is while it updates what it draws; not while an app calls
- * `update` itself or another renderer draws. r187 counts a compile's depth as a render's.
- */
-export const busy = (renderer: Renderer): boolean => callDepth(renderer) >= 0;
 
 /**
  * The target `renderer` draws into now: its render target, else its output target, as a headset's layer is while a
@@ -55,11 +48,3 @@ export function inShadowMap(node: Object3D): boolean {
   for (let scene: Object3D | null = node; scene; scene = scene.parent) if (isScene(scene) && isShadowPass(scene.overrideMaterial)) return true;
   return false;
 }
-
-/**
- * Whether `target` is the framebuffer target r187 draws the canvas (or output target) through when tone mapping or
- * the output colour space needs a final pass. A draw meant for the output sees it as the active target; a compile for
- * the output leaves the target unset and lets three resolve it.
- */
-export const isOutputPass = (target: unknown): boolean =>
-  typeof target === "object" && target !== null && Reflect.get(target, "isPostProcessingRenderTarget") === true;

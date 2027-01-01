@@ -19,7 +19,7 @@ import { LevelHeights } from "./load.js";
  * once it no longer draws it. CachedLodLoader frees its own (see `CachedLodLoader.loadAsync`).
  */
 export interface LodLevel {
-  /** The level's object: yours to dispose. */
+  /** The level's object: yours to dispose. Its draws build as it first draws, which can stall a frame: a `load`'s build ahead. */
   object?: Object3D;
   /**
    * Makes the level's object, yours to dispose. A Lod runs it once while the level stays loaded, and again after it

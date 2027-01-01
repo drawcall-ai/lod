@@ -1,7 +1,6 @@
 import {
   Box3,
   BoxGeometry,
-  DataTexture,
   DirectionalLight,
   LoadingManager,
   Mesh,
@@ -10,21 +9,18 @@ import {
   Object3D,
   PerspectiveCamera,
   PlaneGeometry,
-  RenderTarget,
   Scene,
-  type Camera,
 } from "three/webgpu";
 import { expect, it, vi } from "vitest";
 import { bakeImpostor } from "../../src/impostor/bake/index.js";
 import { ImpostorMesh } from "../../src/impostor/mesh/index.js";
 import { Lod } from "../../src/lod.js";
-import { readBytes } from "../../src/bake.js";
 import { GPU_TIMEOUT, bakeRenderer, render, renderer, nextLevel, eventually } from "../renderer.js";
 import { box } from "../box.js";
-import { instancesOf } from "../instanced/fixture.js";
-import { gatedBox, waitUntilIdle } from "./fixture.js";
+import { drawnMeshes, instancesOf } from "../instanced/fixture.js";
+import { freshBox, gatedBox, holdPipelines, waitUntilIdle } from "./fixture.js";
 
-it.each(["load", "compile"].map((waiting) => ({ waiting })))(
+it.each(["load", "build"].map((waiting) => ({ waiting })))(
   "shows a coarse level of a Lod while its first fine level waits to $waiting",
   { timeout: GPU_TIMEOUT },
   async ({ waiting }) => {
@@ -32,11 +28,10 @@ it.each(["load", "compile"].map((waiting) => ({ waiting })))(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const held = waiting === "build" ? holdPipelines("fine") : null;
     const fine = vi.fn(async () => {
       if (waiting === "load") await gate;
-      const mesh = box();
-      mesh.name = "fine first";
-      return mesh;
+      return freshBox("fine");
     });
     const coarse = vi.fn(async () => box());
     const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
@@ -49,30 +44,25 @@ it.each(["load", "compile"].map((waiting) => ({ waiting })))(
     lod.position.z = -5;
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     const scene = new Scene().add(lod);
-    const compile = renderer.compileAsync.bind(renderer);
-    if (waiting === "compile") {
-      vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
-        await compile(...args);
-        if (args[0].name === "fine first") await gate;
-      });
-    }
     try {
       // The camera asks for the fine level, but its first drawable should not await that load. A frame count would
-      // flake on a software GPU, where the coarse level's compile spans many frames: wait for it, drawing meanwhile.
+      // flake on a software GPU, where the coarse level's build spans many frames: wait for it, drawing meanwhile.
       await eventually(async () => {
         renderer.render(scene, camera);
         await new Promise((resolve) => requestAnimationFrame(resolve));
         expect(lod.levels[1]?.object).toBeDefined();
+        expect(fine).toHaveBeenCalledOnce();
       });
-      expect(fine).toHaveBeenCalledOnce();
       expect(coarse).toHaveBeenCalledOnce();
       expect(lod.levels[0]?.object).toBeUndefined();
       expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
       release();
+      held?.release();
       await nextLevel(lod, camera);
       expect(lod.levels[0]?.object).toBeDefined();
     } finally {
       release();
+      held?.release();
       lod.dispose();
       vi.restoreAllMocks();
     }
@@ -120,178 +110,6 @@ it("starts no finer level's load and draws nothing of a Lod until the coarsest l
   }
 });
 
-it("lets a level arrive for a second camera rendering to its own target only once it compiled for that target", { timeout: GPU_TIMEOUT }, async () => {
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const fine = async () => {
-    await gate;
-    const mesh = box();
-    mesh.name = "fine";
-    return mesh;
-  };
-  const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
-  const lod = new Lod([
-    { load: fine, maxPixels: Infinity, box: bounds },
-    { object: box(), maxPixels: 8 },
-  ]);
-  lod.position.z = -5;
-  const main = new PerspectiveCamera(60, 1, 0.1, 100);
-  const second = new PerspectiveCamera(60, 1, 0.1, 100);
-  const target = new RenderTarget(32, 32);
-  const scene = new Scene().add(lod);
-  const compiled: { camera: Camera; target: unknown }[] = [];
-  const compile = renderer.compileAsync.bind(renderer);
-  vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
-    const [object, camera] = args;
-    const active = renderer.getRenderTarget();
-    await compile(...args);
-    if (object.name === "fine") compiled.push({ camera, target: active });
-  });
-  const frame = () => {
-    renderer.render(scene, main);
-    renderer.setRenderTarget(target);
-    renderer.render(scene, second);
-    renderer.setRenderTarget(null);
-  };
-  let seen: typeof compiled = [];
-  lod.addEventListener("levelschange", () => (seen = [...compiled]));
-  try {
-    for (let i = 0; i < 3; i++) {
-      frame();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    }
-    release();
-    await eventually(() => {
-      frame();
-      expect(lod.levels[0]?.object).toBeDefined();
-    });
-    expect(seen).toContainEqual({ camera: second, target });
-    expect(seen).toContainEqual({ camera: main, target: null });
-  } finally {
-    release();
-    vi.restoreAllMocks();
-    target.dispose();
-    lod.dispose();
-  }
-});
-
-it("draws the level a new camera of a Lod forces at once while the cameras before it compile in the background", { timeout: GPU_TIMEOUT }, async () => {
-  const data = await bakeImpostor(new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial()), bakeRenderer, { resolution: 64, layout: "full" });
-  const levels = [{ object: box() }, { object: new ImpostorMesh(data) }];
-  const lod = new Lod(levels);
-  lod.position.z = -6;
-  lod.forceLevel = 0;
-  const scene = new Scene().add(lod);
-  // Multisampled, as no other test here draws: three builds the impostor's pipeline for it afresh.
-  const target = new RenderTarget(32, 32, { samples: 4 });
-  // Each render a camera of its own, each of its own render context: the first tells the Lod its renderer, the
-  // second starts compiling the loaded levels for its context in the next task.
-  const draw = () => {
-    renderer.setRenderTarget(target);
-    renderer.render(scene, new PerspectiveCamera(60, 1, 0.1, 100));
-    renderer.setRenderTarget(null);
-  };
-  try {
-    draw();
-    draw();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    lod.forceLevel = 1;
-    draw();
-    const pixels = await readBytes(renderer, target, 0);
-    let covered = 0;
-    for (let i = 3; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 128) covered++;
-    expect(covered).toBeGreaterThan(0);
-  } finally {
-    target.dispose();
-    lod.dispose();
-  }
-});
-
-it.each([
-  { when: "before its compile starts", at: "start", redraw: false },
-  { when: "while its compile uploads textures", at: "upload", redraw: false },
-  { when: "while its draws compile", at: "draw", redraw: false },
-  { when: "while its draws compile, then drawn into again", at: "draw", redraw: true },
-] as const)("keeps a Lod loading when the render target it compiles for is disposed $when", { timeout: GPU_TIMEOUT }, async ({ at, redraw }) => {
-  const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
-  map.needsUpdate = true;
-  const bounds = new Box3().setFromArray([-1, -1, -1, 1, 1, 1]);
-  const target = new RenderTarget(32, 32, { samples: 4 });
-  /** Whether the target was disposed at all. */
-  let wasDisposed = false;
-  /** Whether it is disposed since it was last drawn into. */
-  let disposed = false;
-  const dispose = () => {
-    target.dispose();
-    wasDisposed = disposed = true;
-  };
-  // Runs once the target asked for the level: before its compile starts.
-  const load = async () => {
-    if (at === "start") dispose();
-    return new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicNodeMaterial({ map }));
-  };
-  const lod = new Lod([{ load, maxPixels: Infinity, box: bounds }]);
-  lod.position.z = -5;
-  const camera = new PerspectiveCamera(60, 1, 0.1, 100);
-  const scene = new Scene().add(lod);
-  const draw = (into: RenderTarget | null) => {
-    renderer.setRenderTarget(into);
-    renderer.render(scene, camera);
-    renderer.setRenderTarget(null);
-  };
-  /** Compiles started for the target while disposed: none may, as each would make it anew. */
-  let revived = 0;
-  const compile = renderer.compileAsync.bind(renderer);
-  vi.spyOn(renderer, "compileAsync").mockImplementation((...args) => {
-    const into = renderer.getRenderTarget();
-    if (into === target && disposed) revived++;
-    const started = compile(...args);
-    // Once the draw's compile started for the target, before three creates its pipeline.
-    if (at === "draw" && into === target) dispose();
-    return started;
-  });
-  const initTexture = renderer.initTexture.bind(renderer);
-  // After the compile checked its context, before it compiles the draws.
-  vi.spyOn(renderer, "initTexture").mockImplementation((texture) => {
-    initTexture(texture);
-    if (texture === map && at === "upload") dispose();
-  });
-  // three logs the pipeline's failure before the compile waiting on it learns of it.
-  let failed = 0;
-  const log = console.error.bind(console);
-  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-    if (!String(args[0]).includes("render pipeline creation failed")) return log(...args);
-    failed++;
-    if (redraw) {
-      disposed = false;
-      draw(target);
-    }
-  });
-  try {
-    // Draw into the target until it is disposed: the first render learns the renderer, the next ask for the level, which
-    // compiles for the target once loaded.
-    await eventually(() => {
-      if (!wasDisposed) draw(target);
-      expect(wasDisposed).toBe(true);
-    });
-    // The camera goes on drawing the Lod into the canvas, its level arriving there.
-    await eventually(() => {
-      draw(null);
-      expect(lod.pending).toBe(false);
-    });
-    expect(lod.error).toBeUndefined();
-    expect(revived).toBe(0);
-    expect(failed > 0).toBe(at === "draw");
-  } finally {
-    vi.restoreAllMocks();
-    lod.dispose();
-    target.dispose();
-    map.dispose();
-  }
-});
-
 /**
  * A Lod with a deferred impostor of a box above a coarser box. The impostor is the level's to free, once the Lod gives
  * it back to `unload`; `freed` settles then. Its material is then disposed only if every copy the Lod made
@@ -315,85 +133,53 @@ async function deferredImpostor() {
   return { lod, deferred, source, freed, material };
 }
 
-/** Whether `object`, the drawable a compile was asked for, holds an impostor card. */
+/** Whether `object` holds an impostor card. */
 const drawsImpostor = (object: Object3D) => object.getObjectsByProperty("isImpostorMesh", true).length > 0;
 
-it(
-  "draws the coarser level of a Lod until the finer one's compile finishes, and releases the finer one when disposed meanwhile",
-  async () => {
-    const { lod, deferred, source, freed, material } = await deferredImpostor();
-    const camera = new PerspectiveCamera(60, 1, 0.1, 100);
-    const scene = new Scene().add(lod);
-    let finish = () => {};
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
+it("draws the coarser level of a Lod until the finer one is built, and releases the finer one when disposed meanwhile", { timeout: GPU_TIMEOUT }, async () => {
+  const { lod, source, freed, material } = await deferredImpostor();
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100);
+  const scene = new Scene().add(lod);
+  const { made, release } = holdPipelines();
+  const disposed = vi.spyOn(source.geometry, "dispose");
+  const installed = vi.fn();
+  lod.addEventListener("levelschange", installed);
+  try {
+    await eventually(() => {
+      renderer.render(scene, camera);
+      expect(made).toHaveBeenCalled();
     });
-    let begin = () => {};
-    const started = new Promise<void>((resolve) => {
-      begin = resolve;
-    });
-    const disposed = vi.spyOn(source.geometry, "dispose");
-    const installed = vi.fn();
-    lod.addEventListener("levelschange", installed);
-    const original = renderer.compileAsync.bind(renderer);
-    try {
-      scene.updateMatrixWorld(true);
-      camera.updateMatrixWorld();
-      // Two renders: the first learns the renderer, the second tells the camera's context and starts the load; the
-      // updates that follow are the test's own.
-      for (let i = 0; i < 2; i++) renderer.render(scene, camera);
-      const update = lod.update.bind(lod);
-      vi.spyOn(lod, "update").mockImplementation(() => {});
-      await deferred.load();
-      vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
-        if (drawsImpostor(args[0])) begin();
-        await original(...args);
-        await gate;
-      });
-      // The updates once the load has landed start the level's compile.
-      update(camera);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      update(camera);
-      await started;
-      update(camera);
-      expect(installed).not.toHaveBeenCalled();
-      expect(lod.levels[0]?.object).toBeUndefined();
-      expect(lod.getLevelAt(0, camera)).toBe(1);
-      lod.dispose();
-      expect(disposed).not.toHaveBeenCalled();
-      finish();
-      await freed;
-      expect(installed).not.toHaveBeenCalled();
-      expect(drawsImpostor(lod)).toBe(false);
-      expect(material).toHaveBeenCalledOnce();
-    } finally {
-      finish();
-      vi.restoreAllMocks();
-      lod.dispose();
-    }
-  },
-  GPU_TIMEOUT,
-);
+    renderer.render(scene, camera);
+    expect(installed).not.toHaveBeenCalled();
+    expect(lod.levels[0]?.object).toBeUndefined();
+    expect(lod.getLevelAt(0, camera)).toBe(1);
+    expect(disposed).not.toHaveBeenCalled();
+    lod.dispose();
+    release();
+    await freed;
+    expect(installed).not.toHaveBeenCalled();
+    expect(drawsImpostor(lod)).toBe(false);
+    expect(material).toHaveBeenCalledOnce();
+  } finally {
+    release();
+    vi.restoreAllMocks();
+    lod.dispose();
+  }
+});
 
-it("leaves a deferred level of Lod unloaded and released when its compilation fails", { timeout: GPU_TIMEOUT }, async () => {
+it("leaves a deferred level of Lod unloaded and released when a pipeline of it fails", { timeout: GPU_TIMEOUT }, async () => {
   const { lod, freed, material } = await deferredImpostor();
   const camera = new PerspectiveCamera(60, 1, 0.1, 100);
   const scene = new Scene().add(lod);
-  const failure = new Error("test compile failure");
-  // Its impostor meshes draw its instance attributes, which must outlive the failure.
+  vi.spyOn(GPUDevice.prototype, "createRenderPipelineAsync").mockRejectedValue(new Error("test pipeline failure"));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  // The Lod's meshes draw its instance attributes, which must outlive the failure.
   const slots = vi.fn();
-  const compile = renderer.compileAsync.bind(renderer);
-  const compileAsync = vi.spyOn(renderer, "compileAsync").mockImplementation(async (...args) => {
-    const [object] = args;
-    if (!drawsImpostor(object)) return compile(...args);
-    const { matrices, colors } = instancesOf(object);
-    for (const attribute of [matrices, colors]) attribute.addEventListener("dispose", slots);
-    throw failure;
-  });
-  const report = vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const mesh of drawnMeshes(lod))
+    for (const attribute of [instancesOf(mesh).matrices, instancesOf(mesh).colors]) attribute.addEventListener("dispose", slots);
   try {
     renderer.render(scene, camera);
-    await expect(nextLevel(lod, camera)).rejects.toBe(failure);
+    await expect(nextLevel(lod, camera)).rejects.toThrow("render pipeline compilation failed");
     expect(lod.levels[0]?.object).toBeUndefined();
     expect(drawsImpostor(lod)).toBe(false);
     expect(material).not.toHaveBeenCalled();
@@ -404,8 +190,7 @@ it("leaves a deferred level of Lod unloaded and released when its compilation fa
     await freed;
     expect(material).toHaveBeenCalledOnce();
   } finally {
-    compileAsync.mockRestore();
-    report.mockRestore();
+    vi.restoreAllMocks();
     lod.dispose();
   }
 });
@@ -681,8 +466,7 @@ it(
     const geometries = (lod: Lod) => lod.children.flatMap((child) => (child instanceof Mesh && buffers.has(child.geometry.index) ? [child.geometry] : []));
     const destroyed = vi.spyOn(renderer.info, "destroyAttribute");
     try {
-      await nextLevel(near, camera);
-      await nextLevel(far, camera);
+      await Promise.all([nextLevel(near, camera), nextLevel(far, camera)]);
       const drawn = geometries(far);
       far.position.z = -40;
       await eventually(async () => {

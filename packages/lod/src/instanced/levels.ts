@@ -7,7 +7,7 @@ import { has } from "../levels/draw.js";
 import type { DrawnInstances } from "../levels/fade.js";
 import type { PreparedLevel } from "../levels/manager.js";
 import type { IndirectDraw, InstanceLists } from "./sort.js";
-import { freeMesh, levelMeshes, partsOf, showMesh, type LevelMeshes, type Part } from "./meshes.js";
+import { drawInstances, freeMesh, levelMeshes, partsOf, showMesh, type LevelMeshes, type Part } from "./meshes.js";
 import type { InstanceShape } from "./shape.js";
 
 /** What a Lod's level meshes draw with: its shape, lists and the instances they draw. */
@@ -101,24 +101,27 @@ export class MeshesByLevel {
     });
   }
 
-  /** Level meshes of `loaded`, level `index`'s object, staged for compiling. */
+  /** Level meshes of `loaded`, level `index`'s object, in the Lod, drawing nothing until they join. */
   prepare(index: number, loaded: Object3D): PreparedLevel {
     const level = at(this.levels, index);
     const object = loaded.clone();
     if (level.box) prepareBounds(object, level.box);
     const made = this.meshesOf(partsOf(object, index));
-    const staged = new Object3D();
-    for (const mesh of made.meshes) staged.add(mesh);
+    for (const mesh of made.meshes) this.parent.add(mesh);
     return {
-      object: staged,
+      meshes: made.meshes,
       join: () => {
         level.object = object;
         this.byLevel[index] = made;
-        for (const mesh of made.meshes) this.parent.add(mesh);
+        // The instances' attributes may have been replaced since.
+        drawInstances(made.meshes, this.drawing.drawn);
         this.placeDraws();
       },
       discard: () => {
-        for (const mesh of made.meshes) freeMesh(mesh);
+        for (const mesh of made.meshes) {
+          mesh.removeFromParent();
+          freeMesh(mesh);
+        }
         disposeCopies(object);
       },
     };

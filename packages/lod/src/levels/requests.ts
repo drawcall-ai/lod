@@ -1,12 +1,14 @@
-import type { Camera, Renderer, Scene } from "three/webgpu";
-import { busy, inShadowMap } from "./renderer.js";
-import type { CameraRenders } from "./cameras.js";
+import type { Camera, Renderer } from "three/webgpu";
+import { busy } from "./renderer.js";
 
-/** A camera's last request, the round it was made in and, a shadow map's, the renderer's frame. */
+/** The rounds a shadow map's request counts for, ten seconds at 60 fps: a light may redraw its map seldom. */
+const SHADOW_ROUNDS = 600;
+
+/** A camera's last request, the round it was made in, and whether it is a shadow map's. */
 interface Request {
   levels: number;
   round: number;
-  frame: number | null;
+  shadow: boolean;
 }
 
 /**
@@ -26,43 +28,31 @@ export class CameraRequests {
   constructor(
     /** The renderer drawing the Lod. */
     private readonly renderer: Renderer,
-    /** What renders told of the cameras that drew the Lod. */
-    private readonly seen: CameraRenders,
   ) {}
 
   /**
-   * `camera`, a shadow map's when `shadow`, rendering `scene`, wants the levels of the bits `wanted`: note it, drop the
-   * cameras that stopped rendering the Lod, and answer the renderer's frame.
+   * `camera`, a shadow map's when `shadow`, wants the levels of the bits `wanted`: note it, drop the cameras that
+   * stopped rendering the Lod, and answer the renderer's frame.
    */
-  set(scene: Scene, camera: Camera, wanted: number, shadow: boolean): number {
-    this.see(scene, camera);
-    for (const [other, request] of this.requests) if (!this.fresh(other, request)) this.requests.delete(other);
+  set(camera: Camera, wanted: number, shadow: boolean): number {
+    if (!shadow && busy(this.renderer)) this.count(camera);
+    for (const [other, request] of this.requests) if (!this.fresh(request)) this.requests.delete(other);
     let request = this.requests.get(camera);
-    if (!request) this.requests.set(camera, (request = { levels: 0, round: this.round, frame: null }));
+    if (!request) this.requests.set(camera, (request = { levels: 0, round: this.round, shadow }));
     request.round = this.round;
     const frame = this.renderer.info.frame;
-    request.frame = shadow ? frame : null;
     if (!shadow) this.cameraFrame = frame;
     request.levels = wanted;
     return frame;
   }
 
-  /** Note what a render of `scene` with `camera` tells: nothing outside the renderer's renders. */
-  private see(scene: Scene, camera: Camera): void {
-    const { renderer } = this;
-    if (!busy(renderer)) return;
-    this.seen.note(renderer, scene, camera);
-    if (inShadowMap(scene)) return;
+  /** Count a render with `camera` in the round under way, or the next. */
+  private count(camera: Camera): void {
     if (this.inRound.has(camera)) {
       this.round++;
       this.inRound.clear();
     }
     this.inRound.add(camera);
-  }
-
-  /** The cameras still rendering the Lod. */
-  cameras(): Camera[] {
-    return [...this.requests].flatMap(([camera, request]) => (this.fresh(camera, request) ? [camera] : []));
   }
 
   /**
@@ -71,29 +61,20 @@ export class CameraRequests {
    */
   needed(): number {
     let bits = 0;
-    for (const [camera, request] of this.requests) if (this.fresh(camera, request)) bits |= request.levels;
+    for (const request of this.requests.values()) if (this.fresh(request)) bits |= request.levels;
     return bits;
   }
 
-  /**
-   * Whether `camera` still renders the Lod: it updated it in the current or last round, or it is a shadow map's whose
-   * target is not disposed (see `fresh`).
-   */
+  /** Whether `camera` still renders the Lod (see `fresh`). */
   rendering(camera: Camera): boolean {
     const request = this.requests.get(camera);
-    return request !== undefined && this.fresh(camera, request);
+    return request !== undefined && this.fresh(request);
   }
 
   /**
-   * Whether `camera`'s `request` still counts: made in the current or last round, or a shadow map's while its map's
-   * target is not disposed, as the scene's cameras draw what its last update filled however seldom it is redrawn
-   * (three redraws a map whose `autoUpdate` is off only when asked). A shadow map's made this frame counts too, before
-   * a render notes its target: three draws a map at most once a frame, so a camera rendered again in the frame draws
-   * the map the update filled.
+   * Whether `request` still counts: made in the current or last round, or a shadow map's in the last SHADOW_ROUNDS.
    */
-  private fresh(camera: Camera, request: Request): boolean {
-    if (request.round >= this.round - 1) return true;
-    if (request.frame === null) return false;
-    return request.frame === this.renderer.info.frame || this.seen.drawsShadowMap(camera);
+  private fresh(request: Request): boolean {
+    return request.round >= this.round - (request.shadow ? SHADOW_ROUNDS : 1);
   }
 }

@@ -185,8 +185,8 @@ function levelMesh({ template, placement, group, level }: Part, own: () => reado
   const bind = ({ args, offsets }: Bound) => mesh.geometry.setIndirect(args, offsets);
   const before = mesh.onBeforeRender;
   const after = mesh.onAfterRender;
-  // Each camera draws the instances in its own lists. A level compiling to join draws nothing yet: its pipelines do not
-  // depend on the indirect draw.
+  // Each camera draws the instances in its own lists. A level being warmed draws nothing yet: its pipelines do not depend
+  // on the indirect draw.
   mesh.onBeforeRender = (renderer, scene, camera, geometry, material, drawn) => {
     before.call(mesh, renderer, scene, camera, geometry, material, drawn);
     const draws = own();

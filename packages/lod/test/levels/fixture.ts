@@ -1,4 +1,5 @@
-import { Box3, type LoadingManager } from "three/webgpu";
+import { Box3, BoxGeometry, Mesh, MeshStandardNodeMaterial, type LoadingManager } from "three/webgpu";
+import { vec3 } from "three/tsl";
 import { vi } from "vitest";
 import { box } from "../box.js";
 
@@ -34,4 +35,24 @@ export function gatedBox() {
     return box();
   });
   return { level: { load, maxPixels: Infinity, box: new Box3().setFromArray([-1, -1, -1, 1, 1, 1]) }, load, release };
+}
+
+/** A box named `name` whose shaders no other object shares, so that its pipelines are its own to make. */
+export function freshBox(name: string): Mesh {
+  const material = Object.assign(new MeshStandardNodeMaterial(), { name });
+  material.emissiveNode = vec3(Math.random(), Math.random(), 1);
+  return Object.assign(new Mesh(new BoxGeometry(2, 2, 2), material), { name });
+}
+
+/** Hold the pipelines made asynchronously from now on for materials named `name`, or for all, until `release`; vi.restoreAllMocks ends it. */
+export function holdPipelines(name = "") {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const create = GPUDevice.prototype.createRenderPipelineAsync;
+  const made = vi.spyOn(GPUDevice.prototype, "createRenderPipelineAsync").mockImplementation(async function (this: GPUDevice, descriptor) {
+    const pipeline = await create.call(this, descriptor);
+    if (descriptor.label?.includes(name)) await gate;
+    return pipeline;
+  });
+  return { made, release };
 }

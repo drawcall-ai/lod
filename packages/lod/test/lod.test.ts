@@ -96,7 +96,7 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
     try {
       // 5 px tall: the empty level, which draws nothing; 20 px on a target four times as tall: the source.
       await renderSorted(lod, camera);
-      expect(await distances(lod, camera)).toEqual([[]]);
+      expect(drawnMeshes(lod).map(({ visible }) => visible)).toEqual([false]);
       await draw(new Scene().add(lod), camera);
       expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(5))]]);
     } finally {
@@ -352,7 +352,7 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
     }
   });
 
-  it("holds a shadow map's lists however seldom the map is redrawn, until its target is disposed", async () => {
+  it("holds a shadow map's lists however seldom the map is redrawn, until its light is long gone", async () => {
     const lod = lodOf([{ object: box("source") }], onAxis([distanceAt(50)]));
     const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
     lod.traverse((node) => (node.castShadow = true));
@@ -371,10 +371,8 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
       expect(first).not.toBeNull();
       expect(listsOf()).toBe(first);
       expect(await distances(lod, sun.shadow.camera)).toEqual([[Math.round(distanceAt(50))]]);
-      // Its target disposed, the map draws nothing: the next render gives its lists back. That render leaves out the
-      // ground, whose material would sample the destroyed map.
-      sun.shadow.dispose();
-      await render(new Scene().add(lod), camera, SIZE);
+      const unlit = new Scene().add(lod);
+      for (let frame = 0; frame < 700; frame++) renderer.render(unlit, camera);
       expect(listsOf).toThrow(/not sorted yet/);
     } finally {
       dispose();
@@ -698,14 +696,8 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
       if (armed && updated === sun.shadow.camera) now += ARRIVAL_MS;
       update(updated);
     });
-    const compile = renderer.compileAsync.bind(renderer);
-    let fineCompiled = false;
-    vi.spyOn(renderer, "compileAsync").mockImplementation(async (object, ...rest) => {
-      await compile(object, ...rest);
-      if (object.name === "fine") fineCompiled = true;
-    });
     try {
-      // On the canvas throughout: a target of its own for each render would compile the levels for it again.
+      // On the canvas throughout: a target of its own for each render would build the levels for it again.
       await eventually(() => {
         renderer.render(scene, camera);
         expect(lod.levels[1]?.object).toBeDefined();
@@ -713,9 +705,13 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
       release();
       await eventually(() => {
         renderer.render(scene, camera);
-        expect(fineCompiled).toBe(true);
+        expect(lod.children.some(({ name }) => name === "fine")).toBe(true);
       });
-      // The fine level is ready, waiting for the fade.
+      for (let frame = 0; frame < 30; frame++) {
+        renderer.render(scene, camera);
+        await new Promise(requestAnimationFrame);
+      }
+      // The fine level is built, waiting for the fade.
       expect(lod.levels[0]?.object).toBeUndefined();
       // A frame of its own: shadow maps render once per animation frame.
       await new Promise(requestAnimationFrame);

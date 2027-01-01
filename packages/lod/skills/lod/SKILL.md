@@ -61,7 +61,7 @@ To serve the app from a sub-path, give the managers of its loaders a URL modifie
 
 ## Adjust and dispose levels
 
-Set shadows and add effects in the loader's `onLevel`, before a level compiles. Set colours in the source instead: what `onLevel` tints on a mesh, an impostor baked from the source does not show. Levels draw with copies of their materials, so drive later changes through TSL uniforms the copies share, and a custom material class must carry its state in `copy`.
+Set shadows and add effects in the loader's `onLevel`, before a level's draws build. Set colours in the source instead: what `onLevel` tints on a mesh, an impostor baked from the source does not show. Levels draw with copies of their materials, so drive later changes through TSL uniforms the copies share, and a custom material class must carry its state in `copy`.
 
 A source material with nodes stores only with `dropNodes: true`; add the nodes back in `onLevel`.
 

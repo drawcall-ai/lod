@@ -220,7 +220,7 @@ describe("CachedLodLoader", () => {
       expect(freed).not.toHaveBeenCalled();
       expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
       second.dispose();
-      // Once its compiles have finished, the last Lod gives the simplified level back, freeing its geometry and material.
+      // Once what it was preparing has settled, the last Lod gives the simplified level back, freeing its geometry and material.
       await eventually(() => expect(freed).toHaveBeenCalledTimes(2));
       third.forceLevel = 1;
       third.position.z = -4;
