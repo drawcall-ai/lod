@@ -1,16 +1,24 @@
 import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawcall/glts";
-import { CachedLodLoader, Lod } from "@drawcall/lod";
+import { CachedLodLoader, Foliage, Lod } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 import { plantLevel } from "../plant.ts";
 
 loadingManager.addHandler(/\.glts$/i, gltsLoader);
-const loader = new CachedLodLoader(loadingManager, { onLevel: (object) => plantLevel(object, true) });
+const loader = new CachedLodLoader(loadingManager, {
+  onLevel: (object) => {
+    plantLevel(object, true);
+    // The mesh models each leaf's outline: drawn whole, a GPU need not shade the leaves that others hide.
+    object.traverse((node) => {
+      if (node instanceof THREE.Mesh && node.material instanceof Foliage) Object.assign(node.material, { alphaTest: 0, alphaToCoverage: false });
+    });
+  },
+});
 const levels = await loader.loadAsync({
   url: "./source.glts",
   levels: [
     { type: "simplify", ratio: 0.1, maxPixels: 1600 },
     // Match leaf coverage to the multisampled scene.
-    { type: "impostor", layout: "hemi", maxPixels: 277, resolution: 512, frames: 8, supersample: "msaa", draw: { parallax: 1 } },
+    { type: "impostor", layout: "hemi", maxPixels: 277, resolution: 512, frames: 8, supersample: "msaa", draw: { depth: "card", parallax: 1 } },
     { type: "impostor", layout: "hemi", maxPixels: 107, resolution: 128, frames: 8, draw: { depth: "card", parallax: 0 } },
     { type: "impostor", layout: "hemi", maxPixels: 13, resolution: 16, frames: 8, draw: { depth: "card", parallax: 0 } },
   ],
