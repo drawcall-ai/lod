@@ -6,8 +6,9 @@ import { BLOCK, HERO_VARIANT, VARIANTS } from "./layout.ts";
 import { canopy, SINK, TOP } from "./block/shapes.ts";
 
 // A corn plant, ?variant=0 to 3, or with ?variant=2&hero=1 the plant the city's tour ends at, with every leaf in
-// detail. Field plants switch to one baked low-poly mesh, keeping the gaps between leaves. The single hero uses a
-// whole-plant impostor at that distance. Field blocks take over below 250 px. Only the source casts shadows.
+// detail. Near, each draws a stored copy of its source: painting the source's maps takes a page half a second. Field
+// plants switch to one baked low-poly mesh, keeping the gaps between leaves. The single hero uses a whole-plant
+// impostor at that distance. Field blocks take over below 250 px. Only the near level casts shadows.
 //
 // With ?block=0 to 3, a block of corn field of that design as a field draws it beyond its plants, baked from
 // block/source.glts's plants onto block/low.glts's shell, at 256 px near and 64 px far: after an empty level 0, where
@@ -36,7 +37,7 @@ async function plant(): Promise<Lod> {
     onLevel: (object, index) => {
       object.traverse((node) => {
         if (!(node instanceof THREE.Mesh)) return;
-        if (index > 0) node.castShadow = false;
+        if (index > 1) node.castShadow = false;
         for (const material of [node.material].flat()) material.shadowSide = THREE.DoubleSide;
       });
     },
@@ -46,6 +47,7 @@ async function plant(): Promise<Lod> {
       plants.loadAsync({
         url: "./source.glts?variant=0",
         levels: [
+          { type: "simplify", ratio: 1, maxPixels: Infinity },
           { type: "baked", ratio: 0.1, textureSize: 512, maxPixels: 1000 },
           { type: "empty", maxPixels: 250 },
         ],
@@ -54,6 +56,7 @@ async function plant(): Promise<Lod> {
       plants.loadAsync({
         url: "./source.glts?variant=1",
         levels: [
+          { type: "simplify", ratio: 1, maxPixels: Infinity },
           { type: "baked", ratio: 0.1, textureSize: 512, maxPixels: 1000 },
           { type: "empty", maxPixels: 250 },
         ],
@@ -62,6 +65,7 @@ async function plant(): Promise<Lod> {
       plants.loadAsync({
         url: "./source.glts?variant=2",
         levels: [
+          { type: "simplify", ratio: 1, maxPixels: Infinity },
           { type: "baked", ratio: 0.1, textureSize: 512, maxPixels: 1000 },
           { type: "empty", maxPixels: 250 },
         ],
@@ -70,6 +74,7 @@ async function plant(): Promise<Lod> {
       plants.loadAsync({
         url: "./source.glts?variant=3",
         levels: [
+          { type: "simplify", ratio: 1, maxPixels: Infinity },
           { type: "baked", ratio: 0.1, textureSize: 512, maxPixels: 1000 },
           { type: "empty", maxPixels: 250 },
         ],
@@ -78,6 +83,7 @@ async function plant(): Promise<Lod> {
       plants.loadAsync({
         url: "./source.glts?variant=2&hero=1",
         levels: [
+          { type: "simplify", ratio: 1, maxPixels: Infinity },
           { type: "impostor", layout: "hemi", maxPixels: 1000, resolution: 256, frames: 8, draw: { parallax: 0 } },
           { type: "empty", maxPixels: 250 },
         ],
