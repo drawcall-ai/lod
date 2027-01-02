@@ -17,7 +17,7 @@ export class Mirror {
   constructor(private readonly source: InstancedBufferAttribute) {
     const { array, count, itemSize } = source;
     const floats = itemSize === 3 ? 4 : itemSize;
-    // No instances still take room for one: WebGPU binds no empty buffer, and a level compiles before any are added.
+    // No instances still take room for one: WebGPU binds no empty buffer, and a level builds before any are added.
     const own = itemSize === 3 || count === 0;
     this.attribute = new StorageInstancedBufferAttribute(own ? new Float32Array(Math.max(count, 1) * floats) : array, floats);
     if (itemSize === 3) this.pad(0, count);

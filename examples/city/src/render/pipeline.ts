@@ -30,6 +30,9 @@ export class Pipeline {
   private readonly target = new THREE.RenderTarget(1, 1, {
     // Thin leaves and distant crowns use alpha to coverage as the camera moves.
     samples: 4,
+    // Only the resolved frame is read, so a tiled GPU need not write the samples out of its tiles.
+    storeMultisampledColorBuffer: false,
+    storeMultisampledDepthBuffer: false,
     type: THREE.HalfFloatType,
     depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
   });

@@ -58,10 +58,11 @@ import { InstanceShape } from "./instanced/shape.js";
  * error. A nested render with a camera that the outer render also draws with replaces that camera's instances, so
  * exclude the Lod from it with camera layers.
  *
- * Levels draw with copies of their meshes, children of the Lod on its layers, each with its template's renderOrder,
- * castShadow and receiveShadow; the Lod sets their `visible`, so hide the Lod itself. Levels hold static meshes with node
- * materials or supported built-in ones: skinned meshes, InstancedMeshes, lines, points, sprites, LODs and
- * ShaderMaterials are refused. Build a new Lod after adding or moving meshes within a level.
+ * Levels draw with copies of their meshes, children of the Lod on its layers, each with its template's castShadow,
+ * receiveShadow and renderOrder, at which opaque near levels draw before far ones; the Lod sets their `visible`, so hide
+ * the Lod itself. Levels hold static meshes with node materials or supported built-in ones: skinned meshes,
+ * InstancedMeshes, lines, points, sprites, LODs and ShaderMaterials are refused. Build a new Lod after adding or moving
+ * meshes within a level.
  */
 export class Lod extends Object3D<LodEventMap> {
   /** Multiplies every measured height: below 1, cheaper levels take over sooner. */
@@ -138,7 +139,7 @@ export class Lod extends Object3D<LodEventMap> {
   }
 
   /**
-   * Whether levels a camera needs were missing, compiling or fading in when it last rendered: once false, that frame
+   * Whether levels a camera needs were missing, arriving or fading in when it last rendered: once false, that frame
    * showed the Lod complete. Never while it is hidden or in no Scene, as no camera waits for it then.
    */
   get pending(): boolean {
@@ -208,15 +209,12 @@ export class Lod extends Object3D<LodEventMap> {
     const encoded = new EncodedLevels(this.levels, empty, "Lod");
     const drawFor = (renderer: unknown, camera: Camera) => this.built.loads.guard(() => sortDue(this.see(renderer), camera));
     const meshes = new MeshesByLevel(this, this.levels, drawing, this.bounds, drawFor);
-    // Its sorts show them.
-    meshes.show(0);
     const loads = new LodLevelLoadManager(
       this,
       `Lod ${this.uuid}`,
       inputs,
       encoded.get(null, true),
       (level, loaded) => meshes.prepare(level, loaded),
-      (level) => meshes.of(level),
       (level) => meshes.remove(level),
     );
     return { ...drawing, meshes, loads, encoded };
@@ -235,7 +233,7 @@ export class Lod extends Object3D<LodEventMap> {
     if (loads.renderer) throw new Error("Lod: apply wind before the first render");
     if (shape.sway) throw new Error("Lod: wind is already applied");
     shape.wind(breeze, amplitude, anchorY);
-    meshes.sway();
+    meshes.remake();
     this.refresh();
   }
 
@@ -303,10 +301,10 @@ export class Lod extends Object3D<LodEventMap> {
     lists.prune(camera, (other) => loads.rendering(other));
     const { loaded, before, progress } = loads;
     // Three projects this Lod's children for the camera after this update.
-    const { shown, only } = shownBy(view.seen, levels, encoded, { loaded, before, progress });
+    const { shown, fading, only } = shownBy(view.seen, levels, encoded, { loaded, before, progress });
     // A shadow map uses the levels it casts with; what a camera uses, its manager counts as it requests them.
     if (shadow) loads.usage.use(shown & meshes.casting());
-    meshes.show(shown);
+    meshes.show(shown, fading);
     if (!shown) return;
     lists.sort(renderer, camera, {
       ...local,
@@ -397,7 +395,7 @@ export class Lod extends Object3D<LodEventMap> {
   }
 
   /**
-   * Release its buffers and what it made of its levels, once nothing it prepares or compiles still uses them, and give
+   * Release its buffers and what it made of its levels, once nothing it prepares still uses them, and give
    * each object a load made back to its level's `unload`. Objects you give, its attributes among them, and those a load
    * without an `unload` makes are yours to dispose; CachedLodLoader frees its own (see `CachedLodLoader.loadAsync`). The
    * GPU buffers it drew their geometries with, and what three keeps of the meshes it drew them with, this Lod among it,

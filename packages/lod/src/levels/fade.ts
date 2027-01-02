@@ -64,7 +64,7 @@ export interface InstanceSlots {
   readonly indices: StorageBufferAttribute;
   /** its signed fade */
   readonly fades: StorageBufferAttribute;
-  /** One indirect draw per mesh of the Lod, in the order of its meshes. */
+  /** The indirect draws of the Lod's meshes, in the order of their lists (see `IndirectDraw`). */
   readonly draws: DrawRange;
 }
 
@@ -79,7 +79,7 @@ export interface FadeSource {
   /** per camera, the instance and signed fade of each slot; null for an ImpostorMesh outside a Lod, drawn whole */
   slots: ((camera: Camera) => InstanceSlots | null) | null;
   /** one instance's bounding radius in its own space */
-  radius: number;
+  readonly radius: number;
   /** The instances it draws. */
   readonly instances: DrawnInstances;
   /**

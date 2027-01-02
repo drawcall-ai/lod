@@ -30,12 +30,13 @@ export class Casters {
     this.meshes = this.meshes.filter(({ mesh }) => mesh.parent !== null);
     root.updateMatrixWorld(true);
     root.traverse((node) => {
-      if (!(node instanceof THREE.Mesh) || this.seen.has(node)) return;
+      if (!(node instanceof THREE.Mesh) || !node.castShadow || this.seen.has(node)) return;
+      const radius = ownRadius(node);
+      if (radius === undefined) return;
       this.seen.add(node);
-      if (!node.castShadow) return;
       castBothSides(node);
       const scale = node.matrixWorld.getMaxScaleOnAxis();
-      this.meshes.push({ mesh: node, size: 2 * ownRadius(node) * scale });
+      this.meshes.push({ mesh: node, size: 2 * radius * scale });
     });
   }
 
@@ -54,9 +55,9 @@ export class Casters {
  * The bounding radius of `mesh`'s geometry alone: for a Lod's level mesh, in an instance's space, else in its own. A Lod
  * bounds its level meshes' geometry by all their instances (an impostor's cards keep their own), so those are measured
  * from the vertices they share with a level object's mesh, scaled by the largest placement of such a mesh in an
- * instance.
+ * instance. Undefined for a mesh of a level still arriving, which no level object shares yet.
  */
-function ownRadius(mesh: THREE.Mesh): number {
+function ownRadius(mesh: THREE.Mesh): number | undefined {
   const { parent } = mesh;
   if (!(parent instanceof Lod) || "isImpostorMesh" in mesh) return sphereOf(mesh.geometry, mesh.name).radius;
   // The Lod's sentinel, the one mesh of its own not drawing a level, bounds all the instances: measured as it is.
@@ -72,7 +73,7 @@ function ownRadius(mesh: THREE.Mesh): number {
       scale = Math.max(scale, outside.clone().multiply(node.matrixWorld).getMaxScaleOnAxis());
     });
   }
-  if (scale === 0) throw new Error(`${mesh.name}: no level of its Lod draws it`);
+  if (scale === 0) return undefined;
   // (CPU only: never drawn, so it holds no GPU buffers to dispose)
   return sphereOf(new THREE.BufferGeometry().setAttribute("position", position), mesh.name).radius * scale;
 }
@@ -94,7 +95,7 @@ function shown(mesh: THREE.Mesh): boolean {
  * Draw both sides of `root`'s faces into the shadow maps. three's default, back faces
  * only, leaks light wherever a model is open: under eaves, through window reveals into
  * the rooms, as thin lit lines across the shadows of houses. A LOD level gets it as it
- * arrives (see loading.ts), before its shadow draws compile: they depend on it.
+ * arrives (see loading.ts), before its shadow draws build: they depend on it.
  */
 export function castBothSides(root: THREE.Object3D): void {
   root.traverse((node) => {

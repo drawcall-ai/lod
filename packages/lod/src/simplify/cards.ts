@@ -31,7 +31,7 @@ export function decimateCards(indices: Uint32Array, positions: Float32Array, rat
   const centre = Array.from({ length: count }, () => new Vector3());
   const corners = new Uint32Array(count);
   card.forEach((c, t) => {
-    area[c] = (area[c] ?? 0) + triangleArea(positions, 3, indices, t * 3);
+    area[c] = (area[c] ?? 0) + triangleArea(positions, indices, t * 3);
     for (let k = 0; k < 3; k++) at(centre, c).add(point.fromArray(positions, corner(t, k) * 3));
     corners[c] = (corners[c] ?? 0) + 3;
   });

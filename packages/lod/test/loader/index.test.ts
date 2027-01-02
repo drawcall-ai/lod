@@ -70,6 +70,11 @@ describe("CachedLodLoader", () => {
     new Lod(changed).dispose();
   });
 
+  it("names an empty source as what fails to load", async () => {
+    const request: LodRequest = { source: () => new Group(), levels: [{ type: "empty", maxPixels: 1 }] };
+    await expect(new CachedLodLoader(new LoadingManager()).loadAsync(request)).rejects.toThrow("no visible geometry");
+  });
+
   it("describes a prebuilt impostor at its measured sharpness before loading it", { timeout: GPU_TIMEOUT }, async () => {
     class BuildLoader extends CachedLodLoader {
       protected override readonly buildsAll = true;
@@ -215,7 +220,7 @@ describe("CachedLodLoader", () => {
       expect(freed).not.toHaveBeenCalled();
       expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
       second.dispose();
-      // Once its compiles have finished, the last Lod gives the simplified level back, freeing its geometry and material.
+      // Once what it was preparing has settled, the last Lod gives the simplified level back, freeing its geometry and material.
       await eventually(() => expect(freed).toHaveBeenCalledTimes(2));
       third.forceLevel = 1;
       third.position.z = -4;

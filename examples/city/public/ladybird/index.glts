@@ -2,8 +2,8 @@ import { gltsLoader, isPreview, loadingManager, onDispose, scene } from "@drawca
 import { CachedLodLoader, Lod } from "@drawcall/lod";
 import * as THREE from "three/webgpu";
 
-// A seven-spot ladybird at levels of detail: source.glts, then an impostor, gone below 2 px. Every level casts with
-// both sides of its faces.
+// A seven-spot ladybird at levels of detail: a stored copy of source.glts, whose maps take a page half a second to
+// paint, then an impostor, gone below 2 px. Every level casts with both sides of its faces.
 loadingManager.addHandler(/\.glts$/i, gltsLoader);
 const loader = new CachedLodLoader(loadingManager, {
   onLevel: (object) =>
@@ -14,6 +14,7 @@ const loader = new CachedLodLoader(loadingManager, {
 const levels = await loader.loadAsync({
   url: "./source.glts",
   levels: [
+    { type: "simplify", ratio: 1, maxPixels: Infinity },
     { type: "impostor", maxPixels: 20, resolution: 64 },
     { type: "empty", maxPixels: 2 },
   ],

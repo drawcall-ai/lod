@@ -10,8 +10,10 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshBasicNodeMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   NodeMaterial,
+  type Material,
   OrthographicCamera,
   PlaneGeometry,
   PerspectiveCamera,
@@ -96,7 +98,7 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
     try {
       // 5 px tall: the empty level, which draws nothing; 20 px on a target four times as tall: the source.
       await renderSorted(lod, camera);
-      expect(await distances(lod, camera)).toEqual([[]]);
+      expect(drawnMeshes(lod).map(({ visible }) => visible)).toEqual([false]);
       await draw(new Scene().add(lod), camera);
       expect(await distances(lod, camera)).toEqual([[Math.round(distanceAt(5))]]);
     } finally {
@@ -120,6 +122,34 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
     expect(simplified?.find((slot) => slot.distance === d[1])?.fade).toBeCloseTo(0.5, 2);
     expect(simplified?.find((slot) => slot.distance === d[2])?.fade).toBe(0);
     lod.dispose();
+  });
+
+  it("discards for a fade only in the draws of fading instances", async () => {
+    const { lod, camera } = boxesAtHeights([100, 40 * (1 - Lod.fade / 2)]);
+    await renderSorted(lod, camera);
+    const masked = drawnMeshes(lod).map(({ material }) => [material].flat().map((drawn) => "maskNode" in drawn && drawn.maskNode !== null));
+    expect(masked).toEqual([
+      [false, true],
+      [false, true],
+      [false, true],
+    ]);
+    const fading = (await sortedLists(lod, camera)).map((list) => list.map(({ fade }) => fade !== 0));
+    expect(fading).toEqual([[false, true], [true], []]);
+    lod.dispose();
+  });
+
+  it("draws near levels first, but transparent ones in three's order", () => {
+    const orders = (material: Material) => {
+      const mesh = () => new Mesh(new BoxGeometry(), material);
+      const lod = lodOf([{ object: mesh() }, { object: mesh() }], 1);
+      const order = drawnMeshes(lod).map(({ renderOrder }) => renderOrder);
+      lod.dispose();
+      return order;
+    };
+    const [near = 0, far = 0] = orders(new MeshBasicMaterial());
+    expect(near).toBeLessThan(far);
+    expect(new Set(orders(new MeshBasicMaterial({ transparent: true }))).size).toBe(1);
+    expect(new Set(orders(new MeshPhysicalMaterial({ transmission: 1 }))).size).toBe(1);
   });
 
   it("reports the level drawing most of each instance's pixels, and carries colours with the instances", async () => {
@@ -325,7 +355,7 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
     }
   });
 
-  it("holds a shadow map's lists however seldom the map is redrawn, until its target is disposed", async () => {
+  it("holds a shadow map's lists however seldom the map is redrawn, until its light is long gone", async () => {
     const lod = lodOf([{ object: box("source") }], onAxis([distanceAt(50)]));
     const camera = new PerspectiveCamera(60, 1, 0.1, 1e5);
     lod.traverse((node) => (node.castShadow = true));
@@ -344,10 +374,8 @@ describe("a Lod in shadow maps", { timeout: GPU_TIMEOUT }, () => {
       expect(first).not.toBeNull();
       expect(listsOf()).toBe(first);
       expect(await distances(lod, sun.shadow.camera)).toEqual([[Math.round(distanceAt(50))]]);
-      // Its target disposed, the map draws nothing: the next render gives its lists back. That render leaves out the
-      // ground, whose material would sample the destroyed map.
-      sun.shadow.dispose();
-      await render(new Scene().add(lod), camera, SIZE);
+      const unlit = new Scene().add(lod);
+      for (let frame = 0; frame < 700; frame++) renderer.render(unlit, camera);
       expect(listsOf).toThrow(/not sorted yet/);
     } finally {
       dispose();
@@ -671,14 +699,8 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
       if (armed && updated === sun.shadow.camera) now += ARRIVAL_MS;
       update(updated);
     });
-    const compile = renderer.compileAsync.bind(renderer);
-    let fineCompiled = false;
-    vi.spyOn(renderer, "compileAsync").mockImplementation(async (object, ...rest) => {
-      await compile(object, ...rest);
-      if (object.name === "fine") fineCompiled = true;
-    });
     try {
-      // On the canvas throughout: a target of its own for each render would compile the levels for it again.
+      // On the canvas throughout: a target of its own for each render would build the levels for it again.
       await eventually(() => {
         renderer.render(scene, camera);
         expect(lod.levels[1]?.object).toBeDefined();
@@ -686,9 +708,13 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
       release();
       await eventually(() => {
         renderer.render(scene, camera);
-        expect(fineCompiled).toBe(true);
+        expect(lod.children.some(({ name }) => name === "fine")).toBe(true);
       });
-      // The fine level is ready, waiting for the fade.
+      for (let frame = 0; frame < 30; frame++) {
+        renderer.render(scene, camera);
+        await new Promise(requestAnimationFrame);
+      }
+      // The fine level is built, waiting for the fade.
       expect(lod.levels[0]?.object).toBeUndefined();
       // A frame of its own: shadow maps render once per animation frame.
       await new Promise(requestAnimationFrame);
@@ -698,7 +724,8 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
       expect(lod.levels[0]?.object).toBeUndefined();
       // The coarse level draws both while the fine one waits.
       expect(await distances(lod, camera)).toEqual([[5, 1000]]);
-      // The camera's next update joins it.
+      // The camera's update in the next frame joins it.
+      await new Promise(requestAnimationFrame);
       renderer.render(scene, camera);
       expect(lod.levels[0]?.object).toBeDefined();
     } finally {
@@ -818,15 +845,23 @@ describe("a Lod's shaders", { timeout: GPU_TIMEOUT }, () => {
     const camera = new PerspectiveCamera(60, 1, 0.1, 100);
     camera.position.z = 5;
     await render(scene, camera);
-    const draw = must(drawnMeshes(first)[0]);
-    const before = await renderer.debug.getShaderAsync(scene, camera, draw);
+    /** The shaders of `lod`'s settled instances: three finds a mesh's by its one material. */
+    const shadersOf = async (lod: Lod) => {
+      const mesh = must(drawnMeshes(lod)[0]);
+      const { material } = mesh;
+      mesh.material = must([material].flat()[0]);
+      const shaders = await renderer.debug.getShaderAsync(scene, camera, mesh);
+      mesh.material = material;
+      return shaders;
+    };
+    const before = await shadersOf(first);
     // Unrelated asynchronous asset arrivals allocate nodes between equivalent Lods.
     for (let i = 0; i < 23; i++) uniform(i);
     const second = lodOf([{ object: box() }], 17);
     scene.add(second);
     try {
       await render(scene, camera);
-      const after = await renderer.debug.getShaderAsync(scene, camera, must(drawnMeshes(second)[0]));
+      const after = await shadersOf(second);
       expect(before.vertexShader).toContain("lodInstanceMatrices");
       expect(after.vertexShader).toBe(before.vertexShader);
       expect(after.fragmentShader).toBe(before.fragmentShader);

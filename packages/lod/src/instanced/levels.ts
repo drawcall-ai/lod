@@ -4,10 +4,10 @@ import { prepareBounds } from "../levels/bounds.js";
 import { disposeCopies } from "../dispose.js";
 import type { ThresholdedLevel } from "../levels/index.js";
 import { has } from "../levels/draw.js";
-import { fadeSourceOf, type DrawnInstances } from "../levels/fade.js";
+import type { DrawnInstances } from "../levels/fade.js";
 import type { PreparedLevel } from "../levels/manager.js";
 import type { IndirectDraw, InstanceLists } from "./sort.js";
-import { freeMesh, levelMeshes, partsOf, swayMesh, type LevelMeshes, type Part } from "./meshes.js";
+import { drawInstances, freeMesh, levelMeshes, partsOf, showMesh, type LevelMeshes, type Part } from "./meshes.js";
 import type { InstanceShape } from "./shape.js";
 
 /** What a Lod's level meshes draw with: its shape, lists and the instances they draw. */
@@ -37,23 +37,22 @@ export class MeshesByLevel {
     /** Sorts `camera`'s lists as `renderer` draws a mesh for it. */
     private readonly drawFor: (renderer: unknown, camera: Camera) => void,
   ) {
-    levels.forEach(({ object }, i) => {
-      const made = this.meshesOf(object ? partsOf(object, i) : []);
-      this.byLevel.push(made);
-      for (const mesh of made.meshes) parent.add(mesh);
-    });
+    this.draw(levels.map(({ object }, i) => this.meshesOf(object ? partsOf(object, i) : [])));
+  }
+
+  /** Draw `made`, the meshes of every level, once a sort shows them. */
+  private draw(made: readonly LevelMeshes[]): void {
+    this.byLevel.push(...made);
+    this.show(0, 0);
+    for (const mesh of this.all()) this.parent.add(mesh);
     this.placeDraws();
   }
 
-  /** Sway the meshes made before wind was applied. */
-  sway(): void {
-    const { sway, fadeRadius } = this.drawing.shape;
-    if (!sway) return;
-    for (const mesh of this.all()) {
-      const source = fadeSourceOf(mesh);
-      if (source) source.radius = fadeRadius;
-      swayMesh(mesh, sway);
-    }
+  /** Make the meshes anew, to sway as the shape now says: before any was drawn. */
+  remake(): void {
+    const made = this.byLevel.map(({ parts }) => this.meshesOf(parts));
+    this.dispose();
+    this.draw(made);
   }
 
   /** The meshes drawing level `level`. */
@@ -76,50 +75,53 @@ export class MeshesByLevel {
     return this.byLevel.reduce((bits, made, level) => (made.meshes.some((mesh) => mesh.castShadow) ? bits | (1 << level) : bits), 0);
   }
 
-  /** Show the meshes of the levels of the bits `levels`, and hide the others. */
-  show(levels: number): void {
-    this.byLevel.forEach((made, level) => {
-      for (const mesh of made.meshes) mesh.visible = has(levels, level);
+  /** Show the meshes of the levels of the bits `shown`, their fading instances for the bits `fading`, and hide the others. */
+  show(shown: number, fading: number): void {
+    this.byLevel.forEach(({ meshes }, level) => {
+      for (const mesh of meshes) showMesh(mesh, has(shown, level), has(fading, level));
     });
   }
 
-  /** The meshes drawing `parts` for the cameras of the lists. */
+  /** The meshes drawing `parts`, a level's, for the cameras of the lists. */
   private meshesOf(parts: readonly Part[]): LevelMeshes {
     const { lists, drawn, shape } = this.drawing;
-    const made = levelMeshes(parts, {
+    return levelMeshes(parts, {
       instances: drawn,
       bounds: this.bounds.sphere,
       box: this.bounds.box,
       slots: (camera) => lists.slots(camera),
       radius: shape.fadeRadius,
+      sway: shape.sway,
       layers: this.parent.layers,
+      matrixWorld: this.parent.matrixWorld,
       drawFor: (renderer, camera) => {
         this.drawFor(renderer, camera);
         return lists.slots(camera)?.draws ?? null;
       },
     });
-    if (shape.sway) for (const mesh of made.meshes) swayMesh(mesh, shape.sway);
-    return made;
   }
 
-  /** Level meshes of `loaded`, level `index`'s object, staged for compiling. */
+  /** Level meshes of `loaded`, level `index`'s object, in the Lod, drawing nothing until they join. */
   prepare(index: number, loaded: Object3D): PreparedLevel {
     const level = at(this.levels, index);
     const object = loaded.clone();
     if (level.box) prepareBounds(object, level.box);
     const made = this.meshesOf(partsOf(object, index));
-    const staged = new Object3D();
-    for (const mesh of made.meshes) staged.add(mesh);
+    for (const mesh of made.meshes) this.parent.add(mesh);
     return {
-      object: staged,
+      meshes: made.meshes,
       join: () => {
         level.object = object;
         this.byLevel[index] = made;
-        for (const mesh of made.meshes) this.parent.add(mesh);
+        // The instances' attributes may have been replaced since.
+        drawInstances(made.meshes, this.drawing.drawn);
         this.placeDraws();
       },
       discard: () => {
-        for (const mesh of made.meshes) freeMesh(mesh);
+        for (const mesh of made.meshes) {
+          mesh.removeFromParent();
+          freeMesh(mesh);
+        }
         disposeCopies(object);
       },
     };
@@ -151,7 +153,7 @@ export class MeshesByLevel {
     this.byLevel.length = 0;
   }
 
-  /** Let every level's meshes draw for the cameras of the lists, from their indirect draws, in level order. */
+  /** Let every level's meshes draw for the cameras of the lists, from their indirect draws, in list order. */
   private placeDraws(): void {
     const draws: IndirectDraw[] = [];
     for (const made of this.byLevel) {

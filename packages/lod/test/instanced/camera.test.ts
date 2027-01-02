@@ -1,4 +1,4 @@
-import { ArrayCamera, Box3, Vector3, Vector4, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Scene } from "three/webgpu";
+import { ArrayCamera, Box3, InstancedBufferAttribute, Vector3, Vector4, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Scene } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Lod } from "../../src/lod.js";
 import { GPU_TIMEOUT, render, renderer } from "../renderer.js";
@@ -108,6 +108,29 @@ describe("a Lod's cameras", { timeout: GPU_TIMEOUT }, () => {
         await render(scene, camera, SIZE);
         expect(await shown(), `${pixels} px`).toEqual(visible);
       }
+    } finally {
+      lod.dispose();
+    }
+  });
+
+  it("submits a solid level's draws of fading instances only to a camera that can see some", async () => {
+    const { lod, camera } = boxesAtHeights([25]);
+    const scene = new Scene().add(lod);
+    /** Per level, how many draws its mesh submits: of its settled instances, and of its fading ones. */
+    const shown = () => drawnMeshes(lod).map((mesh) => (mesh.visible ? mesh.geometry.groups.length : 0));
+    try {
+      await renderSorted(lod, camera);
+      expect(shown()).toEqual([0, 1, 0]);
+      camera.position.z = distanceAt(40 * (1 - Lod.fade / 2)) - distanceAt(25);
+      await render(scene, camera, SIZE);
+      expect(shown()).toEqual([2, 2, 0]);
+      // An orthographic camera, such as a directional light's, fades no level, whichever its instances draw.
+      const flat = new OrthographicCamera(-8, 8, 8, -8, 0.1, 1e5);
+      lod.count = 2;
+      lod.instanceMatrix = new InstancedBufferAttribute(new Float32Array(32), 16);
+      lod.setMatrixAt(0, new Matrix4().makeScale(4, 4, 4).setPosition(0, 0, -10)).setMatrixAt(1, new Matrix4().makeTranslation(0, 0, -30));
+      await render(scene, flat, SIZE);
+      expect(shown()).toEqual([1, 1, 0]);
     } finally {
       lod.dispose();
     }

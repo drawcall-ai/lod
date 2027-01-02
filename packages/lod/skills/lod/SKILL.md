@@ -37,7 +37,7 @@ Choose each `maxPixels` by looking at the transition in motion, at the intended 
 
 Nothing draws until the coarsest level that draws something has loaded, near views included, so its size decides how soon any view appears. End the drawn levels with one sized for the few pixels a far object covers, such as a 16-pixel impostor or a baked shell with a 64² texture.
 
-If the first derived level holds up at the closest reachable view, give it `maxPixels: Infinity`: the source is then never downloaded. An impostor cannot take it.
+If the first derived level holds up at the closest reachable view, give it `maxPixels: Infinity`: the source is then never downloaded. An impostor cannot take it. Do the same with `{ type: "simplify", ratio: 1, maxPixels: Infinity }`, the source at full detail, when making the source takes long, such as a script painting maps: it would otherwise run on the page's main thread as the camera comes close.
 
 For a dense crown, try a simplified tree while its branches read individually, then an impostor. For sparse blades with large gaps, a cheap mesh can beat an impostor, whose overlapping cards sample the atlas across the gaps. For dense ground cover, combine near individuals with a baked distant patch.
 
@@ -61,7 +61,7 @@ To serve the app from a sub-path, give the managers of its loaders a URL modifie
 
 ## Adjust and dispose levels
 
-Set shadows and add effects in the loader's `onLevel`, before a level compiles. Set colours in the source instead: what `onLevel` tints on a mesh, an impostor baked from the source does not show. Levels draw with copies of their materials, so drive later changes through TSL uniforms the copies share, and a custom material class must carry its state in `copy`.
+Set shadows and add effects in the loader's `onLevel`, before a level's draws build. Set colours in the source instead: what `onLevel` tints on a mesh, an impostor baked from the source does not show. Levels draw with copies of their materials, so drive later changes through TSL uniforms the copies share, and a custom material class must carry its state in `copy`.
 
 A source material with nodes stores only with `dropNodes: true`; add the nodes back in `onLevel`.
 
@@ -143,5 +143,7 @@ if (failed) throw failed.error;
 ## Prepare assets and measure
 
 Ship textures sized to their on-screen use: they download and decode at full size, so variants that each carry their own 2048² maps delay close views. Prefer instance colours to separately textured variants. Filter every texture linearly; three's `DataTexture` defaults to nearest, which can fail the compilation of other levels.
+
+Draw surfaces solid where you can, without `alphaTest`, `alphaHash`, `alphaToCoverage` or a `maskNode`: the GPU then skips shading what they hide from each other, which pays off most in dense scenes. Where the mesh itself models the outline of its leaves, clear their cut-out in `onLevel`.
 
 Judge performance on the complete scene in motion, after its levels have loaded: hiding foliage exposes what it covers. If shadows dominate, turn off `castShadow` for the levels whose shadow is not missed.

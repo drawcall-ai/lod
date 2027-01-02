@@ -2,10 +2,8 @@ import type { Camera, LoadingManager, Object3D, Object3DEventMap, Renderer } fro
 import type { d } from "typegpu";
 import { nextTask } from "../task.js";
 import { isObject3D, isScene, isShown, rootOf } from "../three.js";
-import { compilerOf, type CompileFor } from "./compile/index.js";
 import { encodeMaps } from "../blocks/swap.js";
-import { CameraRenders } from "./cameras.js";
-import type { RenderContext } from "./compile/contexts.js";
+import { CameraHeights } from "./cameras.js";
 import { callEach } from "../each.js";
 import { has, type DrawLevels } from "./draw.js";
 import { levelsInUse } from "./load.js";
@@ -13,23 +11,24 @@ import { LevelUsage } from "./usage.js";
 import type { LodLevel } from "./index.js";
 import { LoadingItem } from "./item.js";
 import { CameraRequests } from "./requests.js";
-import { ContextCompiles } from "./compiles.js";
 import { checkRenderer } from "./renderer.js";
+import { uploadTextures } from "./upload.js";
+import { Warming, warmIn } from "./warm.js";
 
 /** How long an arriving level fades in for, over what drew in its place. */
 export const ARRIVAL_MS = 200;
 
 export interface LodEventMap extends Object3DEventMap {
-  /** A compiled level has joined the loaded levels, or levels were unloaded. */
+  /** A level has arrived among the loaded levels, or levels were unloaded. */
   levelschange: {};
 }
 
-/** What a Lod makes of a level's loaded object: `object` compiles, then joins the loaded levels or is discarded. */
+/** What a Lod makes of a level's loaded object: its meshes, in the Lod, which draw nothing until the level joins. */
 export interface PreparedLevel {
-  object: Object3D;
+  meshes: readonly Object3D[];
   /** The level joins the loaded levels: it draws from now on. */
   join(): void;
-  /** The compile failed, or the Lod was disposed meanwhile: free what preparing made. */
+  /** Its meshes cannot be built, or the Lod was disposed meanwhile: free what preparing made. */
   discard(): void;
 }
 
@@ -40,24 +39,28 @@ interface Loading {
   error?: Error;
 }
 
+/** A level being warmed (see warm.ts), and the frame each camera updated the Lod in since. */
+interface Arriving {
+  prepared: PreparedLevel;
+  warming: Warming;
+  cameras: Map<Camera, number>;
+}
+
 /**
  * Loads a Lod's levels as its cameras request them, never blocking a render. The coarsest level that
  * draws something loads first, as nothing draws before it has (see levelsToDraw); the other levels a camera wants
  * start loading once it has loaded. A level's load runs once while the level stays loaded; once the render that asked
- * for it has ended, the Lod prepares it (`prepare`), it compiles for the render context of every camera rendering the
- * Lod and joins the loaded levels. Levels join only between arrivals, each of which fades in for ARRIVAL_MS from the
- * levels loaded `before` it.
- * Each render context seen for the first time compiles in the background every loaded level that draws something,
- * given ones included, that no camera rendering the Lod wants: three skips a draw whose pipeline a compileAsync is
- * still building, in any context that shares it, so a level a camera may draw now builds as it first draws instead.
+ * for it has ended, the Lod prepares it (`prepare`) and draws no instances of it until every render of a frame found it
+ * built (see warm.ts); then it joins the loaded levels. Levels join only between arrivals, each of which fades in for
+ * ARRIVAL_MS from the levels loaded `before` it. A level given with its object builds as it first draws, as any mesh of
+ * three's does.
  * Levels unload as `unloadUnused` says.
  *
  * A Lod draws with the first renderer that draws one of its meshes (see `see`), whose renders it learns its cameras
- * from. Once one has, it holds an item on its LoadingManager while anything a camera wants is missing, compiling or
- * arriving.
+ * from. Once one has, it holds an item on its LoadingManager while anything a camera wants is missing or arriving.
  */
 export class LodLevelLoadManager {
-  /** The bits of the levels that draw: given ones from the start, deferred ones once loaded and compiled. */
+  /** The bits of the levels that draw: given ones from the start, deferred ones once loaded and warmed. */
   loaded = 0;
   /** The bits loaded before the latest arrival (see `progress`). */
   before = 0;
@@ -76,16 +79,13 @@ export class LodLevelLoadManager {
   private arrival: number | undefined;
   /** Whether an update has drawn the latest arrival faded in. */
   private faded = true;
-  /** Compiled levels waiting for the arrival under way to end. */
-  private readonly ready = new Map<number, PreparedLevel>();
-  /** Levels being prepared and compiled to join the loaded ones. */
-  private readonly arriving = new Map<number, Promise<void>>();
-  /** The background compiles of loaded levels, per render context. */
-  private readonly compiles: ContextCompiles;
+  /** Levels being prepared. */
+  private readonly preparing = new Map<number, Promise<void>>();
+  /** Prepared levels being warmed, or waiting for the arrival under way to end. */
+  private readonly arriving = new Map<number, Arriving>();
   /** Per level, its load once started, until the level is unloaded. */
   private readonly loads = new Map<number, Loading>();
-  /** What renders told of the cameras that drew the Lod. */
-  private readonly seen = new CameraRenders();
+  private readonly heights = new CameraHeights();
   private disposed = false;
   /** The renderer drawing the Lod and what the cameras rendering it there asked for, once one drew it (see `see`). */
   private bound: { readonly renderer: Renderer; readonly requests: CameraRequests } | null = null;
@@ -99,8 +99,6 @@ export class LodLevelLoadManager {
     /** The levels as levelsToDraw reads them: which draw nothing, the coarsest that draws something, and stand-ins. */
     private readonly drawLevels: d.Infer<typeof DrawLevels>,
     private readonly prepare: (level: number, loaded: Object3D) => PreparedLevel,
-    /** What draws a loaded level, compiled for each render context it is wanted in. */
-    private readonly drawnBy: (level: number) => readonly Object3D[],
     /** Take a loaded level's meshes out of the Lod and free them, with what the Lod made of its object. */
     private readonly remove: (level: number) => void,
   ) {
@@ -108,10 +106,6 @@ export class LodLevelLoadManager {
     const { coarsest } = drawLevels;
     this.order = levels.length === 0 ? [] : [coarsest, ...[...levels.keys()].reverse().filter((level) => level !== coarsest)];
     this.usage = new LevelUsage(levels.length);
-    this.compiles = new ContextCompiles(
-      (context, bits) => this.compileLevels(context, bits),
-      (error) => this.report(error),
-    );
     this.item = new LoadingItem(name, lod);
   }
 
@@ -136,7 +130,8 @@ export class LodLevelLoadManager {
       return;
     }
     checkRenderer(renderer, this.name);
-    this.bound = { renderer, requests: new CameraRequests(renderer, this.seen) };
+    warmIn(renderer);
+    this.bound = { renderer, requests: new CameraRequests(renderer) };
     // Its first frame drew nothing of it: it holds its item until the next asks for what its cameras need.
     this.sync();
   }
@@ -150,8 +145,7 @@ export class LodLevelLoadManager {
     if (this.disposed || this.error || !this.bound || !isShown(this.lod)) return false;
     if (!this.requested || !this.faded) return true;
     const { requests } = this.bound;
-    if (this.arriving.size > 0 || this.ready.size > 0 || (requests.needed() & ~this.loaded) !== 0) return true;
-    return this.compiles.running(requests);
+    return this.preparing.size > 0 || this.arriving.size > 0 || (requests.needed() & ~this.loaded) !== 0;
   }
 
   /**
@@ -161,6 +155,7 @@ export class LodLevelLoadManager {
    */
   request(camera: Camera, wanted: number, shadow: boolean): number {
     const scene = rootOf(this.lod);
+    if (this.error) this.discardArriving();
     if (this.disposed || this.error) return this.loaded;
     if (!isScene(scene)) {
       if ((wanted & ~this.loaded) !== 0) throw new Error(`${this.name}: render a Scene that holds it to load the levels it needs`);
@@ -170,18 +165,18 @@ export class LodLevelLoadManager {
     const { requests } = this.boundOrThrow();
     this.requested = true;
     this.faded ||= this.progress === 1;
-    const frame = requests.set(scene, camera, wanted, shadow);
+    const frame = requests.set(camera, wanted, shadow);
     this.load(requests, camera, shadow, frame);
     this.sync();
     return this.loaded;
   }
 
   /**
-   * The height `camera`, a shadow map's when `shadow`, draws at with `renderer` (see CameraRenders.heightOf), which
+   * The height `camera`, a shadow map's when `shadow`, draws at with `renderer` (see CameraHeights.of), which
    * levels are chosen at.
    */
   heightOf(camera: Camera, renderer: Renderer, shadow: boolean): number {
-    return this.seen.heightOf(camera, renderer, shadow);
+    return this.heights.of(camera, renderer, shadow);
   }
 
   /** The renderer drawing the Lod and its cameras' requests: known once it drew the Lod, before anything loads. */
@@ -190,17 +185,11 @@ export class LodLevelLoadManager {
     return this.bound;
   }
 
-  /** What compiles for `cameras` are for: the shadow maps they drew, and the targets disposed. */
-  private compileFor(cameras: Camera[]): CompileFor {
-    return { shadows: this.seen.shadowsOf(cameras), isDisposed: (target) => this.seen.isDisposed(target) };
-  }
-
   /**
-   * Load what the cameras still rendering the Lod want, in `order`, compile for `camera`'s render context every loaded
-   * level that draws something, none of them wants and is not yet compiled for it, and prepare the levels that have
-   * loaded. `shadow` is whether a shadow map renders it, in the renderer's `frame`.
+   * Load what the cameras still rendering the Lod want, in `order`, and prepare the levels that have loaded. `shadow`
+   * is whether a shadow map renders it, in the renderer's `frame`.
    */
-  private load(requests: CameraRequests, camera: Camera, shadow: boolean, frame: number | null): void {
+  private load(requests: CameraRequests, camera: Camera, shadow: boolean, frame: number): void {
     const needed = requests.needed();
     const { coarsest } = this.drawLevels;
     const coarsestLoaded = has(this.loaded, coarsest) || this.loads.get(coarsest)?.object !== undefined;
@@ -215,16 +204,13 @@ export class LodLevelLoadManager {
     // them, a shadow map rendered later joins nothing. The camera's next update does; a Lod only shadow
     // maps update joins in theirs.
     if (!shadow || requests.cameraFrame !== frame) {
-      this.join();
+      this.join(camera, frame);
       this.unloadUnused(needed);
     }
-    const context = this.seen.contextOf(camera);
-    if (!context) return;
-    this.compiles.compile(context, this.compiles.claim(context, this.loaded & ~this.drawLevels.empty & ~needed));
     const missing = needed & ~this.loaded;
     for (const level of this.order) {
-      if (!has(missing, level) || !this.loads.get(level)?.object || this.arriving.has(level) || this.ready.has(level)) continue;
-      this.arrive(level, context);
+      if (!has(missing, level) || !this.loads.get(level)?.object || this.preparing.has(level) || this.arriving.has(level)) continue;
+      this.arrive(level);
     }
   }
 
@@ -253,67 +239,62 @@ export class LodLevelLoadManager {
     return found;
   }
 
-  /** Compile the loaded levels of `bits` for `context`: a background compile (see ContextCompiles). */
-  private async compileLevels(context: RenderContext, bits: number): Promise<void> {
-    // A context whose target was disposed meanwhile is dropped: compiling would revive the target.
-    if (this.disposed || !this.seen.holds(context)) return;
-    const objects = this.order.filter((level) => has(bits, level)).flatMap((level) => this.drawnBy(level));
-    const { renderer, requests } = this.boundOrThrow();
-    const compileFor = this.compileFor(requests.cameras());
-    await Promise.all(objects.map((object) => compilerOf(renderer).compileAsync(object, context, compileFor)));
-  }
-
-  /**
-   * Prepare `level` once the render that asked for it has ended, if a camera still wants it then, and compile it for
-   * the render context of every camera still rendering the Lod, `context` among them, to join the loaded levels: a
-   * slow level never holds another's, and no camera draws it uncompiled.
-   */
-  private arrive(level: number, context: RenderContext): void {
+  /** Prepare `level` once the render that asked for it has ended, if a camera still wants it then, and warm it. */
+  private arrive(level: number): void {
     // A render runs within one task: the next starts after it has ended.
     const done = nextTask()
       .then(async () => {
         const object = this.loads.get(level)?.object;
         const { renderer, requests } = this.boundOrThrow();
         if (this.disposed || !object || !has(requests.needed(), level)) return;
-        const cameras = requests.cameras();
-        // Contexts whose targets were disposed meanwhile are dropped. A camera that starts rendering the Lod while it
-        // arrives draws it with pipelines built in that frame.
-        const seen = [context, ...cameras.flatMap((camera) => this.seen.contextOf(camera) ?? [])];
-        const contexts = new Set(seen.filter((other) => this.seen.holds(other)));
-        for (const other of contexts) this.compiles.claim(other, 1 << level);
         // Before its materials are copied: every copy then holds the blocks.
         await encodeMaps(object, renderer);
+        await uploadTextures(renderer, object);
+        if (this.disposed) return;
         const prepared = this.prepare(level, object);
-        try {
-          const compileFor = this.compileFor(cameras);
-          await Promise.all([...contexts].map((other) => compilerOf(renderer).compileAsync(prepared.object, other, compileFor)));
-        } catch (error) {
-          prepared.discard();
-          throw error;
-        }
-        if (this.disposed) return prepared.discard();
-        this.ready.set(level, prepared);
+        this.arriving.set(level, { prepared, warming: new Warming(prepared.meshes), cameras: new Map() });
       })
       .catch((error: unknown) => this.report(error))
-      .finally(() => {
-        this.arriving.delete(level);
-        this.join();
-      });
-    this.arriving.set(level, done);
+      .finally(() => this.preparing.delete(level));
+    this.preparing.set(level, done);
   }
 
-  /** Let compiled levels join the loaded ones, between arrivals: what draws never changes halfway through a fade. */
-  private join(): void {
-    if (this.disposed || this.ready.size === 0 || this.progress < 1) return;
+  /**
+   * Let warmed levels join the loaded ones as `camera` updates the Lod, between arrivals: what draws never changes
+   * halfway through a fade. Every render since `camera`'s update in an earlier frame drew a level's meshes, into each
+   * target a camera draws in a frame: once all of these were ready, it is warm.
+   */
+  private join(camera: Camera, frame: number): void {
+    const warm: [number, Arriving][] = [];
+    for (const entry of this.arriving) {
+      const { warming, cameras } = entry[1];
+      if (warming.failure) throw warming.failure.error;
+      const last = cameras.get(camera);
+      if (last === frame) continue;
+      // The cameras may take turns: the first to come round has seen them all.
+      if (last !== undefined) {
+        if (warming.take()) warm.push(entry);
+        else cameras.clear();
+      }
+      cameras.set(camera, frame);
+    }
+    if (warm.length === 0 || this.progress < 1) return;
     this.before = this.loaded;
-    for (const [level, prepared] of this.ready) {
+    for (const [level, { prepared, warming }] of warm) {
+      warming.end();
+      this.arriving.delete(level);
       prepared.join();
       this.loaded |= 1 << level;
     }
-    this.ready.clear();
     this.arrival = performance.now();
     this.faded = false;
     this.changed();
+  }
+
+  /** Take the levels still arriving out of the Lod: it was disposed, or stopped loading. */
+  private discardArriving(): void {
+    for (const { prepared } of this.arriving.values()) prepared.discard();
+    this.arriving.clear();
   }
 
   /** Tell the Lod's listeners, once this task is done, that its levels changed. */
@@ -327,20 +308,18 @@ export class LodLevelLoadManager {
    * The counterpart of `join`, which changes the loaded levels as it does.
    * Unload each level with an `unload` out of use for `unloadAfter` ms (see `usage`), the cameras now needing the levels
    * of `needed` (see `levelsInUse`): its meshes leave the Lod, which gives the object its load made back to `unload`.
-   * What draws stays as it is: nothing unloads while a level fades in, as the fade draws the levels loaded before it,
-   * nor while a background compile, which may compile a level that no camera wants, runs.
+   * What draws stays as it is: nothing unloads while a level fades in, as the fade draws the levels loaded before it.
    */
   private unloadUnused(needed: number): void {
     // A camera draws a missing level's stand-in this update too, before it tells what it drew.
     const used = levelsInUse(needed, this.loaded, this.drawLevels);
     this.usage.use(used);
-    if (this.progress < 1 || !this.compiles.idle()) return;
+    if (this.progress < 1) return;
     let unloaded = 0;
     const unloads: (() => void)[] = [];
     for (const [level, { object }] of this.loads) {
       const { unload } = this.levelAt(level);
-      // A level ready to join is skipped too: an arrival may have ended since `join` read its progress.
-      if (!unload || !object || has(used, level) || this.arriving.has(level) || this.ready.has(level)) continue;
+      if (!unload || !object || has(used, level) || this.preparing.has(level) || this.arriving.has(level)) continue;
       if (!this.usage.unused(level)) continue;
       this.loads.delete(level);
       if (has(this.loaded, level)) {
@@ -352,7 +331,6 @@ export class LodLevelLoadManager {
     if (unloaded !== 0) {
       this.loaded &= ~unloaded;
       this.before &= ~unloaded;
-      this.compiles.forget(unloaded);
       this.changed();
     }
     // Last, once the Lod is consistent without them: an `unload` may throw.
@@ -390,29 +368,22 @@ export class LodLevelLoadManager {
 
   /**
    * Stop loading, then `release` what the Lod made of its levels, give each object a load made back to its level's
-   * `unload`, once nothing preparing, compiling or loading still uses them. What the levels gave or loaded is not freed
+   * `unload`, once nothing loading or preparing still uses them. What the levels gave or loaded is not freed
    * here: that is its maker's.
    */
   dispose(release: () => void): void {
     this.disposed = true;
     this.item.sync(this.renderer, false);
-    this.seen.dispose();
-    for (const prepared of this.ready.values()) prepared.discard();
-    this.ready.clear();
+    this.discardArriving();
     const free = () => {
       const unloads = [...this.loads].map(([level, { object }]) => () => {
         if (object) this.levelAt(level).unload?.(object);
       });
       callEach([release, ...unloads]);
     };
-    const finish = () => {
-      const unsettled = [...this.loads.values()].flatMap((entry) => (!entry.object && !entry.error ? [entry.promise] : []));
-      // A mesh decode can begin its source-material dependency after disposal starts.
-      if (unsettled.length) void Promise.allSettled(unsettled).then(free);
-      else free();
-    };
-    const tasks = [...this.arriving.values(), ...this.compiles.tasks()];
-    if (tasks.length > 0) void Promise.all(tasks).then(finish);
-    else finish();
+    const loading = [...this.loads.values()].flatMap(({ object, error, promise }) => (object || error ? [] : [promise]));
+    const running = [...loading, ...this.preparing.values()];
+    if (running.length > 0) void Promise.allSettled(running).then(free);
+    else free();
   }
 }

@@ -146,7 +146,7 @@ export class Corn extends THREE.Object3D {
 }
 
 function plantLevels(lod: Lod) {
-  const [, middle, empty] = lod.levels;
-  if (lod.levels.length !== 3 || !middle || !empty) throw new Error("Corn needs a source, a middle level and an empty level");
+  const [, , middle, empty] = lod.levels;
+  if (lod.levels.length !== 4 || !middle || !empty) throw new Error("Corn needs a source, a near, a middle and an empty level");
   return { middle, empty };
 }
