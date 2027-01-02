@@ -4,7 +4,7 @@ import type { Object3D, Renderer } from "three/webgpu";
 // render that will draw them, shadow maps and post-processing included, builds their shaders and pipelines for itself.
 // three r187 skips a draw whose pipeline is not ready, so these pipelines can be made asynchronously.
 
-/** How long one frame's renders may build shaders for, in ms: a draw begun within it ends its build. */
+/** How long one frame's renders may build for, in ms: a draw begun within it ends its build. Draws already built are free. */
 const FRAME_BUILD = 8;
 
 /** The draws of meshes being warmed. */
@@ -72,11 +72,13 @@ export function warmIn(renderer: Renderer): void {
   let current: Warming | null = null;
   let frame = -1;
   let spent = 0;
+  /** Whether the draw under way found its pipeline not ready. */
+  let building = false;
   const get = pipelines.getForRender;
   pipelines.getForRender = (object, promises = null) => {
     if (!current) return get.call(pipelines, object, promises);
     const pipeline = get.call(pipelines, object, []);
-    if (!pipelines.isReady(object)) current.waiting = true;
+    if (!pipelines.isReady(object)) current.waiting = building = true;
     if (failed(renderer, pipeline)) throw new Error("Lod: render pipeline compilation failed");
     return pipeline;
   };
@@ -96,6 +98,7 @@ export function warmIn(renderer: Renderer): void {
     const outer = current;
     const start = performance.now();
     current = warming;
+    building = false;
     try {
       draw.call(renderer, object, ...rest);
     } catch (error) {
@@ -104,7 +107,7 @@ export function warmIn(renderer: Renderer): void {
       warming.failure = { error };
     } finally {
       current = outer;
-      if (warming && !outer) spent += performance.now() - start;
+      if (building && !outer) spent += performance.now() - start;
     }
   };
   Reflect.set(renderer, "_renderObjectDirect", warmingDraw);

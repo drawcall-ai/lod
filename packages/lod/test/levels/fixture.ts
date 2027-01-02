@@ -44,14 +44,16 @@ export function freshBox(name: string): Mesh {
   return Object.assign(new Mesh(new BoxGeometry(2, 2, 2), material), { name });
 }
 
-/** Hold the pipelines made asynchronously from now on for materials named `name`, or for all, until `release`; vi.restoreAllMocks ends it. */
-export function holdPipelines(name = "") {
+/** Hold the pipelines made asynchronously from now on that `holds` picks, or all, until `release`; vi.restoreAllMocks ends it. */
+export function holdPipelines(holds: (descriptor: GPURenderPipelineDescriptor) => boolean = () => true) {
   let release = () => {};
   const gate = new Promise<void>((resolve) => (release = resolve));
   const create = GPUDevice.prototype.createRenderPipelineAsync;
   const made = vi.spyOn(GPUDevice.prototype, "createRenderPipelineAsync").mockImplementation(async function (this: GPUDevice, descriptor) {
+    // three reuses the descriptor once this returns.
+    const held = holds(descriptor);
     const pipeline = await create.call(this, descriptor);
-    if (descriptor.label?.includes(name)) await gate;
+    if (held) await gate;
     return pipeline;
   });
   return { made, release };

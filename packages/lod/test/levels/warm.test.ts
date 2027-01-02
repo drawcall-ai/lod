@@ -3,6 +3,7 @@ import {
   Box3,
   Color,
   DirectionalLight,
+  Group,
   InstancedBufferAttribute,
   Mesh,
   MeshStandardMaterial,
@@ -90,6 +91,52 @@ describe("a level being warmed", { timeout: GPU_TIMEOUT }, () => {
       sun.dispose();
       ground.geometry.dispose();
       ground.material.dispose();
+    }
+  });
+
+  it("joins only once the pipelines of every target that one camera draws into are ready", async () => {
+    const { release } = holdPipelines(({ multisample }) => multisample?.count === 4);
+    const lod = arriving();
+    const scene = new Scene().add(lod);
+    const camera = viewer();
+    const targets = [new RenderTarget(32, 32), new RenderTarget(32, 32, { samples: 4 })];
+    const draw = async () => {
+      for (const target of targets) {
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+      }
+      renderer.setRenderTarget(null);
+      await nextFrame();
+    };
+    try {
+      for (let frame = 0; frame < 60; frame++) await draw();
+      expect(lod.levels[0]?.object).toBeUndefined();
+      release();
+      await eventually(async () => {
+        await draw();
+        expect(lod.levels[0]?.object).toBeDefined();
+      });
+    } finally {
+      release();
+      lod.dispose();
+      for (const target of targets) target.dispose();
+    }
+  });
+
+  it("joins though its draws, all built, take longer than a frame may build for", async () => {
+    const lod = arriving(new Group().add(freshBox("fine"), freshBox("fine"), freshBox("fine")));
+    const scene = new Scene().add(lod);
+    const camera = viewer();
+    let now = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 10));
+    try {
+      for (let frame = 0; frame < 120 && !lod.levels[0]?.object; frame++) {
+        renderer.render(scene, camera);
+        await nextFrame();
+      }
+      expect(lod.levels[0]?.object).toBeDefined();
+    } finally {
+      lod.dispose();
     }
   });
 

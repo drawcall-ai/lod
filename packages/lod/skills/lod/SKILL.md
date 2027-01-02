@@ -37,7 +37,7 @@ Choose each `maxPixels` by looking at the transition in motion, at the intended 
 
 Nothing draws until the coarsest level that draws something has loaded, near views included, so its size decides how soon any view appears. End the drawn levels with one sized for the few pixels a far object covers, such as a 16-pixel impostor or a baked shell with a 64² texture.
 
-If the first derived level holds up at the closest reachable view, give it `maxPixels: Infinity`: the source is then never downloaded. An impostor cannot take it.
+If the first derived level holds up at the closest reachable view, give it `maxPixels: Infinity`: the source is then never downloaded. An impostor cannot take it. Do the same with `{ type: "simplify", ratio: 1, maxPixels: Infinity }`, the source at full detail, when making the source takes long, such as a script painting maps: it would otherwise run on the page's main thread as the camera comes close.
 
 For a dense crown, try a simplified tree while its branches read individually, then an impostor. For sparse blades with large gaps, a cheap mesh can beat an impostor, whose overlapping cards sample the atlas across the gaps. For dense ground cover, combine near individuals with a baked distant patch.
 

@@ -95,7 +95,7 @@ function shown(mesh: THREE.Mesh): boolean {
  * Draw both sides of `root`'s faces into the shadow maps. three's default, back faces
  * only, leaks light wherever a model is open: under eaves, through window reveals into
  * the rooms, as thin lit lines across the shadows of houses. A LOD level gets it as it
- * arrives (see loading.ts), before its shadow draws compile: they depend on it.
+ * arrives (see loading.ts), before its shadow draws build: they depend on it.
  */
 export function castBothSides(root: THREE.Object3D): void {
   root.traverse((node) => {

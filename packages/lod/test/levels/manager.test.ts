@@ -28,7 +28,7 @@ it.each(["load", "build"].map((waiting) => ({ waiting })))(
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const held = waiting === "build" ? holdPipelines("fine") : null;
+    const held = waiting === "build" ? holdPipelines(({ label }) => label?.includes("fine") ?? false) : null;
     const fine = vi.fn(async () => {
       if (waiting === "load") await gate;
       return freshBox("fine");
@@ -180,12 +180,12 @@ it("leaves a deferred level of Lod unloaded and released when a pipeline of it f
   try {
     renderer.render(scene, camera);
     await expect(nextLevel(lod, camera)).rejects.toThrow("render pipeline compilation failed");
+    expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
     expect(lod.levels[0]?.object).toBeUndefined();
     expect(drawsImpostor(lod)).toBe(false);
     expect(material).not.toHaveBeenCalled();
     expect(slots).not.toHaveBeenCalled();
     expect(lod.getLevelAt(0, camera)).toBe(1);
-    expect((await render(scene, camera)).some((byte) => byte > 0)).toBe(true);
     lod.dispose();
     await freed;
     expect(material).toHaveBeenCalledOnce();

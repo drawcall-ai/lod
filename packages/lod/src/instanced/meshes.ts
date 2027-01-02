@@ -14,7 +14,7 @@ import {
 import { setFadeSource, type DrawnInstances, type InstanceSlots } from "../levels/fade.js";
 import { levelMaterial } from "../levels/material.js";
 import { ImpostorMesh } from "../impostor/mesh/index.js";
-import { isImpostorMesh, isInstancedMesh, isLOD, isLine, isMesh, isPoints, isSprite, rejectSkinned } from "../three.js";
+import { isImpostorMesh, isInstancedMesh, isLOD, isLine, isMesh, isNode, isPoints, isSprite, rejectSkinned } from "../three.js";
 import { impostorSway, setSway, type Sway } from "../wind/sway.js";
 import { DRAW_BYTES, DRAW_WORDS, type DrawRange } from "./draws.js";
 import type { IndirectDraw } from "./sort.js";
@@ -166,8 +166,8 @@ function levelMesh({ template, placement, group, level }: Part, own: () => reado
   if (sway && isImpostorMesh(mesh)) mesh.material.deformNode = impostorSway;
   mesh.name = template.name;
   // Near levels hide far ones, and what is hidden is cheapest drawn last. A mesh drawn first, such as a depth pre-pass,
-  // stays first, and transparent ones keep three's order, back to front.
-  mesh.renderOrder = template.renderOrder + (materialOf(template, group).transparent ? 0 : level * LEVEL_ORDER);
+  // stays first, and blended ones keep three's order, back to front.
+  mesh.renderOrder = template.renderOrder + (drawsBlended(materialOf(template, group)) ? 0 : level * LEVEL_ORDER);
   mesh.castShadow = template.castShadow;
   mesh.receiveShadow = template.receiveShadow;
   mesh.layers = layers;
@@ -220,6 +220,12 @@ function plain(template: Mesh, material: Material, { instances, sway }: MeshInpu
   // three's NodeMaterial multiplies a draw's colour by its varying instanceColor wherever its object has an
   // instanceColor attribute; placeInstances (see fade.ts) writes it.
   return Object.assign(new Mesh(geometry, materials), { instanceColor: instances.colors });
+}
+
+/** Whether three r187 draws `material` among the transparent objects, back to front (see its RenderList). */
+function drawsBlended(material: Material): boolean {
+  if (material.transparent || ("transmission" in material && Number(material.transmission) > 0)) return true;
+  return ["transmissionNode", "backdropNode"].some((key) => isNode(Reflect.get(material, key)));
 }
 
 /** The material of `mesh`'s material group `group`. */

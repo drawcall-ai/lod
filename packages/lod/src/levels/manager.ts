@@ -19,7 +19,7 @@ import { Warming, warmIn } from "./warm.js";
 export const ARRIVAL_MS = 200;
 
 export interface LodEventMap extends Object3DEventMap {
-  /** A compiled level has joined the loaded levels, or levels were unloaded. */
+  /** A level has arrived among the loaded levels, or levels were unloaded. */
   levelschange: {};
 }
 
@@ -39,11 +39,11 @@ interface Loading {
   error?: Error;
 }
 
-/** A level being warmed (see warm.ts), and the cameras that updated the Lod since. */
+/** A level being warmed (see warm.ts), and the frame each camera updated the Lod in since. */
 interface Arriving {
   prepared: PreparedLevel;
   warming: Warming;
-  cameras: Set<Camera>;
+  cameras: Map<Camera, number>;
 }
 
 /**
@@ -57,8 +57,7 @@ interface Arriving {
  * Levels unload as `unloadUnused` says.
  *
  * A Lod draws with the first renderer that draws one of its meshes (see `see`), whose renders it learns its cameras
- * from. Once one has, it holds an item on its LoadingManager while anything a camera wants is missing, compiling or
- * arriving.
+ * from. Once one has, it holds an item on its LoadingManager while anything a camera wants is missing or arriving.
  */
 export class LodLevelLoadManager {
   /** The bits of the levels that draw: given ones from the start, deferred ones once loaded and warmed. */
@@ -156,6 +155,7 @@ export class LodLevelLoadManager {
    */
   request(camera: Camera, wanted: number, shadow: boolean): number {
     const scene = rootOf(this.lod);
+    if (this.error) this.discardArriving();
     if (this.disposed || this.error) return this.loaded;
     if (!isScene(scene)) {
       if ((wanted & ~this.loaded) !== 0) throw new Error(`${this.name}: render a Scene that holds it to load the levels it needs`);
@@ -189,7 +189,7 @@ export class LodLevelLoadManager {
    * Load what the cameras still rendering the Lod want, in `order`, and prepare the levels that have loaded. `shadow`
    * is whether a shadow map renders it, in the renderer's `frame`.
    */
-  private load(requests: CameraRequests, camera: Camera, shadow: boolean, frame: number | null): void {
+  private load(requests: CameraRequests, camera: Camera, shadow: boolean, frame: number): void {
     const needed = requests.needed();
     const { coarsest } = this.drawLevels;
     const coarsestLoaded = has(this.loaded, coarsest) || this.loads.get(coarsest)?.object !== undefined;
@@ -204,7 +204,7 @@ export class LodLevelLoadManager {
     // them, a shadow map rendered later joins nothing. The camera's next update does; a Lod only shadow
     // maps update joins in theirs.
     if (!shadow || requests.cameraFrame !== frame) {
-      this.join(camera);
+      this.join(camera, frame);
       this.unloadUnused(needed);
     }
     const missing = needed & ~this.loaded;
@@ -252,7 +252,7 @@ export class LodLevelLoadManager {
         await uploadTextures(renderer, object);
         if (this.disposed) return;
         const prepared = this.prepare(level, object);
-        this.arriving.set(level, { prepared, warming: new Warming(prepared.meshes), cameras: new Set() });
+        this.arriving.set(level, { prepared, warming: new Warming(prepared.meshes), cameras: new Map() });
       })
       .catch((error: unknown) => this.report(error))
       .finally(() => this.preparing.delete(level));
@@ -261,24 +261,22 @@ export class LodLevelLoadManager {
 
   /**
    * Let warmed levels join the loaded ones as `camera` updates the Lod, between arrivals: what draws never changes
-   * halfway through a fade. Every render since `camera`'s last update drew a level's meshes: once all of these were
-   * ready, it is warm.
+   * halfway through a fade. Every render since `camera`'s update in an earlier frame drew a level's meshes, into each
+   * target a camera draws in a frame: once all of these were ready, it is warm.
    */
-  private join(camera: Camera): void {
+  private join(camera: Camera, frame: number): void {
     const warm: [number, Arriving][] = [];
     for (const entry of this.arriving) {
-      const [level, { prepared, warming, cameras }] = entry;
-      if (warming.failure) {
-        this.arriving.delete(level);
-        prepared.discard();
-        throw warming.failure.error;
-      }
+      const { warming, cameras } = entry[1];
+      if (warming.failure) throw warming.failure.error;
+      const last = cameras.get(camera);
+      if (last === frame) continue;
       // The cameras may take turns: the first to come round has seen them all.
-      if (cameras.has(camera)) {
+      if (last !== undefined) {
         if (warming.take()) warm.push(entry);
         else cameras.clear();
       }
-      cameras.add(camera);
+      cameras.set(camera, frame);
     }
     if (warm.length === 0 || this.progress < 1) return;
     this.before = this.loaded;
@@ -291,6 +289,12 @@ export class LodLevelLoadManager {
     this.arrival = performance.now();
     this.faded = false;
     this.changed();
+  }
+
+  /** Take the levels still arriving out of the Lod: it was disposed, or stopped loading. */
+  private discardArriving(): void {
+    for (const { prepared } of this.arriving.values()) prepared.discard();
+    this.arriving.clear();
   }
 
   /** Tell the Lod's listeners, once this task is done, that its levels changed. */
@@ -364,14 +368,13 @@ export class LodLevelLoadManager {
 
   /**
    * Stop loading, then `release` what the Lod made of its levels, give each object a load made back to its level's
-   * `unload`, once nothing preparing, compiling or loading still uses them. What the levels gave or loaded is not freed
+   * `unload`, once nothing loading or preparing still uses them. What the levels gave or loaded is not freed
    * here: that is its maker's.
    */
   dispose(release: () => void): void {
     this.disposed = true;
     this.item.sync(this.renderer, false);
-    for (const { prepared } of this.arriving.values()) prepared.discard();
-    this.arriving.clear();
+    this.discardArriving();
     const free = () => {
       const unloads = [...this.loads].map(([level, { object }]) => () => {
         if (object) this.levelAt(level).unload?.(object);

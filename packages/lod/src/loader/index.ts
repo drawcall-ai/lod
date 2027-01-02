@@ -22,8 +22,8 @@ export interface CachedLodLoaderOptions extends Pick<CacheEntryOptions, "root"> 
   /**
    * Apply runtime effects when a level has loaded, before its draws build. Does not change built content or bounds.
    * `index` is the returned ladder's: 0 is the source, and `levels[i]` arrives as `i + 1`. Set `castShadow` and
-   * `shadowSide` here: a level builds its draws, shadow maps' included, before it arrives, so a shadow setting
-   * changed later builds as it draws. An empty level has nothing to apply them to and never arrives.
+   * `shadowSide` here: a level builds its draws before it arrives, those into shadow maps redrawn meanwhile included, so
+   * a shadow setting changed later builds as it draws. An empty level has nothing to apply them to and never arrives.
    */
   onLevel?: (object: Object3D, index: number) => void | Promise<void>;
 }

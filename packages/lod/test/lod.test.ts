@@ -10,8 +10,10 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshBasicNodeMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   NodeMaterial,
+  type Material,
   OrthographicCamera,
   PlaneGeometry,
   PerspectiveCamera,
@@ -137,16 +139,17 @@ describe("Lod", { timeout: GPU_TIMEOUT }, () => {
   });
 
   it("draws near levels first, but transparent ones in three's order", () => {
-    const orders = (transparent: boolean) => {
-      const mesh = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial({ transparent }));
+    const orders = (material: Material) => {
+      const mesh = () => new Mesh(new BoxGeometry(), material);
       const lod = lodOf([{ object: mesh() }, { object: mesh() }], 1);
       const order = drawnMeshes(lod).map(({ renderOrder }) => renderOrder);
       lod.dispose();
       return order;
     };
-    const [near = 0, far = 0] = orders(false);
+    const [near = 0, far = 0] = orders(new MeshBasicMaterial());
     expect(near).toBeLessThan(far);
-    expect(new Set(orders(true)).size).toBe(1);
+    expect(new Set(orders(new MeshBasicMaterial({ transparent: true }))).size).toBe(1);
+    expect(new Set(orders(new MeshPhysicalMaterial({ transmission: 1 }))).size).toBe(1);
   });
 
   it("reports the level drawing most of each instance's pixels, and carries colours with the instances", async () => {
@@ -721,7 +724,8 @@ describe("a Lod's level loads", { timeout: GPU_TIMEOUT }, () => {
       expect(lod.levels[0]?.object).toBeUndefined();
       // The coarse level draws both while the fine one waits.
       expect(await distances(lod, camera)).toEqual([[5, 1000]]);
-      // The camera's next update joins it.
+      // The camera's update in the next frame joins it.
+      await new Promise(requestAnimationFrame);
       renderer.render(scene, camera);
       expect(lod.levels[0]?.object).toBeDefined();
     } finally {
