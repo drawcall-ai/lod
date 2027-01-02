@@ -107,7 +107,8 @@ export function warmIn(renderer: Renderer): void {
       warming.failure = { error };
     } finally {
       current = outer;
-      if (building && !outer) spent += performance.now() - start;
+      if (building) spent += performance.now() - start;
+      building = false;
     }
   };
   Reflect.set(renderer, "_renderObjectDirect", warmingDraw);
